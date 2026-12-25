@@ -342,6 +342,7 @@ CREATE TABLE IF NOT EXISTS staff_people (
   left_at          TIMESTAMPTZ,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE staff_people ADD COLUMN IF NOT EXISTS allow JSONB;
 CREATE INDEX IF NOT EXISTS staff_people_organization_idx ON staff_people (organization_id);
 CREATE UNIQUE INDEX IF NOT EXISTS staff_people_login_idx ON staff_people (login_boat, login_role, login_key);
 CREATE TABLE IF NOT EXISTS staff_days (

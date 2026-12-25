@@ -25,6 +25,13 @@ test('what may be saved', () => {
   assert.equal(r.daysOfMonth('2028-02').to, '2028-02-29');
   assert.equal(r.month('2026-13'), null);
 });
+test('what a person may do follows their job until the owner decides', () => {
+  assert.equal(r.allowed('captain').sell, true); assert.equal(r.allowed('crew').sell, false); assert.equal(r.allowed(null, null).cargo, true);
+  assert.equal(r.allowed('crew', { sell: true }).sell, true); assert.equal(r.allowed('office', { sell: false }).sell, false);
+  assert.equal(r.allowed('crew', { cargo: false, pay: true }).pay, false);
+  assert.deepEqual(r.cleanAllow({ sell: true }), { sell: true });
+  for(const bad of [null, {}, [], { sell: 'yes' }, { boss: true }]) assert.equal(r.cleanAllow(bad), null);
+});
 test('sign-ins find the person they belong to', () => {
   const people = [{ id: 'a', name: 'Ali', mobile: '7771111', boatId: 'b1' }, { id: 'b', name: 'Old', loginBoat: 'b1', loginRole: 'staff', loginKey: 's9', leftAt: 'x' }];
   const s = (key, name, mobile = '') => ({ boatId: 'b1', role: 'staff', key, name, mobile });

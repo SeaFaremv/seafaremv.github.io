@@ -18,6 +18,8 @@ const fleet = {
 const PAPER_NAMES = { insurance: 'Insurance', registration: 'Registration', safety: 'Safety certificate', radio: 'Radio licence' };
 
 function fleetIsLead(){ return state.role === 'owner' || state.role === 'manager'; }
+// What the owner lets this person do. The server checks it too.
+function may(what){ const b = state.role === 'staff' && fleetBoat(); return !b || !b.allow || !!b.allow[what]; }
 function fleetBoat(){ return fleet.boat && fleet.boat.id === CURRENT_BOAT_ID ? fleet.boat : null; }
 // What is keeping the open boat in, or '' when it can sail (as last heard).
 function fleetStop(){ const b = fleetBoat(); return (b && b.stopped) || ''; }
@@ -74,6 +76,11 @@ async function refreshFleet(){
 }
 // Called now and then by the page's own polling. Redraws only what changed.
 async function pollFleet(){
+  // The owner changed what this person may do: their tabs and lists change too.
+  if(state.role === 'staff' && !fleet.loading && !fleet.form){
+    const was = JSON.stringify((fleetBoat() || {}).allow);
+    if(await loadFleetBoat() && JSON.stringify(fleet.boat.allow) !== was){ await refreshData(); if(!document.querySelector('[data-choice]')) render(); }
+  }
   const area = window.areaOf && areaOf(state.tab);
   if(area){ if(!area.form && !area.loading && !document.querySelector('#panel input:focus, #panel select:focus')) await area.refresh(); return; }
   if(fleet.loading || fleet.form) return;
@@ -400,8 +407,8 @@ function papersScreen(b){
     <p class="fl-hint" style="margin:12px 2px;">${t('Only the owner and this boat\u2019s managers can see papers.')}</p>`;
 }
 function crewButtons(){
-  return `<div class="fl-stack"><button type="button" class="btn btn-primary btn-lg" data-fl-form="fuel">${t('Log fuel')}</button>
-    <button type="button" class="btn btn-ghost btn-lg" data-fl-form="hours">${t('Enter engine hours')}</button>
+  return `<div class="fl-stack">${may('fuel') ? `<button type="button" class="btn btn-primary btn-lg" data-fl-form="fuel">${t('Log fuel')}</button>
+    <button type="button" class="btn btn-ghost btn-lg" data-fl-form="hours">${t('Enter engine hours')}</button>` : ''}
     <button type="button" class="btn btn-ghost btn-lg" data-fl-form="fault">${t('Report a fault')}</button></div>`;
 }
 function crewScreen(b){

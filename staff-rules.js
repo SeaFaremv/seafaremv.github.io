@@ -3,6 +3,20 @@
 const { text, number, day, daysBetween, PAPER_WARN_DAYS } = require('./fleet-rules');
 const { mobileKeys } = require('./access');
 
+// What the owner can turn on or off for each person. What is not decided for
+// them follows their job: seats are sold by the captain and the ticket office.
+const ALLOW = ['sell', 'board', 'sail', 'cargo', 'pay', 'fuel'];
+function allowed(job, chosen){
+  const all = Object.fromEntries(ALLOW.map(k => [k, k !== 'sell' || job === 'captain' || job === 'office']));
+  for(const k of ALLOW) if(chosen && typeof chosen[k] === 'boolean') all[k] = chosen[k];
+  if(!all.cargo) all.pay = false; // payment for cargo needs the cargo
+  return all;
+}
+// One or more switches to save, or null.
+function cleanAllow(raw){
+  const keys = raw && typeof raw === 'object' ? Object.keys(raw) : [];
+  return keys.length && keys.every(k => ALLOW.includes(k) && typeof raw[k] === 'boolean') ? Object.fromEntries(keys.map(k => [k, raw[k]])) : null;
+}
 const JOBS = ['captain', 'crew', 'engineer', 'office', 'other'];
 const DAYS = ['work', 'off', 'sick', 'absent'];
 const LEAVE = ['annual', 'sick', 'unpaid', 'other'];
@@ -109,6 +123,6 @@ function matchSignIns(signIns, people){
 }
 
 module.exports = {
-  JOBS, month, daysOfMonth, cleanPerson, cleanTerms, cleanDay, cleanLeave, cleanPaper, cleanMonth,
+  ALLOW, allowed, cleanAllow, JOBS, month, daysOfMonth, cleanPerson, cleanTerms, cleanDay, cleanLeave, cleanPaper, cleanMonth,
   dayStatus, countMonth, payslip, paperDue, matchSignIns,
 };

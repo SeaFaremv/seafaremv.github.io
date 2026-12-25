@@ -7,9 +7,9 @@
 // entry again, it is still saved once.
 const rules = require('./fleet-rules');
 const { seatList } = require('./booking-rules');
-const { LEADS, EVERYONE, answer, no, madeByKey, isLead, goodId, photoOf, createNames } = require('./api-tools');
+const { LEADS, EVERYONE, answer, no, madeByKey, isLead, goodId, photoOf, createNames, NOT_ALLOWED } = require('./api-tools');
 
-module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus, crewOf }){
+module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus, crewOf, allowOf }){
   const { requireBoat, requireOwner } = auth;
 
   // Adds what this version needs and changes nothing that already exists.
@@ -131,11 +131,12 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
     app.get('/api/fleet/:boatId', requireBoat(...EVERYONE), answer(async (req, res) => {
       const { session, boatId } = req;
       if(!isLead(session)){
-        const [stop, boats, hours, entries] = await Promise.all([
+        const [stop, boats, hours, entries, allow] = await Promise.all([
           stoppedBy(boatId), sql`SELECT name, kind, fleet FROM boats WHERE id = ${boatId}`, lastReading(boatId),
           sql`SELECT *, false AS has_photo FROM fleet_entries WHERE boat_id = ${boatId} AND made_by_key = ${madeByKey(session)} ORDER BY at DESC, created_at DESC LIMIT 20`,
+          allowOf(session, boatId),
         ]);
-        return res.json({ ok:true, boat: { id: boatId, name: boats[0].name, kind: boats[0].kind, stopped: stop && stop.what, hours, details: { engines: (boats[0].fleet && boats[0].fleet.engines) || 1 } }, entries: entries.map(e => show(e, session)) });
+        return res.json({ ok:true, boat: { allow, id: boatId, name: boats[0].name, kind: boats[0].kind, stopped: stop && stop.what, hours, details: { engines: (boats[0].fleet && boats[0].fleet.engines) || 1 } }, entries: entries.map(e => show(e, session)) });
       }
       const [boats, entries] = await Promise.all([
         sql`SELECT b.id, b.name, b.kind, b.fleet, b.seats, o.owner_type FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${boatId}`,
@@ -163,6 +164,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
       const { session, boatId } = req, { id, kind, confirm } = req.body || {};
       if(!goodId(id) || !rules.KINDS.includes(kind)) return no(res, 400, 'Something went wrong. Try again.');
       if(!isLead(session) && !['fuel', 'hours', 'fault'].includes(kind)) return no(res, 403, 'Only the owner or a manager can change this.');
+      if(['fuel', 'hours'].includes(kind) && !(await allowOf(session, boatId)).fuel) return no(res, 403, NOT_ALLOWED);
       const { data, error } = rules.cleanEntry(kind, req.body.data);
       if(error) return no(res, 400, error);
       const photo = photoOf(req.body.photo, kind === 'paper');

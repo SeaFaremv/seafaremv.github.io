@@ -34,12 +34,16 @@ const access = require('./access');
 const sql = neon(process.env.DATABASE_URL);
 const auth = require('./auth')(sql);
 const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
-const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
-const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, jobOf: (session, boatId) => staff.jobOf(session, boatId) });
+// What the owner lets this person do (staff-rules.js); the parts below ask each other.
+const allowOf = (session, boatId) => staff.allowOf(session, boatId);
+const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
+const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf });
 const logins = require('./staff-logins')(sql);
-const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, tripsDone: booking.tripsDone });
+const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: booking.tripsDone });
 const money = require('./money-api')({ sql, auth });
 const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret });
+const { createNeeds, NOT_ALLOWED } = require('./api-tools');
+const needs = createNeeds(allowOf);
 const { departing } = require('./fleet-rules');
 const app = express();
 app.set('trust proxy', 1); // one proxy (the host's) sits in front of this server
@@ -130,9 +134,10 @@ app.get('/api/boats/:id/name', async (req, res) => {
   }
 });
 
-app.get('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), async (req, res) => {
+app.get('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), needs(), async (req, res) => {
   const { boatId, key } = req.params;
   if (!ALLOWED_KEYS.has(key)) return res.status(400).json({ error: 'unknown key' });
+  if (key === 'shipments' && !req.can.cargo) return res.json({ value: [], version: null });
   try {
     // Routine polling only needs to know whether anything changed, not the
     // embedded photo on every shipment -- and shipments can carry a lot of
@@ -207,7 +212,7 @@ async function saveDoc(boatId, key, value, version, saveId) {
   return rows.length ? rows[0].version : null;
 }
 
-app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), async (req, res) => {
+app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), needs(), async (req, res) => {
   const { boatId, key } = req.params;
   const { role } = req.session;
   if (!ALLOWED_KEYS.has(key)) return res.status(400).json({ error: 'unknown key' });
@@ -219,6 +224,7 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), asyn
   if (role === 'staff' && (key === 'settings' || key === 'trips')) {
     return res.status(403).json({ error: 'Only the owner or a manager can change this.' });
   }
+  if (!req.can.cargo) return res.status(403).json({ error: NOT_ALLOWED });
   try {
     const versionRows = await sql`SELECT save_id, floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version FROM app_data WHERE boat_id = ${boatId} AND key = ${key}`;
     const version = versionRows.length ? versionRows[0].version : null;
@@ -281,7 +287,7 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), asyn
       storedValue = storedValue.map(s => (s && s.photo) ? { ...s, photo: encryptField(s.photo, boatId) } : s);
       if (role === 'staff') {
         const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'shipments'`;
-        storedValue = access.mergeStaffShipments(currentRows.length ? currentRows[0].value : [], storedValue);
+        storedValue = access.mergeStaffShipments(currentRows.length ? currentRows[0].value : [], storedValue, req.can.pay);
       }
     }
     const saved = await saveDoc(boatId, key, storedValue, version, saveId);
@@ -2888,7 +2894,7 @@ async function syncSheetRow(boatId, sheetId, shipment){
   }
   return true;
 }
-app.post('/api/google/sheets/sync-row', requireBoat('owner', 'manager', 'staff'), async (req, res) => {
+app.post('/api/google/sheets/sync-row', requireBoat('owner', 'manager', 'staff'), needs('cargo'), async (req, res) => {
   const { sheetId, shipment } = req.body || {};
   if(!sheetId || !shipment || !shipment.id) return res.json({ ok:false });
   try{

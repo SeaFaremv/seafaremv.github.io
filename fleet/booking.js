@@ -73,7 +73,7 @@ const booking = createArea({
     },
     camera: id => openQrScanner({ title: 'Scan a ticket', hint: 'Point the camera at the ticket\u2019s QR code.', onCode: text => { if(!/^SEAFARE:/.test(text)) return false; checkCode(id, text); return true; } }),
     typed: () => {},
-    parcel: id => booking.openForm(parcelForm(booking.get(tripPath(id)).trip)),
+    parcel: id => { const d = booking.get(tripPath(id)); booking.openForm(parcelForm(d.trip, (d.can || EVERYTHING).pay)); },
     parcelstep: (arg, b) => { const [id, status] = arg.split('|'); booking.act('POST', speedPath(`/parcels/${id}`), { status }, { button: b }); },
     parcelpay: async (arg, b) => { const [id, method] = arg.split('|'); if(await booking.ask(method === 'cash' ? 'Did you get the cash?' : 'Has the money arrived in the bank?')) booking.act('POST', speedPath(`/parcels/${id}`), { method }, { button: b, say: 'Marked as paid' }); },
     parceldrop: async (arg, b) => { const [trip, id] = arg.split('|'); if(await booking.ask('Delete this parcel?', '', 'Delete') && await booking.send('DELETE', speedPath(`/parcels/${id}`), {}, { button: b, say: 'Deleted' })) booking.go('trip', trip); },
@@ -119,7 +119,7 @@ function bookingHome(data){
     ${data.refunds.length ? sfGroup(t('Money to give back')) + sfList(data.refunds.map(b => sfLine(b.name, `${bothWord(b.refund, b.refundUsd)}, ${spaced(b.code)}`, fleetPill('bad', t('To give')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
     ${sfStepper(data.day === data.today ? t('Today') : esc(dayName(data.day)), arDo('day', dayPlus(data.day, -1)), arDo('day', dayPlus(data.day, 1)))}
     ${data.trips.map(card).join('') || sfEmpty(t('No trips on this day.'))}
-    <div class="fl-pair">${sfBtn(t('Find a ticket'), arGo('find'))}${lead && ready.seats && ready.route ? sfBtn(t('Add a trip'), arDo('newtrip')) : ''}</div>
+    <div class="fl-pair">${data.canSell || (data.can || EVERYTHING).board ? sfBtn(t('Find a ticket'), arGo('find')) : ''}${lead && ready.seats && ready.route ? sfBtn(t('Add a trip'), arDo('newtrip')) : ''}</div>
     ${lead && !steps && data.boats.length ? sfList([sfLine(t(owner ? 'Seats, prices and times' : 'Times'), owner && data.sells !== 'yes' ? t(SELLS[data.sells][0]) : '', '', arDo('setup', owner ? 'setup' : 'times'))]) : ''}`;
 }
 function findScreen(data){
@@ -134,20 +134,22 @@ function ticketPill(b){
   if(b.people.every(p => p.boardedAt)) return fleetPill('in_transit', t('On board'));
   return b.paidAt ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : fleetPill('pending', t('Not paid'));
 }
+// An older server doesn't say what this person may do.
+const EVERYTHING = { sell: true, board: true, sail: true, cargo: true, pay: true, fuel: true };
 function tripScreen(data, id){
   const x = data.trip, live = data.bookings.filter(b => b.status !== 'cancelled'), gone = data.bookings.filter(b => b.status === 'cancelled'), lead = isTripLead(), open = ['open', 'sea'].includes(x.status);
-  const sells = data.canSell, early = x.day > todayHere(), step = open && nextStepWords(x), stop = Math.ceil(x.step / 2);
+  const sells = data.canSell, can = data.can || EVERYTHING, early = x.day > todayHere(), step = open && nextStepWords(x), stop = Math.ceil(x.step / 2);
   const line = b => sfLine(b.name + (b.people.length > 1 ? ` +${b.people.length - 1}` : ''), `${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}${x.stops.length > 2 ? `, ${sfWay([x.stops[b.from], x.stops[b.to]])}` : ''}`, ticketPill(b), arGo('ticket', `${id}|${b.id}`));
   return `${sfBack(arGo(''), t('Booking'))}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${tripPill(x)}</div>
     ${x.status === 'sea' && x.stops.length > 2 ? `<ol class="trip-steps">${x.stops.map((s, i) => `<li class="${i < stop || (i === stop && !(x.step % 2)) ? 'done' : ''}">${esc(s)}</li>`).join('')}</ol>` : ''}
     ${sfSums([[t('Sold'), tf('{a} of {b} seats', { a: x.sold, b: x.seats })], [t('On board'), x.boarded], x.unpaid ? [t('Bookings not paid'), x.unpaid] : null])}
-    ${open ? `<div class="fl-pair">${sells ? sfBtn(t('Sell tickets'), arDo('sell', id), 'btn-primary') : ''}${early ? '' : sfBtn(t('Scan tickets'), arGo('scan', id), sells ? '' : 'btn-primary')}</div>${sells ? '' : `<p class="fl-hint" style="margin:0 2px 12px;">${t('Seats are booked by the owner, a manager, the captain or the ticket office.')}</p>`}${early ? '' : sfBtn(step.label, `${arDo('next', id)} style="width:100%;"`)}` : ''}
-    ${sfGroup(t('Passengers'))}${sfList(live.map(line)) || sfEmpty(t('Nobody has booked yet.'))}
-    ${data.parcels.length || open ? sfGroup(t('Parcels')) : ''}${sfList(data.parcels.map(p => sfLine(p.what, `${p.receiver}, ${x.stops[p.to]}`, fleetPill(p.status === 'collected' ? 'delivered' : 'loaded', t(PARCEL_NAMES[p.status])), arGo('parcel', `${id}|${p.id}`))))}
-    ${open ? sfBtn(t('Add a parcel'), `${arDo('parcel', id)} style="width:100%;margin-bottom:14px;"`) : ''}
+    ${open ? `<div class="fl-pair">${sells ? sfBtn(t('Sell tickets'), arDo('sell', id), 'btn-primary') : ''}${early || !can.board ? '' : sfBtn(t('Scan tickets'), arGo('scan', id), sells ? '' : 'btn-primary')}</div>${sells ? '' : `<p class="fl-hint" style="margin:0 2px 12px;">${t('You can\u2019t book seats. The boat owner can turn this on for you.')}</p>`}${early || !can.sail ? '' : sfBtn(step.label, `${arDo('next', id)} style="width:100%;"`)}` : ''}
+    ${sells || can.board ? sfGroup(t('Passengers')) + (sfList(live.map(line)) || sfEmpty(t('Nobody has booked yet.'))) : ''}
+    ${can.cargo && (data.parcels.length || open) ? sfGroup(t('Parcels')) : ''}${sfList(data.parcels.map(p => sfLine(p.what, `${p.receiver}, ${x.stops[p.to]}`, fleetPill(p.status === 'collected' ? 'delivered' : 'loaded', t(PARCEL_NAMES[p.status])), arGo('parcel', `${id}|${p.id}`))))}
+    ${open && can.cargo ? sfBtn(t('Add a parcel'), `${arDo('parcel', id)} style="width:100%;margin-bottom:14px;"`) : ''}
     ${sfList([
-      sfLine(t('Passenger list'), t('For the harbour, to print or send'), '', arGo('list', id)),
+      sells || can.board ? sfLine(t('Passenger list'), t('For the harbour, to print or send'), '', arGo('list', id)) : '',
       lead && x.status === 'open' ? sfLine(t('Change the time'), '', '', arDo('time', id)) : '', lead && x.status === 'open' ? sfLine(t('Cancel this trip'), '', '', arDo('canceltrip', id)) : '',
     ].filter(Boolean))}
     ${gone.length ? sfGroup(t('Cancelled bookings')) + sfList(gone.map(line)) : ''}`;
@@ -319,10 +321,10 @@ function parcelScreen(data, arg){
   return `${sfBack(arGo('trip', tripId), t('Trip'))}<div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(p.what)}</h2><small>${esc(`${sfWay([x.stops[p.from], x.stops[p.to]])}, ${dayName(x.day)}, ${x.leaves}`)}</small></div>${fleetPill(p.status === 'collected' ? 'delivered' : 'loaded', t(PARCEL_NAMES[p.status]))}</div>
     <div class="fl-card fl-stats"><div><span>${t('From')}</span><b>${person(p.sender, p.senderMobile)}</b></div><div><span>${t('To')}</span><b>${person(p.receiver, p.receiverMobile)}</b></div><div><span>${t('Price')}</span><b>${fmtMoney(p.price)}${p.paidAt ? `, ${t('Paid')}` : ''}</b></div><div><span>${t('Code')}</span><b>${spaced(p.code)}</b></div></div>
     ${next ? sfBtn(t({ loaded: 'It is on the boat', arrived: 'It has arrived', collected: 'It has been collected' }[next]), arDo('parcelstep', `${id}|${next}`), 'btn-primary btn-lg') : ''}
-    <div class="fl-stack">${!p.paidAt && p.price ? `<div class="fl-pair" style="margin:0;">${sfBtn(t('Paid in cash'), arDo('parcelpay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('parcelpay', `${id}|transfer`))}</div>` : ''}
+    <div class="fl-stack">${!p.paidAt && p.price && (data.can || EVERYTHING).pay ? `<div class="fl-pair" style="margin:0;">${sfBtn(t('Paid in cash'), arDo('parcelpay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('parcelpay', `${id}|transfer`))}</div>` : ''}
       ${sfBtn(t('Send the parcel link'), `data-parcel-share="${esc(p.code)}" ${arDo('share', p.code)}`)}${isTripLead() ? sfBtn(t('Delete'), arDo('parceldrop', arg), 'btn-danger') : ''}</div>`;
 }
-function parcelForm(x){
+function parcelForm(x, mayPay){
   const id = newEntryId(), from = stopsLeft(x);
   return {
     title: 'Add a parcel', sub: tripTitle(x),
@@ -330,7 +332,7 @@ function parcelForm(x){
       { id: 'what', label: 'What is it?', type: 'text', max: 200 }, { id: 'sender', label: 'Sender\u2019s name', type: 'text' }, { id: 'senderMobile', label: 'Sender\u2019s mobile number', type: 'tel' },
       { id: 'receiver', label: 'Receiver\u2019s name', type: 'text' }, { id: 'receiverMobile', label: 'Receiver\u2019s mobile number', type: 'tel' },
       x.stops.length > 2 ? { id: 'from', label: 'From', type: 'select', value: from[0] && from[0][0], options: from } : null, x.stops.length > 2 ? { id: 'to', label: 'To', type: 'select', value: x.stops.length - 1, options: x.stops.map((s, i) => [i, s]).slice(1) } : null,
-      { id: 'price', label: 'Price, MVR', type: 'num', value: x.parcel || '' }, { id: 'method', label: 'Payment', type: 'select', value: 'cash', options: [['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')], ['', t('Not paid yet')]] },
+      { id: 'price', label: 'Price, MVR', type: 'num', value: x.parcel || '' }, !mayPay ? null : { id: 'method', label: 'Payment', type: 'select', value: 'cash', options: [['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')], ['', t('Not paid yet')]] },
     ],
     check: v => v.what && v.sender && v.receiver ? '' : 'Please fill in every box.',
     submit: v => sfSend('POST', `${tripPath(x.id)}/parcels`, { ...v, id, from: v.from === undefined ? 0 : Number(v.from), to: v.to === undefined ? x.stops.length - 1 : Number(v.to) }),

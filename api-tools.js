@@ -20,6 +20,15 @@ function photoOf(v, allowed = true){
   return allowed && typeof v === 'string' && v.length <= PHOTO_MAX && PHOTO.test(v) ? v : false;
 }
 
+// For staff, one of these has to be turned on by the owner. `req.can` then
+// says what else this person may do.
+const NOT_ALLOWED = 'The owner has not turned this on for you.';
+const createNeeds = allowOf => (...keys) => answer(async (req, res, next) => {
+  req.can = await allowOf(req.session, req.boatId);
+  if(!keys.length || keys.some(k => req.can[k])) next();
+  else no(res, 403, NOT_ALLOWED);
+});
+
 // The name to show beside an entry, as the boat knows this person now.
 const createNames = sql => async function nameOf(s, boatId){
   if(s.role === 'owner'){
@@ -32,4 +41,4 @@ const createNames = sql => async function nameOf(s, boatId){
   return (me && me.name) || (s.role === 'manager' ? 'Manager' : 'Staff');
 };
 
-module.exports = { LEADS, EVERYONE, answer, no, madeByKey, isLead, goodId, photoOf, createNames };
+module.exports = { LEADS, EVERYONE, answer, no, madeByKey, isLead, goodId, photoOf, createNames, createNeeds, NOT_ALLOWED };

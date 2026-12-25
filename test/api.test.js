@@ -217,7 +217,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await add(C.token, 'fuel', { litres: 50, total: 830 });
       const mine = await see(C.staff);
       assert.ok(mine.entries.length && mine.entries.every(e => e.by === 'Ali' && e.mine));
-      assert.deepEqual(Object.keys(mine.boat).sort(), ['details', 'hours', 'id', 'kind', 'name', 'stopped']);
+      assert.deepEqual(Object.keys(mine.boat).sort(), ['allow', 'details', 'hours', 'id', 'kind', 'name', 'stopped']);
       assert.deepEqual(mine.boat.details, { engines: 1 });
       for(const kind of ['repair', 'paper']) assert.equal((await add(C.staff, kind, { what: 'x', type: 'radio', ends: '2027-01-01' })).status, 403);
       const owners = (await see()).entries.find(e => e.by === 'Owner');
@@ -596,6 +596,72 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await cancel(await sell(bee));
       await setJob('Bee', 'crew');
       assert.equal((await sell(bee)).status, 403);
+    });
+    await t.test('the owner turns things on and off for one person', async () => {
+      const who = (await get(`/api/staff/${S1.boatId}`, S1.token)).people.find(x => x.name === 'Bee'), path = `/api/staff/${S1.boatId}/people/${who.id}`;
+      assert.deepEqual(who.allow, { sell: false, board: true, sail: true, cargo: true, pay: true, fuel: true });
+      const allow = (body, token = S1.token) => call('PUT', path + '/allow', { token, body });
+      for(const token of [S1.manager, S1.staff, bee]) assert.equal((await allow({ sell: true }, token)).status, 403);
+      for(const bad of [{}, { sell: 'x' }, { owner: true }]) assert.equal((await allow(bad)).status, 400);
+      const other = await signUp({}); assert.equal((await call('PUT', `/api/staff/${other.boatId}/people/${who.id}/allow`, { token: other.token, body: { sell: true } })).status, 404);
+      const sell = () => send('POST', `/trips/${T2.id}/bookings`, booking([6], { method: 'cash' }), bee);
+      assert.equal((await allow({ sell: true })).status, 200);
+      const sold = await sell(); assert.equal(sold.status, 200);
+      assert.equal((await allow({ sell: false })).status, 200);
+      assert.equal((await sell()).status, 403);
+      const b = (await open(T2.id)).bookings.find(x => x.code === sold.code), parcel = { id: 'parcel-allow-1', from: 0, to: 2, sender: 'A', senderMobile: '7771111', receiver: 'B', receiverMobile: '7772222', what: 'Fish', price: 40 };
+      assert.equal((await send('POST', `/trips/${T2.id}/parcels`, parcel, bee)).status, 200);
+      await allow({ pay: false });
+      assert.equal((await send('POST', '/parcels/parcel-allow-1', { method: 'cash' }, bee)).status, 403);
+      assert.equal((await send('POST', '/parcels/parcel-allow-1', { status: 'loaded' }, bee)).status, 200);
+      assert.equal((await send('POST', `/trips/${T2.id}/parcels`, { ...parcel, id: 'parcel-allow-2', method: 'cash' }, bee)).status, 403);
+      await allow({ board: false, sail: false, cargo: false, fuel: false });
+      const seen = await send('GET', `/trips/${T2.id}`, undefined, bee);
+      assert.deepEqual([seen.bookings, seen.parcels, seen.can.board], [[], [], false]);
+      for(const [m, p, body] of [['POST', `/trips/${T2.id}/next`, { step: 0 }], ['POST', `/trips/${T2.id}/scan`, { code: b.code }], ['POST', `/bookings/${b.id}/board`, {}], ['GET', '/find?q=Ali'], ['POST', '/parcels/parcel-allow-1', { status: 'arrived' }], ['POST', `/trips/${T2.id}/parcels`, { ...parcel, id: 'parcel-allow-3' }]]) assert.equal((await send(m, p, body, bee)).status, 403, p);
+      const entry = (kind, data) => post(`/api/fleet/${S1.boatId}/entries`, { id: 'allow-' + kind + '-1', kind, data }, bee);
+      assert.equal((await entry('fuel', { litres: 10, total: 166 })).status, 403);
+      assert.equal((await entry('fault', { what: 'Pump' })).status, 200);
+      assert.equal((await get(`/api/fleet/${S1.boatId}`, bee)).boat.allow.fuel, false);
+      assert.equal((await get(`/api/data/${S1.boatId}/shipments`, bee)).value.length, 0);
+      assert.equal((await call('PUT', `/api/data/${S1.boatId}/shipments`, { token: bee, body: { value: [] } })).status, 403);
+      await allow({ board: true, sail: true, cargo: true, pay: true, fuel: true });
+      await call('DELETE', base + '/parcels/parcel-allow-1', { token: S1.token });
+      await send('POST', `/bookings/${b.id}/cancel`, { refund: b.total }); await send('POST', `/bookings/${b.id}/refunded`);
+      await call('POST', `/api/fleet/${S1.boatId}/entries/allow-fault-1/close`, { token: S1.token, body: {} });
+    });
+    await t.test('payment for cargo stays as it was for somebody who may not take it', async () => {
+      const F = await crew(await signUp({})), data = `/api/data/${F.boatId}/shipments`, one = { id: 'CF-PAY', name: 'A', status: 'loaded', items: [{ name: 'x', qty: 1, price: 5 }], total: 5, invoiceId: 'INV-1', paid: false };
+      const save = async (token, value) => call('PUT', data, { token, body: { value, version: (await get(data, F.token)).version } });
+      assert.equal((await save(F.token, [one])).status, 200);
+      const who = (await get(`/api/staff/${F.boatId}`, F.token)).people.find(x => x.name === 'Ali');
+      await call('PUT', `/api/staff/${F.boatId}/people/${who.id}/allow`, { token: F.token, body: { pay: false } });
+      const paid = { ...one, status: 'in_transit', paid: true, paymentMethod: 'cash' };
+      assert.equal((await save(F.staff, [paid])).status, 200);
+      let [now] = (await get(data, F.token)).value; assert.deepEqual([now.paid, now.status], [false, 'in_transit']);
+      await call('PUT', `/api/staff/${F.boatId}/people/${who.id}/allow`, { token: F.token, body: { pay: true } });
+      await save(F.staff, [paid]); [now] = (await get(data, F.token)).value; assert.equal(now.paid, true);
+    });
+    await t.test('a new PIN, only the boat they are on, and none without a boat', async () => {
+      const F = await crew(await signUp({})), list = async () => (await get(`/api/staff/${F.boatId}`, F.token)).people, path = id => `/api/staff/${F.boatId}/people/${id}`;
+      const who = (await list()).find(x => x.name === 'Ali');
+      assert.equal((await post(path(who.id) + '/pin', {}, F.staff)).status, 403);
+      const { pin } = await post(path(who.id) + '/pin', {}, F.token);
+      assert.match(pin, /^\d{4}$/);
+      assert.equal((await get(`/api/fleet/${F.boatId}`, F.staff)).status, 401); // the old phone is out
+      assert.equal((await post('/api/staff-login/' + F.boatId, { pin: '1111' })).status, 401);
+      const again = await post('/api/staff-login/' + F.boatId, { pin }); assert.equal(again.name, 'Ali');
+      for(const p of [`/api/fleet/${S1.boatId}`, `/api/speed/${S1.boatId}`, `/api/data/${S1.boatId}/trips`, `/api/staff/${S1.boatId}/me`]) assert.equal((await get(p, again.token)).status, 403, p);
+      // Somebody new, without a mobile number.
+      assert.equal((await post(`/api/staff/${F.boatId}/people`, { id: 'person-pin-1', name: 'Zed', job: 'crew', boatId: F.boatId }, F.token)).status, 200);
+      const zed = await post(path('person-pin-1') + '/pin', {}, F.token);
+      assert.equal((await post('/api/staff-login/' + F.boatId, { pin: zed.pin })).name, 'Zed');
+      assert.equal((await list()).filter(x => x.name === 'Zed').length, 1);
+      assert.equal((await post(path('person-pin-1') + '/pin', {}, F.manager)).status, 200);
+      assert.equal((await call('PUT', path(who.id), { token: F.token, body: { name: 'Ali', job: 'crew', boatId: '' } })).status, 200);
+      assert.equal((await get(`/api/fleet/${F.boatId}`, again.token)).status, 401);
+      assert.equal((await list()).find(x => x.id === who.id).signIn, null);
+      assert.equal((await post(path(who.id) + '/pin', {}, F.token)).status, 409);
     });
     await t.test('one seat can be sold for different legs', async () => {
       const a = await send('POST', `/trips/${T2.id}/bookings`, booking([1], { from: 0, to: 1 })), b = await send('POST', `/trips/${T2.id}/bookings`, booking([1], { from: 1, to: 2 }));

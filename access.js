@@ -52,7 +52,7 @@ const itemsTotal = items => (Array.isArray(items) ? items : []).reduce((n, i) =>
 
 // Staff load, deliver and collect. They can't undo a payment or a delivery,
 // change cargo that already has an invoice, or delete cargo with items.
-function mergeStaffShipments(stored, incoming){
+function mergeStaffShipments(stored, incoming, mayTakePayment = true){
   const before = Array.isArray(stored) ? stored : [];
   const sent = new Map((Array.isArray(incoming) ? incoming : []).filter(s => s && s.id).map(s => [s.id, s]));
   const out = [];
@@ -64,7 +64,7 @@ function mergeStaffShipments(stored, incoming){
     copy(old, s, ['voided', 'foldedIntoReport', 'createdAt', 'tripId']);
     if(old.invoiceId) copy(old, s, ['items', 'total', 'invoiceId']);
     else s.total = itemsTotal(s.items);
-    if(old.paid) copy(old, s, ['paid', 'paymentMethod', 'paidAt']);
+    if(old.paid || !mayTakePayment) copy(old, s, ['paid', 'paymentMethod', 'paidAt']);
     if(STATUS_ORDER.indexOf(s.status) < STATUS_ORDER.indexOf(old.status)){
       copy(old, s, ['status', 'loadedAt', 'inTransitAt', 'deliveredAt', 'deliveredIsland', 'deliveryNote', 'actualReceiverName', 'actualReceiverMobile']);
     }
