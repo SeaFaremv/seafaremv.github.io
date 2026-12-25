@@ -31,6 +31,7 @@ function createArea(o){
     isOpen: o.isOpen || (() => state.entryMode === 'internal' && state.tab === o.tab),
     paths(){ return [].concat(o.source(area.view, area.arg) || []); },
     get(path){ return answers[path]; },
+    drop(path){ delete answers[path]; delete asked[path]; }, // too old to show even for a moment
     forget(){ for(const k in answers) delete answers[k]; Object.assign(area, { view: '', arg: null, form: null, failed: '' }); o.reset?.(); },
     // Ask again the next time something is drawn.
     stale(){ for(const k in asked) delete asked[k]; },

@@ -336,6 +336,43 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal(mona.canMove, false);
       assert.equal((await move(mona.id, M.boatId, two)).status, 409);
     });
+    await t.test('two people change places in one step', async () => {
+      const add = (id, job, boatId, mobile = '') => post(base(M.boatId) + '/people', { id, name: id, mobile, job, boatId }, M.token);
+      for(const x of [['swap-cap-a', 'captain', M.boatId, '7803401'], ['swap-cap-b', 'captain', two], ['swap-cap-c', 'captain', null], ['swap-off-d', 'office', two]]) assert.equal((await add(...x)).status, 200, x[0]);
+      await post('/api/staff-signin/start', { mobile: '7803401' });
+      const a = (await post('/api/staff-signin/code', { mobile: '7803401', code: texts().pop().code, pin: '482913' })).token;
+      const swap = (id, other, from, token = M.token, at = M.boatId) => call('PUT', `${base(at)}/people/${id}/swap`, { token, body: { with: other, from } });
+      const where = async () => Object.fromEntries((await q("SELECT id, boat_id FROM staff_people WHERE id LIKE 'swap-cap-%'")).map(r => [r.id.slice(-1), r.boat_id === two ? 2 : r.boat_id ? 1 : 0]));
+      // With the captain of the other boat: the two switch, also when sent twice at once.
+      assert.deepEqual((await Promise.all([swap('swap-cap-a', 'swap-cap-b', two), swap('swap-cap-a', 'swap-cap-b', two)])).map(r => r.status), [200, 200]);
+      assert.deepEqual(await where(), { a: 2, b: 1, c: 0 });
+      assert.equal((await get(base(M.boatId) + '/me', a)).status, 401);
+      assert.equal((await post('/api/staff-signin/pin', { mobile: '7803401', pin: '482913' })).boatId, two);
+      assert.deepEqual([(await users(two)).some(u => u.id === 'swap-cap-a'), (await users(M.boatId)).some(u => u.id === 'swap-cap-a')], [true, false]);
+      // With somebody on no boat: the old one comes off and can't sign in.
+      assert.equal((await swap('swap-cap-a', 'swap-cap-c', null, M.token, two)).status, 200);
+      assert.deepEqual(await where(), { a: 0, b: 1, c: 2 });
+      assert.equal((await users(two)).some(u => u.id === 'swap-cap-a'), false);
+      // Old screens, strangers and nonsense change nothing.
+      assert.equal((await swap('swap-cap-b', 'swap-cap-a', two)).status, 409);
+      assert.equal((await swap('swap-cap-b', 'swap-cap-b', M.boatId)).status, 404);
+      assert.equal((await swap('swap-cap-b', 'swap-cap-c', two, out.token, out.boatId)).status, 404);
+      const both = await Promise.all([swap('swap-cap-b', 'swap-cap-c', two), swap('swap-cap-b', 'swap-cap-a', null)]), at = await where();
+      assert.deepEqual(both.map(r => r.status).sort(), [200, 409]);
+      assert.equal(Object.values(at).filter(x => x === 1).length, 1, JSON.stringify(at));
+      // A manager switches with the owner's other boat, but can't just take people from it.
+      const boss = (await post(`/api/manager-login/${M.boatId}`, { pin: '5555' })).token;
+      await q("UPDATE staff_people SET boat_id = CASE id WHEN 'swap-cap-a' THEN $1 WHEN 'swap-cap-b' THEN $2 END WHERE id LIKE 'swap-cap-%'", [M.boatId, two]);
+      const list = (await get(base(M.boatId) + '/crew?day=' + day, boss)).people;
+      assert.deepEqual([list.find(p => p.id === 'swap-cap-b').swapOnly, list.find(p => p.id === 'swap-cap-c').swapOnly, list.some(p => p.id === 'swap-off-d')], [true, undefined, false]);
+      assert.equal((await move('swap-cap-b', two, M.boatId, boss)).status, 404);
+      assert.equal((await swap('swap-cap-a', 'swap-off-d', two, boss)).status, 404);
+      assert.equal((await swap('swap-cap-a', 'swap-cap-b', two, boss)).status, 200);
+      assert.deepEqual(await where(), { a: 2, b: 1, c: 0 });
+      const mona = (await get(base(M.boatId) + '/crew', M.token)).people.find(p => p.name === 'Mona');
+      assert.equal((await swap(mona.id, 'swap-cap-a', two)).status, 409);
+      await q("DELETE FROM staff_people WHERE id LIKE 'swap-%'");
+    });
     await t.test('nobody else can, and only between the owner\u2019s boats', async () => {
       assert.equal((await move('crew-man-1', two, out.boatId)).status, 400);
       assert.equal((await move('crew-man-1', two, out.boatId, out.token, out.boatId)).status, 404);
@@ -783,6 +820,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const [one, two] = [await open(T1.id), (await trips(day(2)))[0]];
       assert.deepEqual([one.trip.seats, one.trip.oldSeats, two.seats], [6, true, 5]);
       await send('PUT', '/seats', seats);
+    });
+    await t.test('a trip shows its people to the owner and managers only', async () => {
+      const x = (await trips(day(9)))[0];
+      const own = await get(`${base}/trips/${x.id}`, S1.token), staffSees = await get(`${base}/trips/${x.id}`, bee);
+      assert.ok(own.people.length > 0 && own.people.every(p => p.id && p.job && Array.isArray(p.away)));
+      assert.equal(staffSees.status, 200);
+      assert.equal('people' in staffSees, false);
     });
     await t.test('a customer signs up, pays with a slip, and gets the ticket when the boat approves', async () => {
       const T9 = (await trips(day(9)))[0], at = '/api/customer/', mobile = '7905555', body = booking([1, 2], { mobile: '+960 790 5555' });

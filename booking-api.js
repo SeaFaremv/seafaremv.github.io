@@ -15,7 +15,7 @@ const newCode = () => Array.from(crypto.randomBytes(10), n => LETTERS[n % 32]).j
 const cleanCode = v => String(v || '').toUpperCase().replace(/^SEAFARE:/, '').replace(/[^A-Z0-9]/g, '').slice(0, 10);
 const DAYS_AHEAD = 30;
 
-module.exports = function createBooking({ sql, auth, encryptField, decryptField, stoppedBy, notifyAdmin, allowOf }){
+module.exports = function createBooking({ sql, auth, encryptField, decryptField, stoppedBy, notifyAdmin, allowOf, crewOf }){
   const { requireBoat, limit, requireAdmin } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -409,7 +409,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
               AND NOT EXISTS (SELECT 1 FROM staff_leave l WHERE l.person_id = p.id AND l.status = 'approved' AND l.from_day <= ${t.day} AND l.to_day >= ${t.day}) ORDER BY p.job, p.name`,
         withNumbers([t]),
       ]);
-      res.json({ ok:true, can, canSell: can.sell, trip: { ...trips[0], registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
+      // Who sails it, while it still can be changed: only for the owner and managers.
+      const people = isLead(req.session) && ['open', 'sea'].includes(t.status) ? (await crewOf(req.session.target.boat_org, { [t.boat_id]: [t.day] }))[t.boat_id] : undefined;
+      res.json({ ok:true, can, canSell: can.sell, people, trip: { ...trips[0], registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
         bookings: can.sell || can.board ? await bookingsWhere(rows, t.organization_id) : [], taken: seats.map(x => ({ seat: x.seat, leg: x.leg, bookingId: x.booking_id })), parcels: can.cargo ? parcels.map(showParcel) : [], crew: captains });
     }));
     app.put(`${base}/trips/:tripId/time`, requireBoat(...LEADS), answer(async (req, res) => {

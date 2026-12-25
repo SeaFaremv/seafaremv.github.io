@@ -167,10 +167,10 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
   }
   // Their sign-in goes along to another boat. After a new number they have to
   // get a code first, so the old phone is signed out. Answers why not, or ''.
-  async function moveSignIn(p, to, change, newNumber){
+  async function moveSignIn(p, to, change, newNumber, room){
     const user = p.loginRole === 'staff' && (await logins.all(p.loginBoat)).find(u => access.userKey(u) === p.loginKey);
     if(!user) return '';
-    const moved = to !== p.loginBoat, again = newNumber && user.phone, full = moved && await logins.full(to);
+    const moved = to !== p.loginBoat, again = newNumber && user.phone, full = moved && !room && await logins.full(to);
     if(full) return full;
     await sql.transaction([
       logins.put(to, p.loginKey, { ...user, id: p.loginKey, ...change, ...(again && { pin: '', phone: false }) }),
@@ -188,6 +188,8 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
   // Whom somebody may put on a boat: an owner anyone, a manager only crew who
   // are on no boat.
   const mayTake = (s, p) => !p.leftAt && p.loginRole !== 'manager' && (isOwner(s) || (!p.boatId && CREW.includes(p.job)));
+  // Whom a manager may only change places with: crew of the owner's other boats.
+  const maySwap = (s, p) => mayTake(s, p) || (!p.leftAt && p.loginRole !== 'manager' && !!p.boatId && CREW.includes(p.job));
   // Answers (person, days) -> the days they are not at work, and why.
   async function awayOf(ids, days){
     const first = [...days].sort()[0];
@@ -314,11 +316,11 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
     }));
     // The people of one boat, and who else could be put on it.
     app.get('/api/staff/:boatId/crew', requireBoat(...LEADS), answer(async (req, res) => {
-      const { session: s, boatId } = req, now = today(), people = (await everyone(orgOf(s))).filter(p => p.boatId === boatId ? sees(s, boatId, p) : mayTake(s, p)).sort(byJob);
+      const { session: s, boatId } = req, now = dateOf(req.query.day) ? req.query.day : today(), people = (await everyone(orgOf(s))).filter(p => p.boatId === boatId ? sees(s, boatId, p) : maySwap(s, p)).sort(byJob);
       const away = await awayOf(people.map(p => p.id), [now]);
       res.json({
         ok:true, today: now, boats: await sql`SELECT id, name FROM boats WHERE organization_id = ${orgOf(s)} AND (status <> 'suspended' OR id = ${boatId}) ORDER BY created_at`,
-        people: people.map(p => ({ id: p.id, name: p.name, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p), canMove: p.loginRole !== 'manager', away: away(p.id, [now]) })),
+        people: people.map(p => ({ id: p.id, name: p.name, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p), canMove: p.loginRole !== 'manager', swapOnly: (p.boatId !== boatId && !mayTake(s, p)) || undefined, away: away(p.id, [now]) })),
       });
     }));
     // To another boat, or off this one (boatId null). `from` is where the
@@ -336,6 +338,34 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(!moved.length) return no(res, 409, CHANGED);
       if(to) await moveSignIn(p, to);
       else if(p.loginKey) await dropSignIn(p);
+      res.json({ ok:true });
+    }));
+    // Somebody else (`with`) takes this person's place on the boat. This person
+    // goes where the other one was: their boat, or no boat (`from` null). Both
+    // move together or not at all.
+    app.put('/api/staff/:boatId/people/:personId/swap', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, b = req.body || {}, from = b.from || null, other = String(b.with || '');
+      const p = await find(s, boatId, req.params.personId, x => true), q = await find(s, boatId, other, (x, id, y) => maySwap(x, y) || y.boatId === boatId);
+      if(!p || !q || p.leftAt || p.id === q.id || from === boatId) return no(res, 404, NOT_HERE);
+      if([p, q].some(x => x.loginRole === 'manager')) return no(res, 409, 'Managers have a sign-in for their own boat, so they can\u2019t be moved here.');
+      if(!isOwner(s) && ![p, q].every(x => CREW.includes(x.job))) return no(res, 404, NOT_HERE);
+      const done = (x, y) => x.boatId === from && y.boatId === boatId;
+      if(done(p, q)) return res.json({ ok:true }); // sent again after the answer was lost
+      if(p.boatId !== boatId || q.boatId !== from) return no(res, 409, CHANGED);
+      if((await sql`SELECT id FROM boats WHERE id = ANY(${[boatId, from].filter(Boolean)}::text[]) AND organization_id = ${orgOf(s)} AND status <> 'suspended'`).length !== (from ? 2 : 1)) return no(res, 400, 'Choose the boat.');
+      // Only one of them signs in: that boat gets one more.
+      const more = !!p.loginKey === !!q.loginKey ? '' : q.loginKey ? boatId : from, full = more && await logins.full(more);
+      if(full) return no(res, 409, full);
+      const moved = await sql`
+        WITH now AS (SELECT id, boat_id FROM staff_people WHERE id IN (${p.id}, ${q.id}) AND left_at IS NULL ORDER BY id FOR UPDATE),
+          good AS (SELECT count(*) = 2 AS ok FROM now WHERE (id = ${p.id} AND boat_id = ${boatId}) OR (id = ${q.id} AND boat_id IS NOT DISTINCT FROM ${from}::text))
+        UPDATE staff_people x SET boat_id = CASE WHEN x.id = ${p.id} THEN ${from}::text ELSE ${boatId} END FROM good WHERE good.ok AND x.id IN (${p.id}, ${q.id}) RETURNING x.id`;
+      if(!moved.length){
+        const rows = await sql`SELECT * FROM staff_people WHERE id IN (${p.id}, ${q.id})`, at = id => toPerson(rows.find(r => r.id === id));
+        return done(at(p.id), at(q.id)) ? res.json({ ok:true }) : no(res, 409, CHANGED);
+      }
+      if(from) await moveSignIn(p, from, null, false, true); else if(p.loginKey) await dropSignIn(p);
+      await moveSignIn(q, boatId, null, false, true);
       res.json({ ok:true });
     }));
     // Takes the person off the list and ends their sign-in. Pay already made

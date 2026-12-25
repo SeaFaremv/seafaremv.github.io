@@ -17,6 +17,9 @@ const crew = createArea({
       if(!pick) return;
       if(pick.edit){ openPerson(id); return; }
       const name = x => (data.boats.find(y => y.id === x) || {}).name || '';
+      // One captain a boat: two captains on two boats change places.
+      const captains = p.job === 'captain' && p.boatId && pick.to ? data.people.filter(x => x.job === 'captain' && x.canMove && x.id !== id && x.boatId === (here ? pick.to : crew.arg)) : [];
+      if(captains.length === 1){ if(await changePlaces(crew, crew.arg, data, ...(here ? [p, captains[0]] : [captains[0], p]), b)) crew.draw(); return; }
       const more = pick.to ? (p.boatId ? tf('From {a} to {b}.', { a: name(p.boatId), b: name(pick.to) }) : name(pick.to)) + (p.signIn && p.boatId ? `\n${t('They sign in again, and then see the new boat.')}` : '')
         : t('They stay on the staff list.') + (p.signIn ? `\n${t('They can\u2019t open the app until you put them on a boat again. They then get a new code.')}` : '');
       if(!(await askChoice(pick.to ? tf('Move {name}?', { name: p.name }) : tf('Take {name} off this boat?', { name: p.name }), more, [{ label: t(pick.to ? 'Move' : 'Take off'), value: true, main: true }]))) return;
@@ -25,8 +28,20 @@ const crew = createArea({
     },
   },
 });
+const signInAgain = people => people.some(p => p.signIn) ? `\n${t('They sign in again, and then see the new boat.')}` : '';
+// `q` takes the place of `p`, who is on this boat. True when it is done.
+async function changePlaces(area, boatId, data, p, q, button){
+  const name = id => (data.boats.find(x => x.id === id) || {}).name || '';
+  const more = q.boatId ? `${tf('{name} goes to {boat}.', { name: q.name, boat: name(boatId) })}\n${tf('{name} goes to {boat}.', { name: p.name, boat: name(q.boatId) })}${signInAgain([p, q])}`
+    : `${tf('{name} goes to {boat}.', { name: q.name, boat: name(boatId) })}\n${tf('{name} comes off this boat and stays on the staff list.', { name: p.name })}${p.signIn ? ` ${t('They can\u2019t open the app until you put them on a boat again. They then get a new code.')}` : ''}`;
+  if(!(await askChoice(tf(q.boatId ? 'Switch {a} and {b}?' : 'Replace {a} with {b}?', { a: p.name, b: q.name }), more, [{ label: t(q.boatId ? 'Switch' : 'Replace'), value: true, main: true }]))) return false;
+  const ok = await area.send('PUT', `/api/staff/${boatId}/people/${encodeURIComponent(p.id)}/swap`, { with: q.id, from: q.boatId }, { button, say: q.boatId ? 'Switched' : 'Replaced' });
+  crewChanged();
+  return !!ok;
+}
+function crewChanged(){ fleet.loadedAt = 0; staff.stale(); crew.stale(); booking.stale(); }
 function crewOfBoat(data, boatId){
-  const name = id => (data.boats.find(x => x.id === id) || {}).name || '', here = data.people.filter(p => p.boatId === boatId), others = data.people.filter(p => p.boatId !== boatId && p.canMove);
+  const name = id => (data.boats.find(x => x.id === id) || {}).name || '', here = data.people.filter(p => p.boatId === boatId), others = data.people.filter(p => p.boatId !== boatId && p.canMove && !p.swapOnly);
   const away = p => p.away[0] ? dayPill(p.away[0].status) : '';
   return `${sfBack(arDo('back'), crew.fromList ? t('Fleet') : name(boatId))}<h2>${t('Staff')}</h2><p class="sub">${esc(name(boatId))}</p>
     ${here.length ? sfList(here.map(p => sfLine(p.name, t(JOB_NAMES[p.job]), away(p), p.canEdit ? arDo('person', p.id) : ''))) : sfEmpty(t('Nobody is on this boat yet.'))}
