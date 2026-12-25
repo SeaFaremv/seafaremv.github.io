@@ -21,12 +21,16 @@ function cleanAllow(raw){
 }
 const JOBS = ['captain', 'crew', 'engineer', 'office', 'other'];
 const DAYS = ['work', 'off', 'sick', 'absent'];
-const LEAVE = ['annual', 'sick', 'unpaid', 'other'];
+const LEAVE = ['annual', 'sick', 'family', 'unpaid', 'other'];
 const PAPERS = ['id', 'licence', 'medical', 'training', 'other'];
 const PAY_TYPES = ['monthly', 'trip', 'both'];
-// Overtime at 1.25, on Fridays and holidays 1.5; 208 hours and
-// 30 days make a month.
-const PAY = { overtime: 1.25, holiday: 1.5, hours: 208, days: 30 };
+// 208 hours and 30 days make a month.
+const PAY = { hours: 208, days: 30 };
+// What the owner sets for all staff: the days of leave each person has in a
+// year ('sick' is medical leave), and how many times an extra hour is paid.
+const LIMITED = { annual: 'annual leave', sick: 'medical leave', family: 'family responsibility leave' };
+const STAFF_RULES = { annual: 30, sick: 15, family: 10, overtime: 1.25, holiday: 1.5 };
+const staffRules = saved => ({ ...STAFF_RULES, ...saved });
 
 const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const month = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null;
@@ -48,6 +52,16 @@ function cleanTerms(raw){
   if(v.type !== 'trip' && !basic) return { error: 'Enter the monthly salary.' };
   if(v.type !== 'monthly' && !rate) return { error: 'Enter the pay for each trip.' };
   return { data: { type: v.type, basic: v.type === 'trip' ? 0 : basic, rate: v.type === 'monthly' ? 0 : rate } };
+}
+function cleanRules(raw){
+  const v = raw || {}, data = {};
+  for(const k of Object.keys(STAFF_RULES)){
+    const leave = k in LIMITED, n = number(v[k], leave ? 365 : 10, leave ? 0 : 2);
+    if(n === null || Number.isNaN(n)) return { error: leave ? 'Enter the days of leave, from 0 to 365.' : 'Enter how many times an extra hour is paid.' };
+    if(!leave && n < 1) return { error: 'An extra hour is paid at least 1 time.' };
+    data[k] = n;
+  }
+  return { data };
 }
 function cleanDay(raw){
   const v = raw || {}, overtime = number(v.overtime, 24, 1) || 0, holiday = number(v.holiday, 24, 1) || 0;
@@ -102,13 +116,35 @@ function countMonth(m, entries, leave){
   }
   return out;
 }
-function payslip(terms, count, extra){
+// How many days of each kind of leave are used in one year. A day counts once,
+// Fridays too. What was entered for a day wins, and a day entered as sick is
+// medical leave.
+function leaveUsed(year, entries, leaves){
+  const out = {}, seen = new Set(), add = (kind, date) => { if(!seen.has(date)){ seen.add(date); out[kind] = (out[kind] || 0) + 1; } };
+  for(const e of entries) if(e.day.startsWith(`${year}-`)) add(e.status, e.day);
+  for(const l of leaves){
+    const last = l.to < `${year}-12-31` ? l.to : `${year}-12-31`;
+    for(let ms = Date.parse(l.from > `${year}-01-01` ? l.from : `${year}-01-01`); ms <= Date.parse(last); ms += 86400000) add(l.kind, new Date(ms).toISOString().slice(0, 10));
+  }
+  return out;
+}
+const leaveLeft = (set, year, entries, leaves) => { const used = leaveUsed(year, entries, leaves); return Object.keys(LIMITED).map(kind => ({ kind, days: set[kind], used: used[kind] || 0 })); };
+// Why this leave can't be added to `leaves`, or ''.
+function leaveOver(set, ask, entries, leaves){
+  if(!(ask.kind in LIMITED)) return '';
+  for(let year = Number(ask.from.slice(0, 4)); year <= Number(ask.to.slice(0, 4)); year++){
+    const before = leaveUsed(year, entries, leaves)[ask.kind] || 0, after = leaveUsed(year, entries, [...leaves, ask])[ask.kind] || 0, left = Math.max(0, set[ask.kind] - before);
+    if(after > before && after > set[ask.kind]) return left ? `Only ${left} ${left === 1 ? 'day' : 'days'} of ${LIMITED[ask.kind]} ${left === 1 ? 'is' : 'are'} left in ${year}.` : `No ${LIMITED[ask.kind]} is left in ${year}.`;
+  }
+  return '';
+}
+function payslip(terms, count, extra, set = STAFF_RULES){
   const t = terms || { type: 'monthly', basic: 0, rate: 0 }, hour = t.basic / PAY.hours;
   const basic = t.basic, tripPay = round(t.rate * extra.trips);
-  const overtime = round(hour * (count.overtime * PAY.overtime + count.holiday * PAY.holiday));
+  const overtime = round(hour * (count.overtime * set.overtime + count.holiday * set.holiday));
   const absence = round(Math.min(basic, basic / PAY.days * (count.absent + count.unpaid)));
   const cost = round(basic + tripPay + overtime + extra.allowance - absence);
-  return { basic, tripPay, overtime, allowance: extra.allowance, absence, advance: extra.advance, cost, net: round(cost - extra.advance) };
+  return { basic, tripPay, overtime, allowance: extra.allowance, absence, advance: extra.advance, cost, net: round(cost - extra.advance), times: [set.overtime, set.holiday] };
 }
 
 const paperDays = (ends, today) => daysBetween(today, ends);
@@ -131,5 +167,5 @@ function matchSignIns(signIns, people){
 
 module.exports = {
   ALLOW, allowed, cleanAllow, JOBS, month, daysOfMonth, cleanPerson, cleanTerms, cleanDay, cleanLeave, cleanPaper, cleanMonth,
-  dayStatus, worksFrom, countMonth, payslip, paperDue, matchSignIns,
+  staffRules, cleanRules, leaveLeft, leaveOver, dayStatus, worksFrom, countMonth, payslip, paperDue, matchSignIns,
 };

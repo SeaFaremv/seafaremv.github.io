@@ -90,10 +90,13 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
   }
 
   // Everything the list shows for each of these boats.
-  async function overview(boats, organizationId){
+  async function overview(boats, organizationId, owner = true){
     const ids = boats.map(b => b.id), day = today(), monthStart = `${day.slice(0, 7)}-01T00:00:00+05:00`;
     const speed = boats.filter(b => b.kind === 'speedboat').map(b => b.id);
-    const [docs, open, fuel, hours, month, trips] = await Promise.all([
+    const [asked, docs, open, fuel, hours, month, trips] = await Promise.all([
+      // Leave to approve. People without a boat, and managers, ask the owner.
+      sql`SELECT COALESCE(p.boat_id, ${ids[0] || null}::text) AS boat_id, count(*)::int AS n FROM staff_leave l JOIN staff_people p ON p.id = l.person_id
+          WHERE p.organization_id = ${organizationId} AND p.left_at IS NULL AND l.status = 'waiting' AND (${owner}::boolean OR (p.boat_id IS NOT NULL AND p.login_role IS DISTINCT FROM 'manager')) GROUP BY 1`,
       sql`SELECT boat_id, key, CASE WHEN key = 'settings' THEN value->'pendingStaff' ELSE value END AS value FROM app_data WHERE boat_id = ANY(${ids}::text[]) AND key IN ('trips', 'settings')`,
       sql`SELECT boat_id, kind, data FROM fleet_entries WHERE boat_id = ANY(${ids}::text[]) AND (kind = 'paper' OR (kind IN ('fault', 'repair') AND closed_at IS NULL)) ORDER BY at`,
       sql`SELECT DISTINCT ON (boat_id) boat_id, at, data->'litres' AS litres FROM fleet_entries WHERE boat_id = ANY(${ids}::text[]) AND kind = 'fuel' ORDER BY boat_id, at DESC, created_at DESC`,
@@ -117,7 +120,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
         stopped: stop && stop.what, openFaults: faults.length, repairs: repairs.length,
         lastFuel: lastFuel ? { litres: lastFuel.litres, at: lastFuel.at } : null, hours: now, hoursAt: reading ? reading.at : null,
         month: { litres: sum ? sum.litres : 0, total: sum ? sum.total : 0 }, service,
-        attention: rules.needsAttention({ faults, repairs, papers: of('paper'), service, waitingStaff: Array.isArray(waiting) ? waiting.length : 0 }, day),
+        attention: rules.needsAttention({ faults, repairs, papers: of('paper'), service, waitingStaff: Array.isArray(waiting) ? waiting.length : 0, waitingLeave: (mine(asked)[0] || { n: 0 }).n }, day),
       };
     });
   }
@@ -148,7 +151,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
             WHERE n <= 60 OR kind = 'paper' OR (kind IN ('fault', 'repair') AND closed_at IS NULL)
             ORDER BY at DESC, created_at DESC`,
       ]);
-      res.json({ ok:true, boat: { ...(await overview(boats, session.target.boat_org))[0], ownerType: boats[0].owner_type }, entries: entries.map(e => show(e, session)) });
+      res.json({ ok:true, boat: { ...(await overview(boats, session.target.boat_org, session.role === 'owner'))[0], ownerType: boats[0].owner_type }, entries: entries.map(e => show(e, session)) });
     }));
 
     app.put('/api/fleet/:boatId/details', requireBoat('owner'), answer(async (req, res) => {

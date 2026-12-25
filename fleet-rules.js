@@ -118,7 +118,7 @@ function afterNewMeter(details, before, after){
 }
 
 // What needs doing on one boat, worst first.
-function needsAttention({ faults = [], repairs = [], papers = [], service = null, waitingStaff = 0 }, today){
+function needsAttention({ faults = [], repairs = [], papers = [], service = null, waitingStaff = 0, waitingLeave = 0 }, today){
   const out = [];
   const stop = stoppedBy(faults, repairs);
   if(stop) out.push({ rank: 0, code: 'stopped', what: stop.what });
@@ -134,6 +134,7 @@ function needsAttention({ faults = [], repairs = [], papers = [], service = null
   }
   for(const f of faults) if(!f.stops) out.push({ rank: 5, code: 'fault', what: f.what });
   if(waitingStaff) out.push({ rank: 6, code: 'staff', count: waitingStaff });
+  if(waitingLeave) out.push({ rank: 6, code: 'leave', count: waitingLeave });
   return out.sort((a, b) => a.rank - b.rank || (a.days || 0) - (b.days || 0));
 }
 // The open fault or unfinished repair that keeps the boat in, if any.

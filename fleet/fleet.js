@@ -218,6 +218,7 @@ function fleetAttention(a){
     service_days: [`${t('Service')}: ${fleetDays(a.days)}`, '', 'pending', 'Soon', 'faults'],
     fault: ['Fault', a.what, 'pending', 'Fault', 'faults'],
     staff: [tf('Staff waiting for approval: {n}', { n: a.count }), '', 'loaded', 'Staff', 'staff'],
+    leave: [tf('Leave to approve: {n}', { n: a.count }), '', 'pending', 'Leave', 'leave'],
   }[a.code];
   return say && { title: t(say[0]), more: say[1], cls: say[2], tag: t(say[3]), view: say[4] };
 }
@@ -263,6 +264,7 @@ async function openFleetBoat(boatId, view, tripId){
   }
   if(['booking', 'trip'].includes(view) && tripId) booking.show('trip', tripId);
   if(view === 'booking' || view === 'cargo'){ location.hash = view === 'cargo' ? 'shipments' : view; return; }
+  if(view === 'leave'){ staff.show('leave'); staff.stale(); cameFromSettings = false; location.hash = 'people'; return; }
   if(view === 'staff'){ state.settingsTab = 'staff'; location.hash = 'settings'; return; }
   if(state.tab !== 'fleet'){ fleet.view = view || 'boat'; fleet.form = null; render(); return; }
   fleetGo(view || 'boat');

@@ -130,6 +130,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['POST', `/api/staff/${id}/people/role-test-p/papers`, { id: 'role-test-paper', type: 'id', ends: '2030-01-01' }, [O, M]],
     ['DELETE', `/api/staff/${id}/papers/role-test-paper`, undefined, [O, M]],
     ['GET', `/api/staff/${id}/pay/2026-12`, undefined, [O, M]],
+    ['PUT', `/api/staff/${id}/rules`, { annual: 30, sick: 15, family: 10, overtime: 1.25, holiday: 1.5 }, [O]],
     ['PUT', `/api/staff/${id}/pay/2026-12/role-test-p`, { trips: 0 }, [O]],
     ['DELETE', `/api/staff/${id}/people/role-test-p`, undefined, [O, M]],
     ['GET', `/api/speed/${id}`, undefined, [O, M, S]],
@@ -790,6 +791,35 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       let [now] = (await get(data, F.token)).value; assert.deepEqual([now.paid, now.status], [false, 'in_transit']);
       await call('PUT', `/api/staff/${F.boatId}/people/${who.id}/allow`, { token: F.token, body: { pay: true } });
       await save(F.staff, [paid]); [now] = (await get(data, F.token)).value; assert.equal(now.paid, true);
+    });
+    await t.test('the owner sets the days of leave; asking for more is refused', async () => {
+      const F = await crew(await signUp({})), base = `/api/staff/${F.boatId}`, ali = async () => (await get(base, F.token)).people.find(x => x.name === 'Ali');
+      const year = (await get(base, F.token)).today.slice(0, 4), left = x => x.leaveLeft.map(k => k.days - k.used), p = await ali();
+      const ask = (id, from, to, kind = 'annual', token = F.staff, more) => post(base + '/leave', { id, kind, from: `${year}-${from}`, to: `${year}-${to}`, ...more }, token);
+      assert.deepEqual(left(p), [30, 15, 10]);
+      assert.deepEqual(left(await get(base + '/me', F.staff)), [30, 15, 10]);
+      const set = { annual: 10, sick: 15, family: 3, overtime: 1.25, holiday: 1.5 };
+      assert.equal((await call('PUT', base + '/rules', { token: F.token, body: { ...set, annual: '' } })).status, 400);
+      assert.equal((await call('PUT', base + '/rules', { token: F.token, body: set })).status, 200);
+      assert.deepEqual((await get(base, F.token)).rules, set);
+      const one = 'lv-one-' + F.boatId, two = 'lv-two-' + F.boatId;
+      assert.equal((await ask(one, '03-01', '03-08')).status, 200);
+      assert.equal((await ask(one, '03-01', '03-08')).status, 200); // sent twice
+      assert.deepEqual(left(await ali()), [10, 15, 3]); // only asked for
+      const over = await ask(two, '04-01', '04-03'); assert.deepEqual([over.status, over.error], [409, `Only 2 days of annual leave are left in ${year}.`]);
+      assert.equal((await ask(two, '04-01', '04-04', 'family')).status, 409);
+      const card = async token => (await get(`/api/fleet/${F.boatId}`, token)).boat.attention.find(a => a.code === 'leave');
+      assert.equal((await card(F.manager)).count, 1);
+      // Given by the owner in the meantime: the request no longer fits.
+      assert.equal((await ask(two, '05-01', '05-05', 'annual', F.token, { personId: p.id })).status, 200);
+      assert.equal((await post(`${base}/leave/${one}/decide`, { approve: true }, F.manager)).status, 409);
+      await call('DELETE', `${base}/leave/${two}`, { token: F.token });
+      assert.equal((await post(`${base}/leave/${one}/decide`, { approve: true }, F.manager)).status, 200);
+      assert.deepEqual(left(await ali()), [2, 15, 3]);
+      assert.equal(await card(F.token), undefined);
+      // A manager's own request is for the owner.
+      assert.equal((await ask('lv-mgr-' + F.boatId, '06-01', '06-02', 'family', F.manager)).status, 200);
+      assert.deepEqual([await card(F.manager), (await card(F.token)).count], [undefined, 1]);
     });
     await t.test('people on a boat are at work unless something else was entered', async () => {
       const F = await crew(await signUp({})), base = `/api/staff/${F.boatId}`, ali = async () => (await get(base, F.token)).people.find(x => x.name === 'Ali');

@@ -17,6 +17,21 @@ test('a month is counted by day, and what was entered wins over leave', () => {
   assert.deepEqual([r.dayStatus(null, leave, '2026-12-02'), r.dayStatus({ status: 'work' }, leave, '2026-12-02'), r.dayStatus(null, leave, '2026-12-11'), r.dayStatus(null, leave, '2026-12-11', 'work'), r.dayStatus(null, leave, '2026-12-02', 'work'), r.dayStatus({ status: 'sick' }, leave, '2026-12-11', 'work')], ['leave', 'work', '', 'work', 'leave', 'sick']);
   assert.deepEqual([{ boatId: 'b', job: 'crew' }, { boatId: null, job: 'crew' }, { boatId: null, job: 'office' }].map(p => r.worksFrom(p, 'd')), ['d', null, 'd']);
 });
+test('days of leave in a year', () => {
+  const set = r.staffRules(null), ask = (kind, from, to) => ({ kind, from, to });
+  assert.deepEqual([set.annual, set.sick, set.family, set.overtime, set.holiday], [30, 15, 10, 1.25, 1.5]);
+  const leaves = [ask('annual', '2026-12-20', '2027-01-05'), ask('annual', '2026-12-30', '2026-12-31')], days = [{ day: '2026-12-21', status: 'work' }, { day: '2026-12-22', status: 'sick' }];
+  const used = year => Object.fromEntries(r.leaveLeft(set, year, days, leaves).map(x => [x.kind, x.used]));
+  assert.deepEqual([used(2026), used(2027)], [{ annual: 10, sick: 1, family: 0 }, { annual: 5, sick: 0, family: 0 }]);
+  assert.equal(r.leaveOver(set, ask('annual', '2026-06-01', '2026-06-20'), days, leaves), '');
+  assert.equal(r.leaveOver(set, ask('annual', '2026-06-01', '2026-06-21'), days, leaves), 'Only 20 days of annual leave are left in 2026.');
+  assert.equal(r.leaveOver(set, ask('annual', '2027-12-01', '2028-01-31'), days, leaves), 'Only 25 days of annual leave are left in 2027.');
+  assert.equal(r.leaveOver({ ...set, family: 0 }, ask('family', '2026-06-01', '2026-06-01'), [], []), 'No family responsibility leave is left in 2026.');
+  assert.equal(r.leaveOver(set, ask('unpaid', '2026-01-01', '2026-12-31'), days, leaves), '');
+  assert.ok(r.cleanRules({ ...set, annual: '' }).error && r.cleanRules({ ...set, sick: 400 }).error && r.cleanRules({ ...set, overtime: 0.5 }).error);
+  assert.deepEqual(r.cleanRules({ ...set, annual: '0', overtime: '2' }).data, { ...set, annual: 0, overtime: 2 });
+  assert.equal(r.payslip({ type: 'monthly', basic: 2080, rate: 0 }, { overtime: 1, holiday: 1, absent: 0, unpaid: 0 }, { trips: 0, allowance: 0, advance: 0 }, { ...set, overtime: 2, holiday: 3 }).overtime, 50);
+});
 test('what may be saved', () => {
   assert.ok(r.cleanLeave({ kind: 'annual', from: '2026-12-05', to: '2026-12-04' }).error);
   assert.ok(r.cleanLeave({ kind: 'annual', from: '2026-02-30', to: '2026-12-04' }).error);

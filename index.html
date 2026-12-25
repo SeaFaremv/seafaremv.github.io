@@ -7298,6 +7298,7 @@ function renderStaffManagement(){
       <h3>${t("Pending Access Requests")}</h3>
       <div id="pending-list"></div>
     </div>
+    ${isManager ? '' : `<div class="sf-list" style="margin-bottom:14px;"><button type="button" class="fl-line" id="all-staff-btn"><div><b>${t('All staff')}</b><small>${t('Days of leave, extra hours')}</small></div>${uiIcon('chev', 'chev')}</button></div>`}
     <div id="staff-list"></div>
     ${(state.settings.planLimitsEnabled && (state.settings.staffUsers||[]).length >= (state.settings.isPro ? 10 : 2)) ? `
       <div class="note" style="margin-bottom:10px;">${state.settings.isPro ? t('You\u2019ve reached the 10-staff limit for this boat on the Pro plan.') : t('You\u2019ve reached the 2-staff limit on the Free plan. Upgrade to Pro for up to 10 per boat.')}</div>
@@ -7385,6 +7386,7 @@ function renderStaffManagement(){
   // The people themselves, each with their own settings page (fleet/staff.js).
   const renderStaffList = () => { window.staffListIn?.(document.getElementById('staff-list')); };
   renderStaffList();
+  document.getElementById('all-staff-btn')?.addEventListener('click', openAllStaff);
   document.getElementById('staff-add-btn').addEventListener('click', () => openStaffPerson(''));
 
   document.getElementById('staff-section-upgrade-btn')?.addEventListener('click', () => openProFeatureRequiredPopup(t('Adding more than 2 staff is a Pro feature. Upgrade to Pro to add up to 10 staff per boat.')));
