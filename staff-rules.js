@@ -4,10 +4,12 @@ const { text, number, day, daysBetween, PAPER_WARN_DAYS } = require('./fleet-rul
 const { mobileKeys } = require('./access');
 
 // What the owner can turn on or off for each person. What is not decided for
-// them follows their job: seats are sold by the captain and the ticket office.
+// them follows their job: seats are sold by the captain and the ticket office,
+// and passengers are put on board by the captain.
 const ALLOW = ['sell', 'board', 'sail', 'cargo', 'pay', 'fuel'];
 function allowed(job, chosen){
-  const all = Object.fromEntries(ALLOW.map(k => [k, k !== 'sell' || job === 'captain' || job === 'office']));
+  const captain = job === 'captain', usual = { sell: captain || job === 'office', board: captain };
+  const all = Object.fromEntries(ALLOW.map(k => [k, k in usual ? usual[k] : true]));
   for(const k of ALLOW) if(chosen && typeof chosen[k] === 'boolean') all[k] = chosen[k];
   if(!all.cargo) all.pay = false; // payment for cargo needs the cargo
   return all;

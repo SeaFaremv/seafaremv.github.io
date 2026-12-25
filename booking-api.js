@@ -26,6 +26,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   async function ensureSchema(){
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS sells TEXT NOT NULL DEFAULT 'no'`;
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS hold_hours INTEGER NOT NULL DEFAULT 2`;
+    await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS board_mins INTEGER NOT NULL DEFAULT 30`;
     await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS seats JSONB`;
     await sql`ALTER TABLE boat_requests ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'cargo'`;
     await sql`
@@ -180,7 +181,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   // A trip with everything needed to sell on it.
   async function tripRow(id){
     return (await sql`
-      SELECT t.*, b.name AS boat_name, b.seats, b.fleet, b.status AS boat_status, b.is_primary, o.sells, o.hold_hours, o.status AS org_status, o.contact_number,
+      SELECT t.*, b.name AS boat_name, b.seats, b.fleet, b.status AS boat_status, b.is_primary, o.sells, o.hold_hours, o.board_mins, o.status AS org_status, o.contact_number,
              (o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro,
              EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
       FROM speed_trips t JOIN boats b ON b.id = t.boat_id JOIN organizations o ON o.id = t.organization_id WHERE t.id = ${id}`)[0];
@@ -309,7 +310,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const [can, boats, orgs, routes, schedules, trips, slips, back, later] = await Promise.all([
         allowOf(s, boatId),
         boatsFor(s, boatId),
-        sql`SELECT sells, hold_hours FROM organizations WHERE id = ${org}`,
+        sql`SELECT sells, hold_hours, board_mins FROM organizations WHERE id = ${org}`,
         sql`SELECT id, data FROM speed_routes WHERE organization_id = ${org} AND NOT gone ORDER BY created_at`,
         sql`SELECT * FROM speed_schedules WHERE organization_id = ${org} AND (${isOwner(s)}::boolean OR boat_id = ${boatId}) AND (to_day IS NULL OR to_day >= ${now}) ORDER BY leaves`,
         sql`SELECT t.*, b.name AS boat_name, b.seats, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold FROM speed_trips t JOIN boats b ON b.id = t.boat_id
@@ -320,7 +321,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
             AND ((t.boat_id = ${boatId} AND NOT COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false)) OR jsonb_exists(t.crew->'add', ${me.id})) ORDER BY t.day, t.leaves LIMIT 10` : [],
       ]);
       res.json({
-        ok:true, today: now, day: show, can, canSell: can.sell, sells: orgs[0].sells, holdHours: orgs[0].hold_hours,
+        ok:true, today: now, day: show, can, canSell: can.sell, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins,
         boats: boats.map(b => ({ id: b.id, name: b.name, layout: b.seats, seats: rules.seatList(b.seats).length, passengers: (b.fleet && b.fleet.passengers) || 0 })),
         routes: routes.map(r => ({ id: r.id, ...r.data })),
         schedules: schedules.map(x => ({ id: x.id, boatId: x.boat_id, routeId: x.route_id, back: x.back, days: x.days, leaves: x.leaves, from: x.from_day, to: x.to_day })),
@@ -340,9 +341,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       res.json({ ok:true, seats: rules.seatList(data).length });
     }));
     app.put(`${base}/sales`, requireBoat('owner'), answer(async (req, res) => {
-      const hours = req.body && req.body.holdHours;
-      if(!rules.HOLD_HOURS.includes(hours)) return no(res, 400, 'Something went wrong. Try again.');
-      await sql`UPDATE organizations SET hold_hours = ${hours} WHERE id = ${orgOf(req.session)}`;
+      const { holdHours = null, boardMins = null } = req.body || {};
+      if((holdHours === null) === (boardMins === null) || (holdHours !== null && !rules.HOLD_HOURS.includes(holdHours)) || (boardMins !== null && !rules.BOARD_MINS.includes(boardMins))) return no(res, 400, 'Something went wrong. Try again.');
+      await sql`UPDATE organizations SET hold_hours = COALESCE(${holdHours}::int, hold_hours), board_mins = COALESCE(${boardMins}::int, board_mins) WHERE id = ${orgOf(req.session)}`;
       res.json({ ok:true });
     }));
 
@@ -433,7 +434,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       ]);
       // Who sails it, while it still can be changed: only for the owner and managers.
       const people = isLead(req.session) && ['open', 'sea'].includes(t.status) ? aboard : undefined;
-      res.json({ ok:true, can, canSell: can.sell, people, trip: { ...trips[0], registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
+      res.json({ ok:true, can, canSell: can.sell, people, trip: { ...trips[0], boards: rules.boards(stepOf(t), t.board_mins), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
         bookings: can.sell || can.board ? await bookingsWhere(rows, t.organization_id) : [], taken: seats.map(x => ({ seat: x.seat, leg: x.leg, bookingId: x.booking_id })), parcels: can.cargo ? parcels.map(showParcel) : [], crew: aboard.filter(p => CREW.includes(p.job) && !p.away.length).map(p => ({ name: p.name, job: p.job })) });
     }));
     // Who can sail this one trip: who is on it, who was taken off it, and when
@@ -592,7 +593,11 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(b.status === 'cancelled') return no(res, 409, 'This booking is cancelled.');
       if(!b.paid_at) return res.status(402).json({ ok:false, unpaid:true, error: 'This ticket is not paid yet.' });
       const t = await tripRow(b.trip_id);
-      if(!['open', 'sea'].includes(t.status) || t.day > today()) return no(res, 409, t.status === 'done' ? 'This trip is finished.' : 'This trip is on a later day.');
+      if(!['open', 'sea'].includes(t.status)) return no(res, 409, t.status === 'done' ? 'This trip is finished.' : 'This trip is cancelled.');
+      if(v.on !== false && !rules.boardingOpen(stepOf(t), t.board_mins, Date.now())){
+        const at = rules.boards(stepOf(t), t.board_mins);
+        return res.status(409).json({ ok:false, boards: at, error: at.day > today() ? 'This trip is on a later day.' : `Boarding starts at ${at.time}.` });
+      }
       await sql`UPDATE speed_passengers SET boarded_at = CASE WHEN ${v.on !== false}::boolean THEN COALESCE(boarded_at, now()) END WHERE booking_id = ${b.id} AND (${ids === null}::boolean OR id = ANY(${ids || []}::text[]))`;
       res.json({ ok:true });
     }));
@@ -699,7 +704,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       await releaseAll();
       const row = await byCode(req.params.code), parcel = row ? null : (await sql`SELECT * FROM speed_parcels WHERE code = ${cleanCode(req.params.code)}`)[0];
       if(!row && !parcel) return no(res, 404, 'We can\u2019t find that ticket. Check the code.');
-      const t = await tripRow((row || parcel).trip_id), trip = { ...showTrip(t), registration: undefined, fares: undefined };
+      const t = await tripRow((row || parcel).trip_id), trip = { ...showTrip(t), boards: rules.boards(stepOf(t), t.board_mins), registration: undefined, fares: undefined };
       if(parcel) return res.json({ ok:true, trip, parcel: { code: parcel.code, status: parcel.status, sender: parcel.data.sender, receiver: parcel.data.receiver, what: parcel.data.what, from: parcel.data.from, to: parcel.data.to } });
       const b = showBooking(row, await sql`SELECT * FROM speed_passengers WHERE booking_id = ${row.id} ORDER BY length(seat), seat`, null);
       const set = (await sql`SELECT value->'bankAccountName' AS a, value->'bankAccountNumber' AS n, value->'bankAccountNumberUsd' AS u, value->'tripDefaults'->>'boatContacts' AS c FROM app_data WHERE boat_id = ${t.boat_id} AND key = 'settings'`)[0] || {};

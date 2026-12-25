@@ -10,6 +10,7 @@ const MAX_ROWS = 15, MAX_COLS = 4, MAX_STOPS = 6;
 const PUBLIC_MAX = 6, COUNTER_MAX = 30;       // people in one booking
 const PUBLIC_CLOSES = 30 * 60000;             // before leaving
 const HOLD_HOURS = [1, 2, 6, 24];
+const BOARD_MINS = [15, 20, 30, 45, 60, 90, 120]; // how long before a trip passengers may come on board
 const PARCEL_STEPS = ['waiting', 'loaded', 'arrived', 'collected'];
 const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -126,6 +127,12 @@ function selling(trip, from, isPublic, now){
   if(!['open', 'sea'].includes(trip.status) || trip.step > 2 * from) return false;
   return !isPublic || (trip.status === 'open' && now < leavesAt(trip) - PUBLIC_CLOSES);
 }
+// When passengers may come on board: some minutes before it leaves.
+function boards(trip, mins){
+  const at = new Date(leavesAt(trip) - mins * 60000 + 5 * 3600000).toISOString();
+  return { day: at.slice(0, 10), time: at.slice(11, 16) };
+}
+const boardingOpen = (trip, mins, now) => trip.status === 'sea' || now >= leavesAt(trip) - mins * 60000;
 // How long seats are kept for somebody who hasn't paid.
 const holdUntil = (trip, hours, now) => new Date(Math.min(now + hours * 3600000, leavesAt(trip))).toISOString();
 
@@ -151,6 +158,6 @@ function cleanParcel(raw, run){
 }
 
 module.exports = {
-  HOLD_HOURS, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
+  HOLD_HOURS, BOARD_MINS, boards, boardingOpen, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
   leavesAt, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
 };

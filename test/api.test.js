@@ -134,7 +134,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['PUT', `/api/staff/${id}/pay/2026-12/role-test-p`, { trips: 0 }, [O]],
     ['DELETE', `/api/staff/${id}/people/role-test-p`, undefined, [O, M]],
     ['GET', `/api/speed/${id}`, undefined, [O, M, S]],
-    ['GET', `/api/speed/${id}/find?q=nobody`, undefined, [O, M, S]],
+    ['GET', `/api/speed/${id}/find?q=nobody`, undefined, [O, M]],
     ['PUT', `/api/speed/${id}/sales`, { holdHours: 2 }, [O]],
     ['DELETE', `/api/speed/${id}/routes/nothing-here`, undefined, [O]],
     ['DELETE', `/api/speed/${id}/schedules/nothing-here`, undefined, [O, M]],
@@ -735,9 +735,17 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
     await t.test('the owner turns things on and off for one person', async () => {
       const who = (await get(`/api/staff/${S1.boatId}`, S1.token)).people.find(x => x.name === 'Bee'), path = `/api/staff/${S1.boatId}/people/${who.id}`;
-      assert.deepEqual(who.allow, { sell: false, board: true, sail: true, cargo: true, pay: true, fuel: true });
+      assert.deepEqual(who.allow, { sell: false, board: false, sail: true, cargo: true, pay: true, fuel: true });
       const allow = (body, token = S1.token) => call('PUT', path + '/allow', { token, body });
       for(const token of [S1.manager, S1.staff, bee]) assert.equal((await allow({ sell: true }, token)).status, 403);
+      // A manager decides who boards, and nothing else.
+      const boards = async token => (await get(`/api/staff/${S1.boatId}`, token)).people.find(x => x.id === who.id).allow;
+      assert.deepEqual(await boards(S1.manager), { board: false });
+      assert.equal((await allow({ board: true }, S1.manager)).status, 200);
+      assert.deepEqual([await boards(S1.manager), (await boards(S1.token)).board], [{ board: true }, true]);
+      assert.equal((await allow({ board: false, sell: true }, S1.manager)).status, 403);
+      for(const token of [S1.staff, bee]) assert.equal((await allow({ board: true }, token)).status, 403);
+      assert.equal((await allow({ board: false }, S1.manager)).status, 200);
       for(const bad of [{}, { sell: 'x' }, { owner: true }]) assert.equal((await allow(bad)).status, 400);
       const other = await signUp({}); assert.equal((await call('PUT', `/api/staff/${other.boatId}/people/${who.id}/allow`, { token: other.token, body: { sell: true } })).status, 404);
       const sell = () => send('POST', `/trips/${T2.id}/bookings`, booking([6], { method: 'cash' }), bee);
@@ -864,6 +872,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await get(`${base}/trips/${t1.id}`, bee)).status, 200);
       assert.deepEqual((await get(`${at2}?day=${day(9)}`, bToken)).trips.map(x => x.id), [t1.id]);
       assert.equal((await put(t1, { out: 'only-cap-b' }, a)).status, 403);
+      // May board there as at home, and not when it is turned off.
+      const mayBoard = async () => (await get(`${at2}/trips/${t1.id}`, bToken)).can.board, setBoard = on => call('PUT', `${staff}/people/only-cap-b/allow`, { token: S1.token, body: { board: on } });
+      assert.equal(await mayBoard(), true);
+      await setBoard(false); assert.equal(await mayBoard(), false);
+      await setBoard(true); assert.equal(await mayBoard(), true);
       // Two different changes at once: one wins.
       assert.deepEqual((await Promise.all([put(t1, { out: 'only-cap-b', in: 'only-cap-c' }), put(t1, { out: 'only-cap-b', in: 'only-cap-a' })])).map(r => r.status).sort(), [200, 409]);
       assert.equal((await caps(t1)).length, 1);
@@ -996,9 +1009,32 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const scan = async (code, trip = 'trip-now-xx', token = bee) => send('POST', `/trips/${trip}/scan`, { code }, token);
       const one = await scan('SEAFARE:' + paid.code), two = await scan(later.code);
       assert.deepEqual([one.state, two.state, (await scan(paid.code, T1.id)).state, (await scan('NOPE')).state], ['valid', 'unpaid', 'wrong', 'unknown']);
-      assert.equal((await send('POST', `/bookings/${two.booking.id}/board`, {}, S1.staff)).unpaid, true);
+      assert.equal((await send('POST', `/bookings/${two.booking.id}/board`, {}, S1.token)).unpaid, true);
+      // Not before the time the owner chose, whoever it is. 30 minutes at first.
+      const clock = ms => new Date(ms + 5 * 3600000).toISOString().slice(11, 16), leaves = at => q("UPDATE speed_trips SET leaves = $1 WHERE id = 'trip-now-xx'", [at]);
+      assert.deepEqual([now.trip.boards, (await get(base, S1.token)).boardMins], [{ day: today, time: '23:29' }, 30]);
+      for(const bad of [{ boardMins: 7 }, { boardMins: '30' }, {}, { boardMins: 60, holdHours: 2 }]) assert.equal((await send('PUT', '/sales', bad)).status, 400);
+      assert.equal((await send('PUT', '/sales', { boardMins: 60 }, S1.manager)).status, 403);
+      assert.equal((await send('PUT', '/sales', { boardMins: 60 })).status, 200);
+      assert.deepEqual([(await open('trip-now-xx')).trip.boards.time, (await get(base, S1.token)).holdHours, (await get('/api/public/speed/tickets/' + paid.code)).trip.boards.time], ['22:59', 2, '22:59']);
+      if(clock(Date.now()) < '22:50') for(const token of [S1.token, bee]){
+        const early = await send('POST', `/bookings/${one.booking.id}/board`, {}, token);
+        assert.deepEqual([early.status, early.error], [409, 'Boarding starts at 22:59.']);
+      }
+      await leaves(clock(Date.now()));
+      // Nobody but a captain, until the owner turns it on. That goes for managers too.
+      for(const token of [S1.staff, S1.manager]) assert.equal((await send('POST', `/bookings/${one.booking.id}/board`, {}, token)).status, 403);
+      const boss = (await get(`/api/staff/${S1.boatId}`, S1.token)).people.find(x => x.signIn === 'manager'), bossMay = body => call('PUT', `/api/staff/${S1.boatId}/people/${boss.id}/allow`, { token: S1.token, body });
+      assert.deepEqual([boss.allow.board, boss.allow.sell], [false, true]);
+      assert.equal((await bossMay({ sell: false })).status, 400);
+      assert.equal((await call('PUT', `/api/staff/${S1.boatId}/people/${boss.id}/allow`, { token: S1.manager, body: { board: true } })).status, 404); // not for themselves
+      assert.equal((await bossMay({ board: true })).status, 200);
+      for(const on of [true, false]) assert.equal((await send('POST', `/bookings/${one.booking.id}/board`, { on }, S1.manager)).status, 200);
+      assert.equal((await bossMay({ board: false })).status, 200);
+      assert.equal((await send('POST', `/bookings/${one.booking.id}/board`, {}, S1.manager)).status, 403);
       assert.equal((await send('POST', `/bookings/${one.booking.id}/board`, {}, bee)).status, 200);
       assert.equal((await scan(paid.code)).state, 'used');
+      await leaves('23:59'); await send('PUT', '/sales', { boardMins: 30 });
       // A stopped boat stays in.
       await post(`/api/fleet/${S1.boatId}/entries`, { id: 'fault-speed-1', kind: 'fault', data: { what: 'Leak', stops: true } }, S1.staff);
       assert.equal((await send('POST', '/trips/trip-now-xx/next', { step: 0 }, S1.staff)).stopped, 'Leak');

@@ -122,13 +122,15 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
     if(!s.userKey) return null;
     return (await everyone(orgOf(s))).find(p => !p.leftAt && p.loginBoat === boatId && p.loginRole === s.role && p.loginKey === s.userKey) || null;
   }
-  // What this session may do. The owner and managers may do all of it.
+  // What this session may do. The owner may do all of it, a manager too, but
+  // boards passengers only when the owner turned that on.
   const ALL = Object.fromEntries(rules.ALLOW.map(k => [k, true]));
   async function allowOf(s, boatId){
-    if(s.role !== 'staff') return ALL;
-    const [p] = s.userKey ? await sql`SELECT job, allow FROM staff_people WHERE login_boat = ${boatId} AND login_role = 'staff' AND login_key = ${s.userKey} AND left_at IS NULL` : [];
+    if(s.role === 'owner') return ALL;
+    const [p] = s.userKey ? await sql`SELECT job, allow FROM staff_people WHERE login_boat = ${boatId} AND login_role = ${s.role} AND login_key = ${s.userKey} AND left_at IS NULL` : [];
     const me = p || await meOf(s, boatId);
-    return rules.allowed(me && me.job, me && me.allow);
+    const can = rules.allowed(me && me.job, me && me.allow);
+    return s.role === 'manager' ? { ...ALL, board: can.board } : can;
   }
   // People on any list whose number contains these digits.
   const withMobile = async mobile => {
@@ -247,7 +249,9 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
         days: days.map(d => ({ personId: d.person_id, day: d.day, status: d.status, overtime: d.overtime, holiday: d.holiday })),
         people: people.map(p => ({
           id: p.id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p),
-          ...(isOwner(s) && { pay: p.pay, allow: p.loginRole === 'manager' ? null : rules.allowed(p.job, p.allow) }),
+          ...(isOwner(s) && { pay: p.pay, allow: p.loginRole === 'manager' ? { ...ALL, board: rules.allowed(p.job, p.allow).board } : rules.allowed(p.job, p.allow) }),
+          // A manager decides only who boards the passengers.
+          ...(!isOwner(s) && mayChange(s, boatId, p) && { allow: { board: rules.allowed(p.job, p.allow).board } }),
           now: rules.dayStatus(days.find(d => d.person_id === p.id && d.day === now), leaves.filter(l => l.personId === p.id), now),
           papers: papers.filter(x => x.person_id === p.id).map(x => ({ id: x.id, type: x.type, name: x.name, ends: x.ends, hasPhoto: x.has_photo, due: rules.paperDue(x, now) })),
         })),
@@ -296,10 +300,11 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(off) await dropSignIn(p);
       res.json({ ok:true });
     }));
-    app.put('/api/staff/:boatId/people/:personId/allow', requireBoat('owner'), answer(async (req, res) => {
+    app.put('/api/staff/:boatId/people/:personId/allow', requireBoat(...LEADS), answer(async (req, res) => {
       const p = await find(req.session, req.boatId, req.params.personId), change = rules.cleanAllow(req.body);
       if(!p) return no(res, 404, NOT_HERE);
-      if(!change || p.loginRole === 'manager') return no(res, 400, 'Something went wrong. Try again.');
+      if(!change || (p.loginRole === 'manager' && Object.keys(change).some(k => k !== 'board'))) return no(res, 400, 'Something went wrong. Try again.');
+      if(!isOwner(req.session) && Object.keys(change).some(k => k !== 'board')) return no(res, 403, 'Only the owner can change this.');
       await sql`UPDATE staff_people SET allow = COALESCE(allow, '{}'::jsonb) || ${JSON.stringify(change)}::jsonb WHERE id = ${p.id}`;
       res.json({ ok:true });
     }));
@@ -366,7 +371,12 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(!isOwner(s) && ![p, q].every(x => CREW.includes(x.job))) return no(res, 404, NOT_HERE);
       const done = (x, y) => x.boatId === from && y.boatId === boatId;
       if(done(p, q)) return res.json({ ok:true }); // sent again after the answer was lost
-      if(p.boatId !== boatId || q.boatId !== from) return no(res, 409, CHANGED);
+      // The same switch may have been saved while these two were being read.
+      const already = async () => {
+        const rows = await sql`SELECT * FROM staff_people WHERE id IN (${p.id}, ${q.id})`, at = id => toPerson(rows.find(r => r.id === id));
+        return done(at(p.id), at(q.id)) ? res.json({ ok:true }) : no(res, 409, CHANGED);
+      };
+      if(p.boatId !== boatId || q.boatId !== from) return already();
       if((await sql`SELECT id FROM boats WHERE id = ANY(${[boatId, from].filter(Boolean)}::text[]) AND organization_id = ${orgOf(s)} AND status <> 'suspended'`).length !== (from ? 2 : 1)) return no(res, 400, 'Choose the boat.');
       // Only one of them signs in: that boat gets one more.
       const more = !!p.loginKey === !!q.loginKey ? '' : q.loginKey ? boatId : from, full = more && await logins.full(more);
@@ -375,10 +385,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
         WITH now AS (SELECT id, boat_id FROM staff_people WHERE id IN (${p.id}, ${q.id}) AND left_at IS NULL ORDER BY id FOR UPDATE),
           good AS (SELECT count(*) = 2 AS ok FROM now WHERE (id = ${p.id} AND boat_id = ${boatId}) OR (id = ${q.id} AND boat_id IS NOT DISTINCT FROM ${from}::text))
         UPDATE staff_people x SET boat_id = CASE WHEN x.id = ${p.id} THEN ${from}::text ELSE ${boatId} END FROM good WHERE good.ok AND x.id IN (${p.id}, ${q.id}) RETURNING x.id`;
-      if(!moved.length){
-        const rows = await sql`SELECT * FROM staff_people WHERE id IN (${p.id}, ${q.id})`, at = id => toPerson(rows.find(r => r.id === id));
-        return done(at(p.id), at(q.id)) ? res.json({ ok:true }) : no(res, 409, CHANGED);
-      }
+      if(!moved.length) return already();
       await placesChanged(boatId, from, p.id, q.id);
       if(from) await moveSignIn(p, from, null, false, true); else if(p.loginKey) await dropSignIn(p);
       await moveSignIn(q, boatId, null, false, true);

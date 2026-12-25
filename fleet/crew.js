@@ -28,6 +28,24 @@ const crew = createArea({
     },
   },
 });
+// What the owner sets for all boats: when boarding starts. Opened from Fleet.
+const fleetSettings = createArea({
+  tab: 'fleet',
+  isOpen: () => state.entryMode === 'internal' && state.tab === 'fleet' && fleet.view === 'settings' && !fleet.form,
+  source: () => `/api/speed/${CURRENT_BOAT_ID}`,
+  screens: { '': fleetSettingsScreen },
+  on: {
+    back: () => { fleetHome(); render(); },
+    boardmins: async v => { await fleetSettings.act('PUT', `/api/speed/${CURRENT_BOAT_ID}/sales`, { boardMins: Number(v) }); booking.stale(); },
+    staffsettings: () => { state.settingsTab = 'staff'; location.hash = 'settings'; },
+  },
+});
+function fleetSettingsScreen(data){
+  return `${sfBack(arDo('back'), t('Fleet'))}<h2>${t('Fleet settings')}</h2>
+    <label for="board-mins">${t('Boarding starts')}</label><select id="board-mins" ${arDo('boardmins')}>${[15, 20, 30, 45, 60, 90, 120].map(n => `<option value="${n}" ${n === data.boardMins ? 'selected' : ''}>${tf('{n} minutes before', { n })}</option>`).join('')}</select>
+    <p class="fl-hint" style="margin:6px 2px 14px;">${t('Counted from the time each speedboat trip leaves. Nobody can be put on board before that.')}</p>
+    ${sfList([sfLine(t('Who can board the passengers'), t('Captains. Turn on others in the staff settings.'), '', arDo('staffsettings'))])}`;
+}
 const signInAgain = people => people.some(p => p.signIn) ? `\n${t('They sign in again, and then see the new boat.')}` : '';
 // `q` takes the place of `p`, who is on this boat. True when it is done.
 async function changePlaces(area, boatId, data, p, q, button){

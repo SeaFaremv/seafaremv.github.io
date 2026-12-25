@@ -86,23 +86,24 @@ function leaveRequest(data, l){
 // The switches for one person. Seats and trips are for speedboats; payment for
 // cargo needs the cargo.
 const ALLOW_NAMES = {
-  sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Check tickets', 'Scan tickets, board passengers, see their names'], sail: ['Move the trip on', 'Mark when the boat leaves and arrives'],
+  sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Board the passengers', 'Scan tickets or tap a name, on every boat they are put on'], sail: ['Move the trip on', 'Mark when the boat leaves and arrives'],
   cargo: ['Cargo and parcels', 'See, add, load and deliver'], pay: ['Take payment for cargo', 'Cash or bank transfer'], fuel: ['Fuel and engine hours', 'Log fuel and read the meter'],
 };
+const canBoard = (data, p) => !!p.allow && p.allow.board && (data.boats.find(b => b.id === p.boatId) || {}).kind !== 'cargo' && data.boats.some(b => b.kind === 'speedboat');
 function allowCard(data, p){
-  if(state.role !== 'owner') return '';
   const title = sfGroup(tf('What {name} can use', { name: p.name }));
-  if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices, salaries and the owner\u2019s account.')}</p></div>`;
   if(!p.allow) return '';
   const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
   const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${k === 'pay' && !p.allow.cargo ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
+  if(state.role !== 'owner') return speed ? `${title}${sfList([row('board')])}` : '';
+  if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices, salaries and the owner\u2019s account.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
   return `${title}${sfList([...(speed ? ['sell', 'board', 'sail'] : []), 'cargo', 'pay', 'fuel'].map(row))}
     <p class="fl-hint" style="margin:-4px 2px 14px;">${esc(`${boat ? tf('They see only {boat}.', { boat: boat.name }) : t('They can\u2019t sign in until you choose their boat.')} ${t('Everyone can report a fault and see their own work.')}`)}</p>`;
 }
 // The list on the settings page. `id` '' opens the form for a new person.
 async function staffListIn(box){
   const draw = data => {
-    box.innerHTML = sfList(data.people.map(p => sfLine(p.name, [t(p.signIn === 'manager' ? 'Manager' : JOB_NAMES[p.job]), boatOf(data, p)].join(', '), p.signIn ? '' : fleetPill('loaded', t('Not signed in yet')), `data-person="${esc(p.id)}"`))) || sfEmpty(t('Nobody is on the list yet.'));
+    box.innerHTML = sfList(data.people.map(p => sfLine(p.name, [t(p.signIn === 'manager' ? 'Manager' : JOB_NAMES[p.job]), boatOf(data, p), canBoard(data, p) ? t('can board') : ''].filter(Boolean).join(', '), p.signIn ? '' : fleetPill('loaded', t('Not signed in yet')), `data-person="${esc(p.id)}"`))) || sfEmpty(t('Nobody is on the list yet.'));
     box.querySelectorAll('[data-person]').forEach(b => b.addEventListener('click', () => openStaffPerson(b.dataset.person)));
   };
   const known = staff.get(staffPath());

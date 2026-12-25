@@ -84,6 +84,7 @@ async function pollFleet(){
   const area = window.areaOf && areaOf(state.tab);
   if(area){ if(!area.form && !area.loading && !document.querySelector('#panel input:focus, #panel select:focus')) await area.refresh(); return; }
   if(fleet.loading || fleet.form) return;
+  if(state.tab === 'fleet' && fleet.view === 'settings'){ if(!document.querySelector('#panel select:focus')) await fleetSettings.refresh(); return; }
   if(state.tab === 'fleet' && fleet.view === 'crew'){ if(!document.querySelector('[data-choice]')) await crew.refresh(); return; }
   if(state.tab === 'fleet'){ if(!document.querySelector('[data-choice]')) await refreshFleet(); return; }
   if(state.tab !== 'dashboard') return;
@@ -92,7 +93,7 @@ async function pollFleet(){
   const before = fleetStop();
   if(await loadFleetBoat() && fleetStop() !== before && state.tab === 'dashboard' && !state.addCustomerOpen) renderDashboard();
 }
-function forgetFleet(){ fleet.opened.clear(); ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); window.areaOf && crew.forget(); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
+function forgetFleet(){ fleet.opened.clear(); ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); window.areaOf && (crew.forget(), fleetSettings.forget()); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
 
 /* ---------------- Entries waiting for signal ---------------- */
 // Every fuel, hours and fault entry is kept on the phone until the server
@@ -239,7 +240,7 @@ function fleetGo(view, form){
   const panel = document.getElementById('panel');
   panel.innerHTML = ''; panel.scrollTop = 0;
   renderFleet();
-  if(!fleet.form && view !== 'crew') refreshFleet();
+  if(!fleet.form && !['crew', 'settings'].includes(view)) refreshFleet();
 }
 function fleetHome(){ fleet.view = ''; fleet.form = null; fleet.loadedAt = 0; document.getElementById('panel').innerHTML = ''; }
 // Opens one boat from the list, loading its trip and cargo as well, so Trip
@@ -271,6 +272,7 @@ function renderFleet(){
   const panel = document.getElementById('panel');
   // Redrawing would wipe what is being typed.
   if(fleet.form){ if(!document.getElementById('fl-form')) renderFleetForm(panel); return; }
+  if(fleet.view === 'settings'){ fleetSettings.draw(); return; }
   if(fleet.view === 'crew'){ crew.arg = CURRENT_BOAT_ID; crew.draw(); return; }
   const list = fleetShowsList(), ready = list ? fleet.boats : fleetBoat();
   if(!ready){
@@ -310,7 +312,8 @@ function listScreen(){
   return `<h2>${t('Fleet')}</h2><p class="sub">${fleetCount(all.map(b => (details.get(b.id) || b).kind))}</p>
     ${attentionList(attention)}${attention.length ? `<div class="fl-group">${t('Boats')}</div>` : ''}
     ${all.map(card).join('')}
-    <button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>`;
+    <button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>
+    ${fleet.boats.some(b => b.kind === 'speedboat') ? `<div class="sf-list" style="margin-top:14px;"><button type="button" class="fl-line" data-fl-view="settings"><div><b>${t('Fleet settings')}</b><small>${t('When boarding starts')}</small></div>${uiIcon('chev', 'chev')}</button></div>` : ''}`;
 }
 // The arrow follows the island names, also when an owner typed them right to left.
 const sfWay = stops => { const dv = /[\u0780-\u07bf]/.test(stops[0] || ''); return `${dv ? '\u2067' : '\u2066'}${stops.join(dv ? ' \u2190 ' : ' \u2192 ')}\u2069`; };
