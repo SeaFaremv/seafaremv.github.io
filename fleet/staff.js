@@ -122,7 +122,7 @@ function allowCard(data, p){
   if(state.role !== 'owner') return speed ? `${title}${sfList([row('board')])}` : '';
   if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices and the owner\u2019s account. They see salaries and can make payslips, but can\u2019t change them.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
   return `${title}${sfList([...(speed ? ['sell', 'board', 'sail'] : []), 'cargo', 'pay', 'fuel'].map(row))}
-    <p class="fl-hint" style="margin:-4px 2px 14px;">${esc(`${boat ? tf('They see only {boat}.', { boat: boat.name }) : t('They can\u2019t sign in until you choose their boat.')} ${t('Everyone can report a fault and see their own work.')}`)}</p>`;
+    <p class="fl-hint" style="margin:-4px 0 14px;">${esc(`${boat ? tf('They see only {boat}.', { boat: boat.name }) : t('They can\u2019t sign in until you choose their boat.')} ${t('Everyone can report a fault and see their own work.')}`)}</p>`;
 }
 // The list on the settings page. `id` '' opens the form for a new person.
 async function staffListIn(box){
@@ -174,7 +174,7 @@ function personScreen(data, id){
   return `${personBack(id)}
     <div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(`${t(JOB_NAMES[p.job])}, ${boatOf(data, p)}`)}</small>${p.mobile ? `<small>${telLink(p.mobile)}</small>` : ''}</div>${dayPill(p.now)}</div>
     ${p.canEdit ? `<div class="fl-pair">${sfBtn(t(p.now ? 'Change today' : 'Enter today'), arDo('day', `${id}|${data.today}`), 'btn-primary')}${sfBtn(t('Give leave'), arDo('giveleave', id))}</div>` : ''}
-    ${today && (today.overtime || today.holiday) ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc([today.overtime ? `${t('Extra hours')}: ${fleetNumber(today.overtime)}` : '', today.holiday ? `${t('Friday or holiday hours')}: ${fleetNumber(today.holiday)}` : ''].filter(Boolean).join(', '))}</p>` : ''}
+    ${today && (today.overtime || today.holiday) ? `<p class="fl-hint" style="margin:0 0 12px;">${esc([today.overtime ? `${t('Extra hours')}: ${fleetNumber(today.overtime)}` : '', today.holiday ? `${t('Friday or holiday hours')}: ${fleetNumber(today.holiday)}` : ''].filter(Boolean).join(', '))}</p>` : ''}
     ${leave.some(l => l.status === 'waiting') ? leave.filter(l => l.status === 'waiting').map(l => p.canEdit ? leaveRequest(data, l) : '').join('') : ''}
     ${leave.some(l => l.status === 'approved') ? sfGroup(t('Leave')) + sfList(leave.filter(l => l.status === 'approved').map(l => sfLine(t(LEAVE_NAMES[l.kind]), leaveDays(l), '', p.canEdit ? arDo('dropleave', l.id) : ''))) : ''}
     ${leaveLeftCard(p.leaveLeft)}
@@ -240,10 +240,10 @@ function slipScreen(data, arg){
   const count = p.paidAt ? p.slip.count : p.count, extra = p.extra || {};
   return `${back}<div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(monthName(m))}</small></div>${p.paidAt ? fleetPill('delivered', t('Paid')) : fleetPill('pending', t('Not paid'))}</div>
     ${sfSums(slipRows(p.slip, count, p.paidAt ? p.slip.trips : extra.trips))}
-    ${extra.note ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc(extra.note)}</p>` : ''}
+    ${extra.note ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(extra.note)}</p>` : ''}
     <div class="fl-stack" style="margin-bottom:10px;">${sfBtn(t('Make the payslip'), arGo('payslip', arg), state.role === 'owner' ? '' : 'btn-primary btn-lg')}</div>
     ${state.role === 'owner' ? `<div class="fl-stack">${p.paidAt ? sfBtn(t('Mark as not paid'), arDo('unpaid', arg)) : sfBtn(t('Mark as paid'), arDo('paid', arg), 'btn-primary btn-lg') + sfBtn(t('Trips, allowance and advance'), arDo('extra', arg))}</div>` : ''}
-    <p class="fl-hint" style="margin:0 2px;">${tf('Extra hours count {a} times, on Fridays and holidays {b} times. A day missed takes off one thirtieth.', { a: fleetNumber((p.slip.times || [1.25, 1.5])[0]), b: fleetNumber((p.slip.times || [1.25, 1.5])[1]) })}</p>`;
+    <p class="fl-hint" style="margin:0 0;">${tf('Extra hours count {a} times, on Fridays and holidays {b} times. A day missed takes off one thirtieth.', { a: fleetNumber((p.slip.times || [1.25, 1.5])[0]), b: fleetNumber((p.slip.times || [1.25, 1.5])[1]) })}</p>`;
 }
 
 /* ---------------- The payslip ----------------

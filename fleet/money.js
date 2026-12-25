@@ -27,11 +27,11 @@ function moneyHome(data){
   const m = data.month, x = data.total, office = data.office.costs ? [data.office] : [], left = b => `${b.profit < 0 ? '\u2212' : ''}${fmtMoney(Math.abs(b.profit))}${b.usd ? ` + ${usdWord(b.usd)}` : ''}`;
   return `${sfBack(arDo('more'), t('More'))}<h2>${t('Money')}</h2>${sfStepper(monthName(m), arDo('month', monthPlus(m, -1)), arDo('month', monthPlus(m, 1)))}
     ${sfSums(moneyRows(x, data.boats.map(b => b.kind)))}
-    ${x.unpaid || x.unpaidUsd ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc(tf('Not in here yet: {n} that customers still owe you.', { n: bothWord(x.unpaid, x.unpaidUsd) }))}</p>` : ''}
+    ${x.unpaid || x.unpaidUsd ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Not in here yet: {n} that customers still owe you.', { n: bothWord(x.unpaid, x.unpaidUsd) }))}</p>` : ''}
     ${data.boats.length > 1 || office.length ? sfGroup(t('By boat')) + sfList([...data.boats.map(b => sfLine(b.name, t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat'), `<b class="money-end">${left(b)}</b>`, arGo('boat', `${m}|${b.id}`))), ...office.map(b => sfLine(t('All boats'), t('Costs and salaries for no single boat'), `<b class="money-end">${left(b)}</b>`))]) : ''}
     ${sfBtn(t('Add a cost'), `${arDo('cost', `${m}|`)} style="width:100%;margin-bottom:14px;"`, 'btn-primary')}
     ${sfList([sfLine(t('Trips'), data.trips.length ? countOf(data.trips.length, '1 trip this month', '{n} trips this month') : t('No trips this month'), '', arGo('trips', m)), sfLine(t('Other costs'), data.costs.length ? fmtMoney(x.other) : t('Nothing entered yet.'), '', arGo('costs', m))])}
-    <p class="fl-hint" style="margin:0 2px;">${t('Money counts when it is paid. Fuel and repairs come from Fleet, salaries from Staff once they are marked as paid.')}${x.usd ? ` ${t('USD is shown by itself and is not in the MVR profit.')}` : ''}</p>`;
+    <p class="fl-hint" style="margin:0 0;">${t('Money counts when it is paid. Fuel and repairs come from Fleet, salaries from Staff once they are marked as paid.')}${x.usd ? ` ${t('USD is shown by itself and is not in the MVR profit.')}` : ''}</p>`;
 }
 function boatMoney(data, arg){
   const x = data.boats.find(b => b.id === arg.split('|')[1]);

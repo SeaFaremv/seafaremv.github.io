@@ -345,8 +345,14 @@ function fleetCount(kinds){
 // An older server doesn't send them.
 function tripsAndCrew(b){
   if(!b.trips || !b.crew) return '';
+  // Who sails: "Bakku (C), Salman". A cargo boat goes with its own people.
+  const sails = x => {
+    const some = (x.crew || (x.otherCrew ? [] : b.crew)).filter(p => ['captain', 'crew', 'engineer'].includes(p.job));
+    const away = p => { const a = p.away.find(y => !x.day || y.day === x.day); return a ? ` (${t(DAY_NAMES[a.status])})` : ''; };
+    return some.map(p => p.name + (p.job === 'captain' ? ' (C)' : '') + away(p)).join(', ') || (x.otherCrew && !x.crew ? '' : t('No captain or crew yet'));
+  };
   const trip = x => `<button type="button" class="fl-trip" data-fl-gotrip="${escapeHtml(`${b.id}|${b.kind}|${x.id}`)}"><div><b>${escapeHtml(sfWay(x.stops))}</b><small>${escapeHtml([x.day ? [fmtDMY(x.day), x.leaves].filter(Boolean).join(' ') : x.leaves,
-      x.seats ? tf('{a} of {b} seats', { a: x.sold, b: x.seats }) : '', x.parcels ? countOf(x.parcels, '1 parcel', '{n} parcels') : '', x.otherCrew ? t('other crew') : ''].filter(Boolean).join(', '))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : ''}${uiIcon('chev', 'chev')}</button>`;
+      x.seats ? tf('{a} of {b} seats', { a: x.sold, b: x.seats }) : '', x.parcels ? countOf(x.parcels, '1 parcel', '{n} parcels') : '', x.otherCrew && !x.crew ? t('other crew') : ''].filter(Boolean).join(', '))}</small><small class="fl-sails">${escapeHtml(sails(x))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : ''}${uiIcon('chev', 'chev')}</button>`;
   const person = p => `<div><span>${escapeHtml(t(JOB_NAMES[p.job]))}</span><b>${escapeHtml(p.name)}${p.away.map(a => `<small>${escapeHtml(`${t(DAY_NAMES[a.status])}, ${fmtDMY(a.day)}`)}</small>`).join('')}</b></div>`;
   return `<div class="fl-part"><h4>${t('Trips')}</h4>${b.trips.map(trip).join('') || `<p class="fl-hint">${t('No trip planned')}</p>`}</div>
     <div class="fl-part"><h4>${t('Staff')}</h4><div class="fl-stats">${b.crew.map(person).join('') || `<p class="fl-hint">${t('Nobody is on this boat yet.')}</p>`}</div>
@@ -423,7 +429,7 @@ function papersScreen(b){
   return `${backToBoat(b)}<h2>${t('Papers')}</h2><p class="sub">${t('You are told 30 days before one ends.')}</p>
     <div class="fl-list">${rows.join('')}${papers.filter(e => e.data.type === 'other').map(have).join('')}</div>
     <button type="button" class="btn btn-ghost" data-fl-form="paper" data-fl-type="other" style="width:100%;">${t('Add another paper')}</button>
-    <p class="fl-hint" style="margin:12px 2px;">${t('Only the owner and this boat\u2019s managers can see papers.')}</p>`;
+    <p class="fl-hint" style="margin:12px 0;">${t('Only the owner and this boat\u2019s managers can see papers.')}</p>`;
 }
 function crewButtons(){
   return `<div class="fl-stack">${may('fuel') ? `<button type="button" class="btn btn-primary btn-lg" data-fl-form="fuel">${t('Log fuel')}</button>

@@ -292,7 +292,7 @@ function tripScreen(data, id){
     ${crewLines(data.people, id)}
     ${x.status === 'sea' && x.stops.length > 2 ? `<ol class="trip-steps">${x.stops.map((s, i) => `<li class="${i < stop || (i === stop && !(x.step % 2)) ? 'done' : ''}">${esc(s)}</li>`).join('')}</ol>` : ''}
     ${sfSums([[t('Sold'), tf('{a} of {b} seats', { a: x.sold, b: x.seats })], x.boards && x.status === 'open' ? [t('Boarding starts'), boardingWord(x)] : null, [t('On board'), x.boarded], x.unpaid ? [t('Bookings not paid'), x.unpaid] : null])}
-    ${open ? `<div class="fl-pair">${sells ? sfBtn(t('Sell tickets'), arDo('sell', id), 'btn-primary') : ''}${noBoarding || !can.board ? '' : sfBtn(t('Scan tickets'), arGo('scan', id), sells ? '' : 'btn-primary')}</div>${sells ? '' : `<p class="fl-hint" style="margin:0 2px 12px;">${t('You can\u2019t book seats. The boat owner can turn this on for you.')}</p>`}${early || !can.sail ? '' : sfBtn(step.label, `${arDo('next', id)} style="width:100%;"`)}` : ''}
+    ${open ? `<div class="fl-pair">${sells ? sfBtn(t('Sell tickets'), arDo('sell', id), 'btn-primary') : ''}${noBoarding || !can.board ? '' : sfBtn(t('Scan tickets'), arGo('scan', id), sells ? '' : 'btn-primary')}</div>${sells ? '' : `<p class="fl-hint" style="margin:0 0 12px;">${t('You can\u2019t book seats. The boat owner can turn this on for you.')}</p>`}${early || !can.sail ? '' : sfBtn(step.label, `${arDo('next', id)} style="width:100%;"`)}` : ''}
     ${sells || can.board ? sfGroup(t('Passengers')) + (sfList(live.map(line)) || sfEmpty(t('Nobody has booked yet.'))) : ''}
     ${can.cargo && (data.parcels.length || open) ? sfGroup(t('Parcels')) : ''}${sfList(data.parcels.map(p => sfLine(p.what, `${p.receiver}, ${x.stops[p.to]}`, fleetPill(p.status === 'collected' ? 'delivered' : 'loaded', t(PARCEL_NAMES[p.status])), arGo('parcel', `${id}|${p.id}`))))}
     ${open && can.cargo ? sfBtn(t('Add a parcel'), `${arDo('parcel', id)} style="width:100%;margin-bottom:14px;"`) : ''}
@@ -394,8 +394,8 @@ function ticketScreen(data, arg){
   const slip = `<div id="slip-box">${b.hasSlip && sells ? sfBtn(t('See the payment slip'), `${arDo('slip', id)} style="width:100%;margin-bottom:12px;"`) : ''}</div>`;
   return `${sfBack(arGo('trip', tripId), t('Trip'))}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(b.name)}</h2><small>${telLink(b.mobile)}</small><small>${esc(`${sfWay([x.stops[b.from], x.stops[b.to]])}, ${dayName(x.day)}, ${x.leaves}`)}</small></div>${ticketPill(b)}</div>
-    ${b.status === 'held' ? `<p class="fl-hint" style="margin:0 2px 10px;">${esc(tf('Kept until {time}, then the seats go back on sale.', { time: fleetWhen(b.keepUntil) }))}</p>` : ''}
-    ${!live ? `<p class="fl-hint" style="margin:0 2px 10px;">${t(ENDED[b.ended] || '')}</p>` : ''}
+    ${b.status === 'held' ? `<p class="fl-hint" style="margin:0 0 10px;">${esc(tf('Kept until {time}, then the seats go back on sale.', { time: fleetWhen(b.keepUntil) }))}</p>` : ''}
+    ${!live ? `<p class="fl-hint" style="margin:0 0 10px;">${t(ENDED[b.ended] || '')}</p>` : ''}
     ${live && !b.paidAt && sells ? b.hasSlip ? `${slip}<div class="fl-stack" style="margin-bottom:14px;">${sfBtn(t('Approve the payment'), arDo('pay', `${id}|transfer`), 'btn-primary btn-lg')}${sfBtn(t('The slip is not right'), arDo('refuse', id))}</div>`
       : `${sendCard(b)}${sfGroup(t('Paid to you already?'))}<div class="fl-pair" style="margin-bottom:14px;">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`))}</div>` : ''}
     ${sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), t(p.visitor ? 'Tourist' : 'Local') + (p.child ? `, ${t('child')}` : ''), p.idNo, priceWord(p.fare, p.usd)].filter(Boolean).join(' \u00b7 '), p.boardedAt ? fleetPill('in_transit', t('On board')) : board && waiting.length > 1 ? fleetPill('delivered', t('Board')) : '', !p.boardedAt && board && waiting.length > 1 ? arDo('board', `${id}|${p.id}`) : '')))}
@@ -435,7 +435,7 @@ function moveSeats(data, id){
   const taken = new Set(data.taken.filter(s => s.leg >= from && s.leg < to && s.bookingId !== b.id).map(s => s.seat)), left = b.people.length - move.seats.length;
   return `${sfBack(arGo('move'), t('Back'))}<h2>${t('Choose the new seats')}</h2><p class="sub">${esc(tripTitle(x))}</p>
     <div class="fl-card">${pickMap(x.layout, taken, move.seats, 'movepick')}${seatWords('Picked')}</div>
-    <p class="fl-hint" style="margin:0 2px 12px;">${t('The price stays the same.')}</p>
+    <p class="fl-hint" style="margin:0 0 12px;">${t('The price stays the same.')}</p>
     ${sfBtn(left ? tf('Pick {n} more', { n: left }) : t('Move here'), `${arDo('movesave', id)} ${left ? 'disabled' : ''}`, 'btn-primary btn-lg')}`;
 }
 
@@ -452,7 +452,7 @@ function scanScreen(data, id){
   const x = data.trip, s = scanned, b = s && s.booking, words = s && TICKET_WORDS[s.state];
   const waiting = b && b.people.filter(p => !p.boardedAt);
   return `${sfBack(arGo('trip', id), t('Trip'))}<h2>${t('Scan tickets')}</h2><p class="sub">${esc(`${sfWay(x.stops)}, ${x.leaves}. ${tf('{a} of {b} on board', { a: x.boarded, b: x.sold })}`)}</p>
-    ${x.boards && x.status === 'open' && !s ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc(tf('Boarding starts at {time}. You can check tickets before that.', { time: boardingWord(x) }))}</p>` : ''}
+    ${x.boards && x.status === 'open' && !s ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Boarding starts at {time}. You can check tickets before that.', { time: boardingWord(x) }))}</p>` : ''}
     ${s ? `<div class="scan-card ${words ? words[1] : 'bad'}" role="status"><b>${t(words ? words[0] : s.error)}</b>${b ? `<span>${esc(`${b.name}, ${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}`)}</span>` : ''}${s.trip ? `<span>${esc(tripTitle(s.trip))}</span>` : ''}</div>
       ${b && s.state === 'unpaid' && !data.canSell ? `<p class="sub">${t('Ask the captain, a manager or the ticket office to take the payment.')}</p>` : ''}${b && s.state === 'unpaid' && data.canSell ? sfBtn(tf('Take {n} in cash', { n: bothWord(b.total, b.totalUsd) }), `data-scan-pay="${esc(b.id)}"`, 'btn-primary btn-lg') : ''}
       ${b && s.state === 'valid' ? sfList(b.people.map(p => sfLine(p.name, tf('Seat {n}', { n: p.seat }), p.boardedAt ? fleetPill('in_transit', t('On board')) : fleetPill('delivered', t('Board')), p.boardedAt ? '' : arDo('board', `${b.id}|${p.id}`)))) + (waiting.length > 1 ? sfBtn(tf('Board all {n}', { n: waiting.length }), arDo('board', `${b.id}|`), 'btn-primary btn-lg') : '') : ''}` : ''}
@@ -549,7 +549,7 @@ function seatsScreen(data, id){
     <div class="fl-card"><p class="sub" style="margin-bottom:10px;">${t('Tap a seat to remove it. Tap + to put it back.')}</p>${seatMap(l, (no, key) => ({ cls: no ? '' : 'off', attr: arDo('seat', key), say: no ? tf('Seat {n}, tap to remove', { n: no }) : t('No seat here, tap to add') }), true)}
       <div class="load-total" style="padding-bottom:0;"><span>${countOf(n, '1 seat', '{n} seats')}</span><small class="${wrong ? 'seat-wrong' : ''}">${esc(wrong || (seatEdit.undo.length || seatEdit.isNew ? t('Not saved yet') : t('Saved')))}</small></div></div>
     <div class="fl-pair">${sfBtn(t('Undo'), `${arDo('undo')} ${seatEdit.undo.length ? '' : 'disabled'}`)}${sfBtn(t('Save seats'), `${arDo('saveseats', id)} ${wrong ? 'disabled' : ''}`, 'btn-primary')}</div>
-    <p class="fl-hint" style="margin:0 2px;">${t('Trips that already have tickets keep the seats they were sold with.')}</p>`;
+    <p class="fl-hint" style="margin:0 0;">${t('Trips that already have tickets keep the seats they were sold with.')}</p>`;
 }
 function routesScreen(data){
   return `${setupBack()}<h2>${t('Routes and prices')}</h2>
@@ -586,7 +586,7 @@ function timesScreen(data){
   const can = data.routes.length && data.boats.some(b => b.layout);
   return `${setupBack()}<h2>${t('Times')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
     ${sfList(data.schedules.map(line)) || sfEmpty(t('No regular trips yet.'))}
-    ${can ? sfBtn(t('Add a time'), `${arDo('schedule')} style="width:100%;"`, 'btn-primary') : `<p class="fl-hint" style="margin:0 2px;">${t('First add the seats and a route.')}</p>`}`;
+    ${can ? sfBtn(t('Add a time'), `${arDo('schedule')} style="width:100%;"`, 'btn-primary') : `<p class="fl-hint" style="margin:0 0;">${t('First add the seats and a route.')}</p>`}`;
 }
 // The boat and the way, for a schedule and for one extra trip.
 function boatAndWay(data, s){

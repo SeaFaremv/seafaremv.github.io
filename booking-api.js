@@ -763,12 +763,13 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       SELECT * FROM (SELECT t.*, b.name AS boat_name, b.seats, row_number() OVER (PARTITION BY t.boat_id ORDER BY t.status = 'sea' DESC, t.day, t.leaves) AS n
         FROM speed_trips t JOIN boats b ON b.id = t.boat_id WHERE t.boat_id = ANY(${boatIds}::text[]) AND (t.status = 'sea' OR (t.status = 'open' AND t.day >= ${today()}))) AS x
       WHERE n <= 3 ORDER BY n`;
-    const trips = await withNumbers(rows);
+    const [trips, sailing] = await Promise.all([withNumbers(rows), rows.length ? onTrip(rows[0].organization_id, rows) : []]);
+    const names = id => sailing[rows.findIndex(r => r.id === id)].filter(p => CREW.includes(p.job)).map(p => ({ name: p.name, job: p.job, away: p.away }));
     return Object.fromEntries(boatIds.map(id => {
       const mine = trips.filter(t => t.boatId === id), t = mine[0], now = t && (t.status === 'sea' || t.day === today());
       return [id, {
         status: !now ? 'free' : t.status === 'sea' ? 'sea' : 'planned', trip: now ? { origin: t.stops[0], destinations: t.stops.slice(1), date: t.day, departureTime: t.leaves } : null,
-        trips: mine.map(x => ({ id: x.id, stops: x.stops, day: x.day, leaves: x.leaves, sea: x.status === 'sea', sold: x.sold, seats: x.seats, parcels: x.parcels, otherCrew: crewChanged(rows.find(r => r.id === x.id)) })),
+        trips: mine.map(x => ({ id: x.id, stops: x.stops, day: x.day, leaves: x.leaves, sea: x.status === 'sea', sold: x.sold, seats: x.seats, parcels: x.parcels, crew: names(x.id), otherCrew: crewChanged(rows.find(r => r.id === x.id)) })),
       }];
     }));
   }

@@ -42,7 +42,7 @@ const boardingTime = createArea({
 });
 function boardingTimeScreen(data){
   return `<label for="board-mins">${t('Boarding starts')}</label><select id="board-mins" ${arDo('boardmins')}>${[15, 20, 30, 45, 60, 90, 120].map(n => `<option value="${n}" ${n === data.boardMins ? 'selected' : ''}>${tf('{n} minutes before', { n })}</option>`).join('')}</select>
-    <p class="fl-hint" style="margin:6px 2px 14px;">${t('Counted from the time each speedboat trip leaves. Nobody can be put on board before that.')}</p>
+    <p class="fl-hint" style="margin:6px 0 14px;">${t('Counted from the time each speedboat trip leaves. Nobody can be put on board before that.')}</p>
     ${sfList([sfLine(t('Who can board the passengers'), t('Captains. Turn on others in the staff settings.'), '', arDo('staffsettings'))])}`;
 }
 const signInAgain = people => people.some(p => p.signIn) ? `\n${t('They sign in again, and then see the new boat.')}` : '';

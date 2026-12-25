@@ -180,3 +180,4 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .deck-name button{ min-height:44px;padding:0;background:none;border:0;color:var(--brand);font:inherit;font-size:calc(15.5px * var(--en-scale));font-weight:500;text-align:start;overflow-wrap:anywhere;min-width:0;cursor:pointer; }
 .deck-top{ display:flex;align-items:flex-start;justify-content:space-between;gap:12px; }
 .deck-top .btn{ width:46px;min-height:46px;padding:0;flex:none; }
+.fl-trip .fl-sails{ font-size:calc(12.5px * var(--en-scale));overflow-wrap:anywhere; }

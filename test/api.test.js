@@ -894,6 +894,15 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal(staffSees.status, 200);
       assert.equal('people' in staffSees, false);
     });
+    await t.test('the fleet card names who sails each trip', async () => {
+      const boat = (await get('/api/fleet', S1.token)).boats.find(b => b.id === S1.boatId);
+      assert.ok(boat.trips.length > 0);
+      for(const x of boat.trips){
+        const people = (await get(`${base}/trips/${x.id}`, S1.token)).people.filter(p => ['captain', 'crew', 'engineer'].includes(p.job));
+        assert.deepEqual(x.crew, people.map(p => ({ name: p.name, job: p.job, away: p.away })));
+      }
+      assert.ok(boat.trips.some(x => x.crew.length > 0));
+    });
     await t.test('somebody else sails one trip only', async () => {
       const staff = `/api/staff/${S1.boatId}`, [t1, t2] = [(await trips(day(9)))[0], (await trips(day(8)))[0]];
       const second = 'one-trip-boat', org = (await q('SELECT organization_id FROM boats WHERE id = $1', [S1.boatId]))[0].organization_id;
