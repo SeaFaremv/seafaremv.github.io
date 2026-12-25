@@ -828,6 +828,74 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal(staffSees.status, 200);
       assert.equal('people' in staffSees, false);
     });
+    await t.test('somebody else sails one trip only', async () => {
+      const staff = `/api/staff/${S1.boatId}`, [t1, t2] = [(await trips(day(9)))[0], (await trips(day(8)))[0]];
+      const second = 'one-trip-boat', org = (await q('SELECT organization_id FROM boats WHERE id = $1', [S1.boatId]))[0].organization_id;
+      await q("INSERT INTO boats (id, organization_id, name, kind, status) VALUES ($1, $2, 'Second One', 'speedboat', 'active')", [second, org]);
+      const add = async (id, job, boatId, mobile = '') => assert.equal((await post(staff + '/people', { id, name: id, mobile, job, boatId }, S1.token)).status, 200, id);
+      await add('only-cap-a', 'captain', S1.boatId, '7803501'); await add('only-cap-b', 'captain', second, '7803502'); await add('only-cap-c', 'captain', null); await add('only-off-d', 'office', second);
+      const signIn = async mobile => { await post('/api/staff-signin/start', { mobile }); return (await post('/api/staff-signin/code', { mobile, code: texts().pop().code, pin: '482914' })).token; };
+      const a = await signIn('7803501'), bToken = await signIn('7803502'), at2 = `/api/speed/${second}`;
+      const put = (trip, body, token = S1.token) => call('PUT', `${base}/trips/${trip.id}/crew`, { token, body });
+      const caps = async trip => (await get(`${base}/trips/${trip.id}`, S1.token)).people.filter(p => p.id.startsWith('only-cap')).map(p => p.id.slice(-1)).sort().join('');
+      assert.equal((await get(`${at2}/trips/${t1.id}`, bToken)).status, 404);
+      // The stand-in sails this trip; the other trip and the boats stay as they were.
+      assert.deepEqual((await Promise.all([1, 2].map(() => put(t1, { out: 'only-cap-a', in: 'only-cap-b' })))).map(r => r.status), [200, 200]);
+      assert.deepEqual([await caps(t1), await caps(t2)], ['b', 'a']);
+      const kept = Object.fromEntries((await q("SELECT id, boat_id FROM staff_people WHERE id LIKE 'only-cap-%'")).map(r => [r.id, r.boat_id]));
+      assert.deepEqual([kept['only-cap-a'], kept['only-cap-b'], kept['only-cap-c']], [S1.boatId, second, null]);
+      const shown = await get(`${base}/trips/${t1.id}`, S1.token);
+      assert.equal(shown.people.find(p => p.id === 'only-cap-b').standIn, true);
+      assert.deepEqual([shown.crew.some(p => p.name === 'only-cap-b'), shown.crew.some(p => p.name === 'only-cap-a')], [true, false]);
+      const picks = await get(`${base}/trips/${t1.id}/crew`, S1.token);
+      assert.deepEqual([picks.on.includes('only-cap-b'), picks.off], [true, ['only-cap-a']]);
+      // The stand-in opens that trip from their own boat, and no other.
+      assert.equal((await get(`${at2}/trips/${t1.id}`, bToken)).status, 200);
+      assert.equal((await get(`${at2}/trips/${t2.id}`, bToken)).status, 404);
+      assert.deepEqual((await get(at2, bToken)).mine.map(x => x.id), [t1.id]);
+      // The one taken off no longer sees it, only the other trips of the boat.
+      assert.equal((await get(`${base}/trips/${t1.id}`, a)).status, 404);
+      assert.equal((await get(`${base}/trips/${t2.id}`, a)).status, 200);
+      assert.equal((await get(`${base}?day=${day(9)}`, a)).trips.some(x => x.id === t1.id), false);
+      assert.ok((await get(`${base}?day=${day(8)}`, a)).trips.some(x => x.id === t2.id));
+      assert.ok((await get(base, a)).mine.length > 0);
+      assert.equal((await call('POST', `${base}/trips/${t1.id}/next`, { token: a, body: { step: 0 } })).status, 404);
+      // Office staff and the other crew still see it.
+      assert.equal((await get(`${base}/trips/${t1.id}`, bee)).status, 200);
+      assert.deepEqual((await get(`${at2}?day=${day(9)}`, bToken)).trips.map(x => x.id), [t1.id]);
+      assert.equal((await put(t1, { out: 'only-cap-b' }, a)).status, 403);
+      // Two different changes at once: one wins.
+      assert.deepEqual((await Promise.all([put(t1, { out: 'only-cap-b', in: 'only-cap-c' }), put(t1, { out: 'only-cap-b', in: 'only-cap-a' })])).map(r => r.status).sort(), [200, 409]);
+      assert.equal((await caps(t1)).length, 1);
+      // Back to the usual captain, then nobody.
+      await q('UPDATE speed_trips SET crew = NULL WHERE id = $1', [t1.id]);
+      await put(t1, { out: 'only-cap-a', in: 'only-cap-c' }); await put(t1, { out: 'only-cap-c', in: 'only-cap-a' });
+      assert.deepEqual((await q('SELECT crew FROM speed_trips WHERE id = $1', [t1.id]))[0].crew, { add: [], off: [] });
+      assert.deepEqual([(await get(`${base}/trips/${t1.id}`, a)).status, (await get(`${at2}/trips/${t1.id}`, bToken)).status], [200, 404]);
+      await put(t1, { out: 'only-cap-a', in: null });
+      assert.equal(await caps(t1), '');
+      await put(t1, { out: null, in: 'only-cap-c' });
+      assert.equal(await caps(t1), 'c');
+      // A switch for all trips leaves the one trip with its stand-in.
+      assert.equal((await call('PUT', `${staff}/people/only-cap-a/swap`, { token: S1.token, body: { with: 'only-cap-b', from: second } })).status, 200);
+      assert.deepEqual([await caps(t1), await caps(t2)], ['c', 'b']);
+      // Nonsense and other jobs.
+      assert.equal((await put(t1, { out: 'only-cap-c', in: 'only-off-d' })).status, 404);
+      assert.equal((await put(t1, { out: 'only-cap-c', in: 'nobody-here' })).status, 404);
+      assert.equal((await put(t1, {})).status, 400);
+      // Pay by the trip counts who really sailed.
+      const month = t1.day.slice(0, 7);
+      await q("UPDATE staff_people SET pay = '{\"type\":\"trip\",\"rate\":100}'::jsonb WHERE id LIKE 'only-cap-%'");
+      const before = await q('SELECT id, status, crew FROM speed_trips WHERE id = $1', [t1.id]);
+      const paid = async () => Object.fromEntries((await get(`${staff}/pay/${month}`, S1.token)).people.filter(p => p.id.startsWith('only-cap')).map(p => [p.id.slice(-1), p.extra.trips]));
+      const was = await paid();
+      await q("UPDATE speed_trips SET status = 'done' WHERE id = $1", [t1.id]);
+      const is = await paid();
+      assert.deepEqual([is.a - was.a, is.b - was.b, is.c - was.c], [0, 0, 1]);
+      assert.equal((await put(t1, { out: 'only-cap-c' })).status, 409);
+      await q('UPDATE speed_trips SET status = $2, crew = NULL WHERE id = $1', [t1.id, before[0].status]);
+      await q("DELETE FROM staff_people WHERE id LIKE 'only-%'"); await q('DELETE FROM boats WHERE id = $1', [second]);
+    });
     await t.test('a customer signs up, pays with a slip, and gets the ticket when the boat approves', async () => {
       const T9 = (await trips(day(9)))[0], at = '/api/customer/', mobile = '7905555', body = booking([1, 2], { mobile: '+960 790 5555' });
       const { code, status } = await send('POST', `/trips/${T9.id}/bookings`, body);

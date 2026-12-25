@@ -441,6 +441,7 @@ CREATE TABLE IF NOT EXISTS speed_trips (
   left_at          TIMESTAMPTZ,
   done_at          TIMESTAMPTZ
 );
+ALTER TABLE speed_trips ADD COLUMN IF NOT EXISTS crew JSONB;
 CREATE INDEX IF NOT EXISTS speed_trips_organization_idx ON speed_trips (organization_id, day);
 CREATE INDEX IF NOT EXISTS speed_trips_day_idx ON speed_trips (day);
 CREATE INDEX IF NOT EXISTS speed_trips_boat_idx ON speed_trips (boat_id, day);
