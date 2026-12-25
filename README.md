@@ -19,8 +19,7 @@ booking-api.js        <- speedboat seats, routes, trips, tickets, parcels, passe
 booking-rules.js      <- seat numbers, prices, who can still board where
 money-api.js          <- what came in and went out each month
 fleet/                <- screens index.html loads: fleet.js, area.js (shared parts),
-                         staff.js, booking.js, money.js, public.js (passenger pages),
-                         words.js (Dhivehi)
+                         staff.js, booking.js, money.js, public.js (passenger pages)
 access.js              <- what each role may see and change (no database)
 test/                   <- checks for the API
 package.json          <- dependencies for the API

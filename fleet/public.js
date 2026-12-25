@@ -4,7 +4,7 @@
 
 const openPath = more => `/api/public/speed${more}`;
 const trip4 = { boat: '', from: '', to: '', day: '', seats: [], pick: null }; // what this passenger is choosing
-const TICKETS_KEY = 'seafare_my_tickets_v1', PUBLIC_LANG = 'seafare_public_lang';
+const TICKETS_KEY = 'seafare_my_tickets_v1';
 const myTickets = () => { try{ return JSON.parse(localStorage.getItem(TICKETS_KEY)) || []; }catch(e){ return []; } };
 function keepTicket(x){ try{ localStorage.setItem(TICKETS_KEY, JSON.stringify([x, ...myTickets().filter(y => y.code !== x.code)].slice(0, 20))); }catch(e){ /* a private window: the link still works */ } }
 
@@ -24,7 +24,6 @@ const passenger = createArea({
   },
   screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket },
   on: {
-    lang: v => { publicLanguage(v); passenger.clear(); passenger.draw(); },
     pick: n => { trip4.seats = trip4.seats.includes(n) ? trip4.seats.filter(x => x !== n) : [...trip4.seats, n]; if(trip4.seats.length > passenger.get(passenger.paths()[0]).trip.most) trip4.seats.shift(); passenger.draw(); },
     day: d => { trip4.day = d; passenger.go('trips'); },
     trip: arg => { trip4.seats = []; passenger.go('seats', arg); },
@@ -45,28 +44,19 @@ const passenger = createArea({
     open: hash => { location.hash = hash || 'customer'; },
   },
 });
-// The language on the customers' side, kept on this phone.
-function publicLanguage(chosen){
-  try{ if(chosen) localStorage.setItem(PUBLIC_LANG, chosen); }catch(e){ /* a private window */ }
-  let saved = chosen;
-  try{ saved = saved || localStorage.getItem(PUBLIC_LANG); }catch(e){}
-  if(saved) state.lang = saved;
-  applyLangDirection(); applyStaticTranslations();
-}
 // Opens the passenger pages. `parts` is the link cut at its slashes.
 function openPassengerPage(parts){
   state.entryMode = 'passenger'; state.role = null;
-  publicLanguage(); updateHeaderLine();
+  applyStaticTranslations(); updateHeaderLine();
   hideNormalShell();
   document.getElementById('gate-area').innerHTML = '';
   if(parts[0] === 't') passenger.show('ticket', (parts[1] || '').toUpperCase());
   else { if(trip4.boat !== (parts[1] || '')) Object.assign(trip4, { boat: parts[1] || '', from: '', to: '' }); passenger.show(''); }
   passenger.stale(); passenger.clear(); passenger.draw();
 }
-function langChoice(){ return `<div class="lang-switch public-lang"><button type="button" class="lang-switch-opt${state.lang !== 'dv' ? ' active' : ''}" ${arDo('lang', 'en')}>EN</button><button type="button" class="lang-switch-opt${state.lang === 'dv' ? ' active' : ''}" ${arDo('lang', 'dv')}>\u078b\u07a8\u0788\u07ac\u0780\u07a8</button></div>`; }
 function searchScreen(data){
   const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2)), pick = (id, label, v) => `<label for="find-${id}">${t(label)}</label><select id="find-${id}"><option value="">${t('Choose')}</option>${data.stops.map(s => `<option ${s === v ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
-  return `${langChoice()}<h2>${t('Book a speedboat')}</h2><p>${t('Pick your seats and pay by bank transfer.')}</p>
+  return `<h2>${t('Book a speedboat')}</h2><p>${t('Pick your seats and pay by bank transfer.')}</p>
     ${mine.length ? sfGroup(t('My tickets')) + sfList(mine.map(x => sfLine(x.title.split(', ')[0], `${dayName(x.day)}, ${spaced(x.code)}`, '', arDo('open', `t/${x.code}`)))) : ''}
     ${data.stops.length ? `<form id="public-find" class="sf-card" novalidate>${pick('from', 'From', trip4.from)}${pick('to', 'To', trip4.to)}<label for="find-day">${t('Day')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
       <div class="pin-error" id="find-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg">${t('Find trips')}</button></form>` : sfEmpty(t('No trips are on sale right now.'))}
@@ -104,7 +94,7 @@ function publicTicket(data, code){
   const contact = data.contact ? `<p class="fl-hint" style="margin:0 2px 12px;">${t('Questions? Call the boat:')} ${telLink(data.contact)}</p>` : '';
   if(data.parcel){
     const p = data.parcel, steps = Object.keys(PARCEL_NAMES), now = steps.indexOf(p.status);
-    return `${langChoice()}${back}<h2>${t('Parcel')}: ${esc(p.what)}</h2><p>${esc(`${sfWay([x.stops[p.from], x.stops[p.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p>
+    return `${back}<h2>${t('Parcel')}: ${esc(p.what)}</h2><p>${esc(`${sfWay([x.stops[p.from], x.stops[p.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p>
       <div class="fl-card"><ol class="trip-steps" style="margin-bottom:0;">${steps.map((s, i) => `<li class="${i <= now ? 'done' : ''}">${t(PARCEL_NAMES[s])}</li>`).join('')}</ol></div>${sfSums([[t('From'), p.sender], [t('To'), p.receiver]])}`;
   }
   const b = data.ticket, live = b.status !== 'cancelled', off = x.status === 'cancelled', sea = x.status === 'sea';
@@ -114,7 +104,7 @@ function publicTicket(data, code){
   // What to pay into which account. A currency without an account: call the boat.
   const accounts = [[b.total, data.bank.number, 'Account number', 'Amount, MVR'], [b.totalUsd, data.bank.usd, 'USD account number', 'Amount, USD']].filter(x => x[0]);
   const known = accounts.filter(x => x[1]), ask = accounts.filter(x => !x[1]).map(x => x[3] === 'Amount, USD' ? usdWord(x[0]) : fmtMoney(x[0])).join(' + ');
-  return `${langChoice()}${back}
+  return `${back}
     <div class="fl-top" style="margin-bottom:12px;"><div><h2 style="margin:0;">${esc(sfWay([x.stops[b.from], x.stops[b.to]]))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${pill}</div>
     ${sea || x.status === 'done' ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc(x.status === 'done' ? t('This trip is finished.') : x.step % 2 ? tf('The boat has left {place}.', { place: x.stops[(x.step - 1) / 2] }) : tf('The boat is at {place}.', { place: x.stops[x.step / 2] }))}</p>` : ''}
     ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${b.ended === 'late' ? t('It was not paid in time.') : b.refund + b.refundUsd ? esc(tf(b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>` : ''}

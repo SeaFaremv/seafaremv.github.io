@@ -238,3 +238,9 @@ The live map, which needs location from each boat, is considered after step 5.
   /customer for customers, /admin for the super admin. Links to the bare site
   move to their side by what follows the #. With an own domain: add it under
   the repository's Settings, Pages, and change APP_URL on the server.
+- Fleet lists closed cards with the boat's status; a tap opens the details.
+- The owner turns six things on or off for each person (staff-rules.js, ALLOW):
+  book seats, check tickets, move the trip on, cargo, payment for cargo, fuel
+  and hours. The server checks them. Booking seats starts on for captains and
+  the ticket office only, the rest starts on for everyone. Managers have all.
+- The app is in English only; Dhivehi was taken out at the owner's request.

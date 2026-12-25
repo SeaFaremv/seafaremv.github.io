@@ -361,7 +361,7 @@ app.post('/api/logout', async (req, res) => {
 // SWIPE_ENV: 'production' (default) or 'development' -- selects which of
 // Swipe's two API base URLs to use.
 // SWIPE_PRO_AMOUNT: MVR amount charged for a 30-day Pro period (defaults to
-// the same ރ500 shown in the manual bank-transfer flow).
+// the same MVR 500 shown in the manual bank-transfer flow).
 // MALDEXPRESS_SWIPE_WEBHOOK_URL: this Swipe client/wallet
 // (greenwoodsinvestment@swipe) is shared with a second app, Maldexpress,
 // for its own Pro-tier payments. Swipe allows only one webhook URL per
@@ -509,7 +509,7 @@ async function grantProForSwipePayment(record){
     WHERE b.id = ${record.boat_id}
   `;
   const orgLabel = orgRows.length ? `${orgRows[0].owner_name} (${orgRows[0].org_boat_name})` : record.boat_id;
-  await notifyAdmin('pro_paid_via_swipe', `${orgLabel} paid \u0783${record.amount} via Swipe \u2014 Pro granted automatically, no approval needed.`, orgRows.length ? { type:'organization', id: orgRows[0].organization_id } : undefined);
+  await notifyAdmin('pro_paid_via_swipe', `${orgLabel} paid MVR ${record.amount} via Swipe \u2014 Pro granted automatically, no approval needed.`, orgRows.length ? { type:'organization', id: orgRows[0].organization_id } : undefined);
 }
 
 // Creates a Swipe payment link for this boat's Pro upgrade/renewal. The
@@ -798,7 +798,7 @@ app.post('/api/webhooks/swipe', async (req, res) => {
 // platform public keys below (selected by REDOTPAY_ENV).
 // REDOTPAY_PRO_AMOUNT / REDOTPAY_PRO_CURRENCY: the fiat amount+currency
 // charged for a 30-day Pro period via this path. Defaults to 35 USD rather
-// than reusing the ރ500 Swipe/bank-transfer figure -- set
+// than reusing the MVR 500 Swipe/bank-transfer figure -- set
 // REDOTPAY_PRO_AMOUNT/REDOTPAY_PRO_CURRENCY to whatever your RedotPay
 // merchant account actually supports.
 const REDOTPAY_APP_KEY = process.env.REDOTPAY_APP_KEY;
@@ -2967,7 +2967,7 @@ app.get('/api/public/boats/:id', limit('boat', 300, 10), publicRoute(async (req,
   const contacts = settings.tripDefaults || {};
   res.json({
     ok:true, name: boat.name, kind: boat.kind,
-    language: settings.language === 'dv' ? 'dv' : 'en', darkTheme: !!(boat.is_pro && settings.darkTheme),
+    darkTheme: !!(boat.is_pro && settings.darkTheme),
     contacts: { boatContacts: contacts.boatContacts || '', trackingLink: contacts.trackingLink || '', viberLink: contacts.viberLink || '' },
     trip: access.publicTrip(await readDoc(req.params.id, 'trips')),
   });
