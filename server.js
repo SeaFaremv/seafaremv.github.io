@@ -3019,7 +3019,17 @@ const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
 fleet.addRoutes(app);
-auth.ensureSchema().then(fleet.ensureSchema).then(
+// An empty database gets all its tables from neon-schema.sql, so a new one
+// only needs its address in DATABASE_URL.
+async function createTables(){
+  const [{ there }] = await sql`SELECT to_regclass('public.organizations') IS NOT NULL AS there`;
+  if(there) return;
+  const file = require('fs').readFileSync(require('path').join(__dirname, 'neon-schema.sql'), 'utf8');
+  const steps = file.replace(/--.*$/gm, '').split(';').map(s => s.trim()).filter(Boolean);
+  await sql.transaction(steps.map(s => sql(s))); // all of them or none
+  console.log('Empty database: tables created.');
+}
+createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(
   () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

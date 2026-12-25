@@ -38,6 +38,18 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   let server = await start();
   t.after(async () => { server.kill(); await db.end(); });
 
+  await t.test('an empty database is set up at the first start', async () => {
+    const shape = () => q("SELECT table_name, column_name, data_type, column_default, is_nullable FROM information_schema.columns WHERE table_schema = 'public' ORDER BY 1, 2");
+    const before = await shape();
+    server.kill(); await new Promise(r => server.once('exit', r));
+    const rows = await q('SELECT * FROM organizations');
+    await q('DROP SCHEMA public CASCADE; CREATE SCHEMA public;');
+    server = await start();
+    assert.deepEqual(await shape(), before);
+    await q("INSERT INTO organizations SELECT * FROM jsonb_populate_recordset(NULL::organizations, $1)", [JSON.stringify(rows)]);
+    await q("INSERT INTO boats (id,organization_id,name,is_primary) VALUES ('oldboat','oldorg','Old',true)");
+  });
+
   let phone = 0;
   const call = async (method, p, { token, body, ip } = {}) => {
     const res = await fetch(base + p, {

@@ -16,7 +16,7 @@ fleet/                <- the Fleet screens; index.html loads them
 access.js              <- what each role may see and change (no database)
 test/                   <- checks for the API
 package.json          <- dependencies for the API
-neon-schema.sql        <- run once against your new Neon database
+neon-schema.sql        <- the tables; the server creates them in an empty database
 env.example              <- copy to .env and fill in real values
 ```
 
@@ -36,9 +36,8 @@ everything else about the app the same.
    per-account) -- otherwise a new project under the same account is fine.
 2. Create a new project. Note the region -- pick one close to where your API
    server (Render, etc.) will run, to keep latency low.
-3. Open the **SQL Editor** for the new project and paste in the entire
-   contents of `neon-schema.sql`, then run it. The server adds what sign-in
-   needs by itself the first time it starts.
+3. Leave it empty. The server creates its tables from `neon-schema.sql` the
+   first time it starts.
 4. Go to **Connection Details** and copy the connection string (the pooled
    one, if Neon shows both a pooled and direct option). This is your new
    `DATABASE_URL`.
@@ -48,7 +47,7 @@ If you're keeping your existing Render service and just swapping databases:
 1. Go to your service on [Render](https://dashboard.render.com) -> **Environment**.
 2. Update `DATABASE_URL` to the new Neon connection string from step 1.
 3. Save -- Render will automatically redeploy with the new value.
-4. While you're there, upload the latest `server.js`, `auth.js`, `access.js`, `fleet-api.js`, `fleet-rules.js` and `package.json`
+4. While you're there, upload the latest `server.js`, `auth.js`, `access.js`, `fleet-api.js`, `fleet-rules.js`, `neon-schema.sql` and `package.json`
    (replace the files in your GitHub repo that Render deploys from, then
    push).
 
