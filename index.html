@@ -1751,6 +1751,7 @@ html[dir="rtl"] .tl-step::after{ left:auto;right:-50%; }
 .sf-choice.main{ background:var(--brand);border-color:var(--brand);color:var(--on-brand); }
 .sf-choice.main small{ color:inherit;opacity:.92; }
 .sf-choice.main .ic{ background:var(--on-brand);color:var(--brand); }
+.sf-or{ text-align:center;border-top:1px solid var(--line);margin:14px 0 10px;padding-top:14px;color:var(--ink-soft);font-size:calc(14px * var(--en-scale)); }
 .sf-group{ font-size:calc(13.5px * var(--en-scale));font-weight:500;color:var(--ink-soft);margin:22px 4px 8px; }
 .sf-list{ background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden; }
 .sf-row{ display:flex;align-items:center;gap:14px;width:100%;min-height:58px;padding:10px 14px;background:none;border:0;border-bottom:1px solid var(--line);color:var(--ink);font-size:calc(15px * var(--en-scale));font-weight:500;text-align:start;cursor:pointer; }
@@ -1932,16 +1933,16 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="fleet/fleet.css?v=8">
-<script src="fleet/fleet.js?v=8"></script>
-<script src="fleet/area.js?v=8"></script>
-<script src="fleet/staff.js?v=8"></script>
-<script src="fleet/crew.js?v=8"></script>
-<script src="fleet/signin.js?v=8"></script>
-<script src="fleet/booking.js?v=8"></script>
-<script src="fleet/money.js?v=8"></script>
-<script src="fleet/public.js?v=8"></script>
-<script src="fleet/words.js?v=8"></script>
+<link rel="stylesheet" href="fleet/fleet.css?v=9">
+<script src="fleet/fleet.js?v=9"></script>
+<script src="fleet/area.js?v=9"></script>
+<script src="fleet/staff.js?v=9"></script>
+<script src="fleet/crew.js?v=9"></script>
+<script src="fleet/signin.js?v=9"></script>
+<script src="fleet/booking.js?v=9"></script>
+<script src="fleet/money.js?v=9"></script>
+<script src="fleet/public.js?v=9"></script>
+<script src="fleet/words.js?v=9"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -10071,25 +10072,11 @@ function openTrackingCodePopup(code, receiverName){
 }
 
 /* ---------------- Welcome page ---------------- */
+// The first screen of the app is the sign-in page.
 function renderLandingPage(){
-  hideNormalShell();
-  const area = document.getElementById('gate-area');
-  area.innerHTML = `
-    <div class="sf-welcome">
-      <h2>${t('Cargo and speedboats, made simple')}</h2>
-      <p>${t('Send cargo, follow it, or run your boat.')}</p>
-      <button type="button" class="sf-choice main" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
-      <button type="button" class="sf-choice" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
-      <div class="sf-group">${t('Boat owners and staff')}</div>
-      <button type="button" class="sf-choice" id="landing-signin-btn"><span class="ic">${uiIcon('trip')}</span><span><b>${t('Sign In')}</b><small>${t('Open your boat')}</small></span></button>
-      <button type="button" class="sf-choice" id="landing-staff-btn"><span class="ic">${uiIcon('staff')}</span><span><b>${t('Staff sign in')}</b><small>${t('With your mobile number')}</small></span></button>
-      <button type="button" class="sf-choice" id="landing-signup-btn"><span class="ic">${uiIcon('star')}</span><span><b>${t('Register a boat')}</b><small>${t('Your first boat is free')}</small></span></button>
-    </div>`;
-  document.getElementById('landing-signin-btn').addEventListener('click', () => { location.hash = 'org'; });
-  document.getElementById('landing-staff-btn').addEventListener('click', () => { location.hash = INTERNAL_HASH; });
-  document.getElementById('landing-signup-btn').addEventListener('click', () => { location.hash = 'signup'; });
-  document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
-  document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
+  state.entryMode = 'org';
+  if(!state.orgAuthed) state.orgScreen = 'login';
+  renderOrgArea();
 }
 
 function renderTrips(leftoverNote){
@@ -12439,23 +12426,30 @@ async function submitBlockedDuePaymentResolve(choice){
 function renderOrgLogin(){
   const area = document.getElementById('gate-area');
   area.innerHTML = `
-    <div class="gate-wrap">
-      <div class="pin-box">
-        <div class="rname">${t("Sign In")}</div>
-        <label style="text-align:left;display:block;margin-bottom:4px;">${t("Your mobile number")}</label>
-        <input type="tel" id="ol-mobile" style="text-align:left;letter-spacing:normal;font-family:inherit;font-size:calc(16px * var(--en-scale));">
-        <label style="text-align:left;display:block;margin:10px 0 4px;">${t("Password")}</label>
-        <input type="password" id="ol-passkey" style="text-align:left;letter-spacing:normal;font-family:inherit;font-size:calc(16px * var(--en-scale));">
-        <div style="text-align:left;margin:-4px 0 4px;"><a href="javascript:void(0)" id="ol-forgot-link" style="text-decoration:underline;color:var(--navy-deep);font-size:calc(13px * var(--en-scale));">Forgot password?</a></div>
-        <div class="pin-error" id="ol-error">${escapeHtml(t(state.orgError || ''))}</div>
-        <div id="ol-wait-note" style="display:none;font-size:calc(12px * var(--en-scale));color:var(--ink-soft);text-align:left;margin:-2px 0 8px;">This can take up to a minute if the server has been idle.</div>
-        <button class="btn btn-primary" id="ol-submit-btn" style="width:100%;margin:10px 0;">${t("Log In")}</button>
-        <button class="btn btn-ghost" id="ol-signup-instead-btn" style="width:100%;margin-bottom:8px;">${t("New here? Register")}</button>
-        <button class="btn btn-ghost" id="ol-back-btn" style="width:100%;border-color:transparent;">${t("Back")}</button>
+    <div class="sf-welcome">
+      <h2>${t('Sign in to SeaFare')}</h2>
+      <p>${t('Boat owners sign in with their mobile number and password.')}</p>
+      <div class="sf-card">
+        <label for="ol-mobile">${t('Your mobile number')}</label>
+        <input type="tel" id="ol-mobile" autocomplete="username">
+        <label for="ol-passkey">${t('Password')}</label>
+        <input type="password" id="ol-passkey" autocomplete="current-password">
+        <div class="pin-error" id="ol-error" role="alert">${escapeHtml(t(state.orgError || ''))}</div>
+        <p class="fl-hint" id="ol-wait-note" style="display:none;">${t('This can take up to a minute if the server has been idle.')}</p>
+        <button type="button" class="btn btn-primary btn-lg" id="ol-submit-btn">${t('Log In')}</button>
+        <button type="button" class="btn-link" id="ol-forgot-link" style="margin-top:8px;">${t('Forgot password?')}</button>
+        <p class="sf-or">${t('New to SeaFare?')}</p>
+        <button type="button" class="btn btn-ghost btn-lg" id="landing-signup-btn">${t('Create an account')}</button>
       </div>
+      <button type="button" class="sf-choice" id="landing-staff-btn" style="margin-top:12px;"><span class="ic">${uiIcon('staff')}</span><span><b>${t('Staff sign in')}</b><small>${t('With your mobile number')}</small></span></button>
+      <div class="sf-group">${t('Customers, no account needed')}</div>
+      <button type="button" class="sf-choice" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
+      <button type="button" class="sf-choice" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
     </div>
   `;
-  document.getElementById('ol-mobile').focus();
+  document.getElementById('landing-staff-btn').addEventListener('click', () => { location.hash = INTERNAL_HASH; });
+  document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
+  document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
   autoBlurOnAutofill(document.getElementById('ol-mobile'));
   autoBlurOnAutofill(document.getElementById('ol-passkey'));
   document.getElementById('ol-forgot-link').addEventListener('click', () => {
@@ -12471,9 +12465,9 @@ function renderOrgLogin(){
     const passkey = document.getElementById('ol-passkey').value;
     if(!mobile) markFieldError('ol-mobile', false);
     if(!passkey) markFieldError('ol-passkey', false);
-    if(!mobile || !passkey){ errorEl.textContent = 'Enter your username and password.'; return; }
+    if(!mobile || !passkey){ errorEl.textContent = t('Enter your mobile number and password.'); return; }
     errorEl.textContent = '';
-    btn.disabled = true; btn.textContent = 'Logging in\u2026';
+    btn.disabled = true; btn.textContent = t('Logging in\u2026');
     // The backend sleeps when idle and can take up to ~50s to wake back
     // up on its first request -- surfacing that expectation up front
     // (rather than leaving "Logging in..." sitting there with zero
@@ -12504,7 +12498,7 @@ function renderOrgLogin(){
           errorEl.textContent = '';
           showSuspendedAccount(data);
         } else {
-          errorEl.textContent = (data.ok || data.waitSeconds) ? signInError(data) : (data.error || 'Login failed.');
+          errorEl.textContent = (data.ok || data.waitSeconds) ? signInError(data) : t(data.error || 'Login failed.');
         }
         markFieldError('ol-mobile', false);
         markFieldError('ol-passkey', true);
@@ -12521,8 +12515,10 @@ function renderOrgLogin(){
   };
   document.getElementById('ol-submit-btn').addEventListener('click', submit);
   document.getElementById('ol-passkey').addEventListener('keydown', (e) => { if(e.key==='Enter') submit(); });
-  document.getElementById('ol-signup-instead-btn').addEventListener('click', () => { state.orgScreen = 'signup'; state.orgError=''; renderOrgArea(); });
-  document.getElementById('ol-back-btn').addEventListener('click', orgBackToStart);
+  document.getElementById('landing-signup-btn').addEventListener('click', () => {
+    Object.assign(state, { orgScreen: 'signup', orgError: '' });
+    if(location.hash === '#signup') renderOrgArea(); else location.hash = 'signup';
+  });
 }
 
 function showSuspendedAccount(data){
@@ -13060,7 +13056,7 @@ function handleHash(){
     render();
     return;
   }
-  if(state.entryMode === 'internal' && !INTERNAL_ROLES.includes(state.role)){
+  if(state.entryMode === 'internal' && !INTERNAL_ROLES.includes(state.role) && h){
     render();
     return;
   }

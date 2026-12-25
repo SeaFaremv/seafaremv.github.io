@@ -2518,7 +2518,7 @@ app.post('/api/org-login', async (req, res) => {
     const rows = await sql`SELECT * FROM organizations WHERE trim(mobile) = ${mobile}`;
     const org = rows[0];
     if(!org || !verifyPasskey(passkey, org.passkey_hash)){
-      return res.status(401).json({ ok:false, error:'Incorrect username or PIN.' });
+      return res.status(401).json({ ok:false, error:'Wrong mobile number or password.' });
     }
     await right();
     if(org.status === 'suspended'){

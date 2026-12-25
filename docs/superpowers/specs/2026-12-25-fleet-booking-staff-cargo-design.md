@@ -233,3 +233,4 @@ The live map, which needs location from each boat, is considered after step 5.
   boat, not to one trip. Owners move anyone between boats; managers move their
   own crew away and take in crew without a boat. The sign-in goes along; taken
   off a boat, it stops until there is a boat again. Managers aren't moved here.
+- The first screen is the owner's sign-in with "Create an account"; staff sign-in and the two customer pages are under it.

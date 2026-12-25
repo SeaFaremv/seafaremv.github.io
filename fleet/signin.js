@@ -13,7 +13,7 @@ function renderPhoneGate(body){
     code: [`<p class="fl-hint" style="margin-top:0;">${esc(tf('We sent a code to {n}.', { n: g.mobile }))}</p>${box('text', 'code', 'Code from the message', `${numbers} autocomplete="one-time-code"`)}${box('password', 'pin', 'Choose a PIN of 6 numbers', `${numbers} autocomplete="new-password"`)}`, 'Sign In', 'Next time you sign in with your number and this PIN.'],
     pin: [`<p class="fl-hint" style="margin-top:0;">${esc(g.mobile)}</p>${box('password', 'pin', 'Your PIN', `${numbers} autocomplete="current-password"`)}`, 'Sign In', ''],
   }[g.step];
-  const links = { mobile: [], code: [['again', 'Send a new code'], ['back', 'Use another number']], pin: [['again', 'Forgot your PIN? Get a code'], ['back', 'Use another number']] }[g.step];
+  const links = { mobile: [['owner', 'Boat owner? Sign in here']], code: [['again', 'Send a new code'], ['back', 'Use another number']], pin: [['again', 'Forgot your PIN? Get a code'], ['back', 'Use another number']] }[g.step];
   body.innerHTML = `<form class="gate-form-box" id="phonegate" novalidate>${page[0]}
     <div class="pin-error" id="phonegate-error" role="alert">${g.step === 'mobile' ? escapeHtml(t(state.notice)) : ''}</div>
     <button type="submit" class="btn btn-primary btn-lg" id="phonegate-go" style="width:100%;">${t(page[1])}</button>
@@ -64,5 +64,6 @@ function renderPhoneGate(body){
     if(r) await enter(r);
   });
   el('again')?.addEventListener('click', () => start({ newCode: true }));
+  el('owner')?.addEventListener('click', () => { location.hash = 'org'; });
   el('back')?.addEventListener('click', () => show('mobile'));
 }
