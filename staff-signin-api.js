@@ -67,7 +67,12 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
     const [boat] = await sql`SELECT b.organization_id, b.status, b.suspension_note, o.status AS org_status FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${at}`;
     if(boat.status === 'suspended' || boat.org_status === 'suspended') return stop(403, 'This boat has been suspended.');
     const user = p.signIn ? (await logins.all(p.loginBoat)).find(u => access.userKey(u) === p.loginKey) : null;
-    return { p, mobile, boatId: at, organizationId: boat.organization_id, user, registered: !!(user && user.phone && user.pin) };
+    const registered = !!(user && user.phone && user.pin);
+    if(!registered){
+      const other = await staff.hasOther(mobile, p.id);
+      if(other) return stop(409, other);
+    }
+    return { p, mobile, boatId: at, organizationId: boat.organization_id, user, registered };
   }
 
   // In on the boat they are assigned to, also when that changed.
@@ -137,6 +142,7 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
       if(!used.length) return no(res, 400, 'This code no longer works. Ask for a new one.');
       const stored = hashSecret(pin);
       await confirmPin(w.mobile, stored);
+      await sql`DELETE FROM customers WHERE mobile = ${w.mobile}`; // one account: this PIN opens their tickets too
       await enter(res, w, { pin: stored, phone: true, mobile: w.p.mobile });
     }));
 

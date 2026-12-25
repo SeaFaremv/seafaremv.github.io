@@ -12,6 +12,7 @@ const { text, maldivesDay } = require('./fleet-rules');
 
 const CODE_MINUTES = 10, CODE_TRIES = 5, WAIT_SECONDS = 60, CODES_AN_HOUR = 5;
 const STRANGERS_AN_HOUR = 100; // codes to numbers no boat has booked for
+const HAS_ONE = 'This number already has an account. Get a new PIN where you sign in to your boat, then use it here.';
 const EASY = /^(\d)\1+$|^(123456|654321|012345|123123)$/;
 
 module.exports = function createCustomers({ sql, auth, staff, staffSignIn, hashSecret, verifySecret }){
@@ -37,20 +38,8 @@ module.exports = function createCustomers({ sql, auth, staff, staffSignIn, hashS
   async function findCustomer(req, res){
     const v = req.body && req.body.mobile, [mobile, more] = access.mobileKeys(typeof v === 'string' ? v.slice(0, 40) : '');
     if(more || !/^[79]\d{6}$/.test(mobile || '')){ no(res, 400, 'Check the mobile number.'); return null; }
-    const [customer] = await sql`SELECT * FROM customers WHERE mobile = ${mobile}`, boat = await boatSignIns(mobile);
+    const [customer] = await sql`SELECT * FROM customers WHERE mobile = ${mobile}`, boat = await staff.accounts(mobile);
     return { mobile, customer, boat, name: (customer || boat[0] || {}).name };
-  }
-  // The names and stored PINs this number signs in to a boat with.
-  async function boatSignIns(mobile){
-    const has = v => access.mobileKeys(v).includes(mobile);
-    const owners = (await sql`SELECT owner_name AS name, mobile, passkey_hash AS pin FROM organizations WHERE regexp_replace(mobile, '\\D', '', 'g') LIKE ${`%${mobile}%`}`).filter(o => has(o.mobile));
-    const people = (await staff.withMobile(mobile)).filter(p => !p.leftAt && p.loginKey && has(p.mobile));
-    const lists = await Promise.all(people.map(async p => {
-      const [d] = await sql`SELECT value->${access.PEOPLE_KEYS[p.loginRole]}::text AS list FROM app_data WHERE boat_id = ${p.loginBoat} AND key = 'settings'`;
-      const user = d && Array.isArray(d.list) && d.list.find(u => access.userKey(u) === p.loginKey);
-      return { name: p.name, pin: user && user.pin };
-    }));
-    return [...owners, ...lists].filter(x => x.pin);
   }
   async function enter(res, mobile, name){
     res.json({ ok:true, token: await auth.createSession({ role: 'customer', userKey: mobile }), name, mobile });
@@ -103,12 +92,14 @@ module.exports = function createCustomers({ sql, auth, staff, staffSignIn, hashS
       const w = await findCustomer(req, res);
       if(!w) return;
       if(w.name && req.body.newCode !== true) return res.json({ ok:true, next: 'pin', boat: w.boat.length > 0 });
+      if(w.boat.length && !w.customer) return no(res, 409, HAS_ONE);
       await giveCode(res, w, 'code');
     }));
 
     app.post(`${at}/code`, limit('customer-code', 40, 60), answer(async (req, res) => {
       const w = await findCustomer(req, res), { code, pin } = req.body || {}, name = w && (w.name || text(req.body.name, 80));
       if(!w) return;
+      if(w.boat.length && !w.customer) return no(res, 409, HAS_ONE);
       if(!name) return no(res, 400, 'Enter your name.');
       if(!/^\d{6}$/.test(String(pin || ''))) return no(res, 400, 'Choose a PIN of 6 numbers.');
       if(EASY.test(String(pin))) return no(res, 400, 'That PIN is too easy to guess. Choose another one.');
@@ -133,6 +124,7 @@ module.exports = function createCustomers({ sql, auth, staff, staffSignIn, hashS
         if(!(await goodCode(res, w, req.body.code))) return;
         await staffSignIn.confirmPin(w.mobile, fits[0].pin);
       }
+      if(!own && w.customer) await sql`DELETE FROM customers WHERE mobile = ${w.mobile}`; // from now on only the boat's PIN
       await enter(res, w.mobile, own ? w.customer.name : fits[0].name);
     }));
 
@@ -150,5 +142,17 @@ module.exports = function createCustomers({ sql, auth, staff, staffSignIn, hashS
       res.json({ ok:true, today, tickets: rows.map(b => ({ code: b.code, from: b.run.stops[b.from_stop], to: b.run.stops[b.to_stop], day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, total: Number(b.total), totalUsd: Number(b.total_usd), status: b.status, paid: !!b.paid_at, hasSlip: b.has_slip })) });
     }));
   }
-  return { ensureSchema, addRoutes };
+  // Somebody signs up a boat with their customer number: the same PIN shows it
+  // is theirs, and the customer account becomes the owner's. Answers the
+  // request itself and returns null when it can't be done.
+  async function becomeOwner(req, res, mobile, pin){
+    const [c] = await sql`SELECT pin FROM customers WHERE mobile = ${mobile}`;
+    if(!c) return async () => {};
+    const right = await auth.startAttempt(req, res, `customer:${mobile}`);
+    if(!right) return null;
+    if(!verifySecret(pin, c.pin)) return no(res, 409, 'This number already has a customer account. Enter the same PIN you use for it.'), null;
+    await right();
+    return async stored => { await staffSignIn.confirmPin(mobile, stored); await sql`DELETE FROM customers WHERE mobile = ${mobile}`; };
+  }
+  return { ensureSchema, addRoutes, becomeOwner };
 };

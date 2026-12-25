@@ -92,7 +92,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
     return rows.flatMap(r => Object.keys(access.PEOPLE_KEYS).flatMap(role => (Array.isArray(r[role]) ? r[role] : [])
       .filter(u => access.userKey(u)).map(u => ({ boatId: r.boat_id, role, key: access.userKey(u), name: u.name || u.username || 'Staff', mobile: u.mobile || '' }))));
   }
-  const toPerson = p => ({ id: p.id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, allow: p.allow, leftAt: p.left_at });
+  const toPerson = p => ({ id: p.id, organizationId: p.organization_id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, allow: p.allow, leftAt: p.left_at });
   // The staff list, after adding anyone who has a sign-in but isn't on it.
   async function everyone(organizationId){
     const list = await signIns(organizationId);
@@ -132,9 +132,33 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
   }
   // People on any list whose number contains these digits.
   const withMobile = async mobile => {
-    const orgs = await sql`SELECT DISTINCT organization_id FROM staff_people WHERE left_at IS NULL AND regexp_replace(mobile, '\\D', '', 'g') LIKE ${`%${mobile}%`}`;
+    // Also managers and staff on a boat's own list who aren't on the staff list yet.
+    const like = `%${mobile}%`, orgs = await sql`
+      SELECT organization_id FROM staff_people WHERE left_at IS NULL AND regexp_replace(mobile, '\\D', '', 'g') LIKE ${like}
+      UNION SELECT b.organization_id FROM app_data d JOIN boats b ON b.id = d.boat_id, LATERAL (SELECT jsonb_path_query(d.value, '$.staffUsers[*]') AS u UNION ALL SELECT jsonb_path_query(d.value, '$.managerUsers[*]')) AS l
+      WHERE d.key = 'settings' AND regexp_replace(l.u->>'mobile', '\\D', '', 'g') LIKE ${like}`;
     return (await Promise.all(orgs.map(o => everyone(o.organization_id)))).flat();
   };
+  // One number, one account: everybody who signs in to a boat with this
+  // number. Customers are in their own table (see customer-api.js).
+  async function accounts(mobile){
+    if(!mobile) return [];
+    const has = v => access.mobileKeys(v).includes(mobile);
+    const owners = (await sql`SELECT id, owner_name, mobile, passkey_hash FROM organizations WHERE regexp_replace(mobile, '\\D', '', 'g') LIKE ${`%${mobile}%`}`)
+      .filter(o => has(o.mobile)).map(o => ({ kind: 'owner', organizationId: o.id, name: o.owner_name, pin: o.passkey_hash }));
+    const people = (await withMobile(mobile)).filter(p => !p.leftAt && p.loginKey && has(p.mobile));
+    const lists = await Promise.all(people.map(async p => {
+      const [d] = await sql`SELECT value->${access.PEOPLE_KEYS[p.loginRole]}::text AS list FROM app_data WHERE boat_id = ${p.loginBoat} AND key = 'settings'`;
+      const user = d && Array.isArray(d.list) && d.list.find(u => access.userKey(u) === p.loginKey);
+      return { kind: p.loginRole, organizationId: p.organizationId, personId: p.id, boatId: p.loginBoat, key: p.loginKey, name: p.name, pin: user && user.pin };
+    }));
+    return [...owners, ...lists].filter(x => x.pin);
+  }
+  // Why this person can't get a sign-in with this number, or ''.
+  async function hasOther(mobile, personId){
+    const other = (await Promise.all(access.mobileKeys(mobile).map(accounts))).flat().find(x => x.personId !== personId);
+    return !other ? '' : other.kind === 'owner' ? 'This number is already a boat owner\u2019s account. Use another number.' : 'This number already signs in to a boat. Use another number, or remove it there first.';
+  }
   // A number signs in one person, so it is on an owner's list once.
   const TAKEN = 'Somebody on the staff list already has this mobile number.';
   async function taken(organizationId, mobile, id){
@@ -244,6 +268,8 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(place === undefined) return no(res, 400, 'Choose the boat.');
       const same = (x, y) => access.mobileKeys(x).join() === access.mobileKeys(y).join(), newNumber = !same(p.mobile, data.mobile);
       if(newNumber && await taken(orgOf(s), data.mobile, p.id)) return no(res, 409, TAKEN);
+      const other = newNumber && p.loginKey && await hasOther(data.mobile, p.id);
+      if(other) return no(res, 409, other);
       // Crew see only the boat they are on, so without one they can't sign in.
       const off = !place && CREW.includes(data.job) && p.loginRole === 'staff';
       const full = !off && await moveSignIn(p, place || p.loginBoat, { name: data.name, mobile: data.mobile }, newNumber);
@@ -267,6 +293,11 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(p.loginRole === 'manager') return no(res, 400, 'Something went wrong. Try again.');
       const here = p.loginKey ? await logins.all(p.loginBoat) : [], user = here.find(u => access.userKey(u) === p.loginKey), boat = p.boatId || (user && p.loginBoat);
       if(!boat) return no(res, 409, 'Choose their boat first.');
+      if(!(user && user.pin)){
+        const other = await hasOther(p.mobile, p.id), keys = access.mobileKeys(p.mobile);
+        if(other) return no(res, 409, other);
+        if((await sql`SELECT 1 FROM customers WHERE mobile = ANY(${keys}::text[])`).length) return no(res, 409, 'This number already has a customer account. Send them the staff link: they sign in with their number and choose their PIN.');
+      }
       const moved = !user || p.loginBoat !== boat, full = moved && await logins.full(boat), key = user ? p.loginKey : p.id;
       if(full) return no(res, 409, full);
       const others = (await logins.all(boat)).filter(u => u.pin && !u.phone && access.userKey(u) !== key);
@@ -458,5 +489,5 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
     });
   }
 
-  return { ensureSchema, addRoutes, everyone, withMobile, allowOf, crewOf };
+  return { ensureSchema, addRoutes, everyone, withMobile, accounts, hasOther, allowOf, crewOf };
 };

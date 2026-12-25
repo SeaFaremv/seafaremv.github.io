@@ -263,6 +263,8 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
       }
       const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
       previous = currentRows.length ? currentRows[0].value : null;
+      const twice = await numberTaken(boatId, previous, storedValue);
+      if (twice) return res.status(400).json({ error: twice });
       storedValue = hashRawPinsInSettings(keepStoredPins(storedValue, previous));
       if (storedValue.bankAccountName) storedValue.bankAccountName = encryptField(storedValue.bankAccountName, boatId);
       if (storedValue.bankAccountNumber) storedValue.bankAccountNumber = encryptField(storedValue.bankAccountNumber, boatId);
@@ -1194,6 +1196,23 @@ function keepStoredPins(incoming, stored){
     if(old[key]) out[key] = old[key];
   }
   return out;
+}
+
+// One number, one account: why a new manager or staff number in these settings
+// can't be used, or ''. The same owner may have one manager on several boats.
+async function numberTaken(boatId, previous, next){
+  for(const [role, key] of Object.entries(access.PEOPLE_KEYS)){
+    const before = new Map((previous && Array.isArray(previous[key]) ? previous[key] : []).map(u => [access.userKey(u), access.mobileKeys(u && u.mobile).join()]));
+    for(const u of Array.isArray(next && next[key]) ? next[key] : []){
+      const mine = access.userKey(u), numbers = access.mobileKeys(u && u.mobile);
+      if(!numbers.length || before.get(mine) === numbers.join()) continue;
+      const others = (await Promise.all(numbers.map(staff.accounts))).flat().filter(x => !(x.boatId === boatId && x.kind === role && x.key === mine));
+      if(!others.length) continue;
+      const [b] = await sql`SELECT organization_id FROM boats WHERE id = ${boatId}`;
+      if(others.some(x => !(role === 'manager' && x.kind === 'manager' && x.organizationId === b.organization_id))) return 'This number already has an account. Use another number.';
+    }
+  }
+  return '';
 }
 
 // Strips PIN hashes out of a settings object entirely before it's sent to
@@ -2360,6 +2379,18 @@ app.post('/api/signup', async (req, res) => {
       }
     }
 
+    // One number, one account.
+    const keys = access.mobileKeys(b.mobile);
+    if((await Promise.all(keys.map(staff.accounts))).flat().length){
+      return res.status(409).json({ ok:false, error: 'This mobile number is already in use. Please use another mobile number.' });
+    }
+    const joined = [];
+    for(const key of keys){
+      const join = await customers.becomeOwner(req, res, key, String(b.passkey));
+      if(!join) return;
+      joined.push(join);
+    }
+
     // Was this mobile number previously deleted (by an admin, or
     // automatically after 15 days suspended)? Flag it distinctly for the
     // Super Admin rather than silently letting it back in unnoticed. (By
@@ -2394,6 +2425,7 @@ app.post('/api/signup', async (req, res) => {
       INSERT INTO boats (id, organization_id, name, is_primary, status, kind)
       VALUES (${boatId}, ${orgId}, ${b.boatName}, true, 'active', ${boatKind})
     `;
+    for(const join of joined) await join(passkeyHash);
     await sql`DELETE FROM signup_otps WHERE mobile = ${mobileDigits}`;
     await sql`DELETE FROM signup_email_otps WHERE email = ${emailLower}`;
 

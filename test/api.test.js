@@ -395,6 +395,55 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(at + 'pin', { mobile, pin: '482913' })).name, 'Sana');
       assert.equal((await post(at + 'pin', { mobile, pin: '5555', code: last() })).name, 'Mona');
       assert.ok((await post(at + 'pin', { mobile, pin: '5555' })).token);
+      assert.equal((await post(at + 'pin', { mobile, pin: '482913' })).status, 401); // one account, one PIN
+      assert.equal((await q('SELECT 1 FROM customers WHERE mobile = $1', [mobile])).length, 0);
+    });
+    await t.test('one number makes one account', async () => {
+      const F = await signUp(), G = await signUp(), rows = async m => (await q('SELECT 1 FROM customers WHERE mobile = $1', [m])).length;
+      const customer = async (mobile, pin = '482913') => { await post(at + 'start', { mobile }); assert.equal((await post(at + 'code', { mobile, code: last(), pin, name: 'Sana' })).status, 200); };
+      const up = (mobile, passkey) => post('/api/signup', { boatName: 'One ' + mobile + passkey, ownerName: 'Ann', mobile, passkey });
+      const add = (o, id, mobile) => post(`/api/staff/${o.boatId}/people`, { id, name: 'Kay', mobile, job: 'crew', boatId: o.boatId }, o.token);
+      const register = async (mobile, boatId) => { const s = await post('/api/staff-signin/start', { mobile, boatId }); return s.status === 200 ? post('/api/staff-signin/code', { mobile, boatId, code: last(), pin: '715246' }) : s; };
+      // An owner can't sign up again as a customer, owner or staff.
+      const n = count();
+      assert.equal((await post(at + 'start', { mobile: F.mobile, newCode: true })).status, 409);
+      assert.equal((await post(at + 'code', { mobile: F.mobile, code: '111119', pin: '482913', name: 'X' })).status, 409);
+      for(const m of [F.mobile, '+960 ' + F.mobile.slice(0, 3) + ' ' + F.mobile.slice(3)]) assert.equal((await up(m, 'secret1')).status, 409, m);
+      assert.equal((await add(F, 'one-own-1', F.mobile)).status, 200); // on the list is fine, a sign-in is not
+      assert.equal((await register(F.mobile, F.boatId)).status, 409);
+      assert.equal((await post(`/api/staff/${F.boatId}/people/one-own-1/pin`, {}, F.token)).status, 409);
+      assert.equal(count(), n);
+      // Staff of one boat: not at another owner's, not as owner or manager there.
+      await add(F, 'one-kay-1', '7806701'); await add(G, 'one-kay-2', '7806701');
+      assert.equal((await register('7806701', F.boatId)).status, 200);
+      assert.equal((await register('7806701', G.boatId)).status, 409);
+      assert.equal((await post(`/api/staff/${G.boatId}/people/one-kay-2/pin`, {}, G.token)).status, 409);
+      assert.equal((await up('7806701', 'secret1')).status, 409);
+      const boss = (o, mobile) => setSettings(o, s => { s.managerUsers = [{ id: 'one-boss', name: 'Bo', mobile, pin: '6666' }]; });
+      assert.equal((await boss(G, '780 6701')).status, 400);
+      assert.equal((await boss(G, '7806702')).status, 200);
+      assert.equal((await setSettings(G, s => { s.note = 'x'; })).status, 200); // saving again is no new account
+      assert.equal((await boss(F, '7806702')).status, 400);
+      assert.equal((await up('7806702', 'secret1')).status, 409);
+      // Once off the first list, the number is free.
+      await q("UPDATE staff_people SET left_at = now() WHERE id = 'one-kay-1'");
+      assert.equal((await register('7806701', G.boatId)).status, 200);
+      // A customer who starts working on a boat keeps one account, with the new PIN.
+      await customer('7806703'); await add(F, 'one-may-1', '7806703');
+      assert.equal((await post(`/api/staff/${F.boatId}/people/one-may-1/pin`, {}, F.token)).status, 409);
+      assert.equal((await register('7806703', F.boatId)).status, 200);
+      assert.equal(await rows('7806703'), 0);
+      assert.equal((await post(at + 'pin', { mobile: '7806703', pin: '482913' })).status, 401);
+      assert.ok((await post(at + 'pin', { mobile: '7806703', pin: '715246' })).token);
+      // A customer who signs up a boat proves it with the PIN they have.
+      await customer('7806704');
+      const no = await up('7806704', '999991');
+      assert.deepEqual([no.status, /same PIN/.test(no.error), await rows('7806704')], [409, true, 1]);
+      assert.equal((await up('7806704', '482913')).status, 200);
+      assert.equal(await rows('7806704'), 0);
+      assert.ok((await post(at + 'pin', { mobile: '7806704', pin: '482913' })).token);
+      // A person whose number is changed to one that signs in already.
+      assert.equal((await call('PUT', `/api/staff/${G.boatId}/people/one-kay-2`, { token: G.token, body: { name: 'Kay', mobile: '7806703', job: 'crew', boatId: G.boatId } })).status, 409);
     });
   });
   await t.test('staff sign in with their own mobile number', async t => {
@@ -490,11 +539,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(at + 'pin', { mobile: '7802222', pin: '604135' })).status, 404);
     });
     await t.test('people who had a PIN from the owner keep it, or change to their number', async () => {
-      await setSettings(E, s => { s.staffUsers = [{ id: 'old1', name: 'Old', mobile: '7803333', pin: '4321' }]; s.managerUsers = [{ id: 'boss1', name: 'Mo', mobile: '7804444', pin: '5555' }]; });
+      await setSettings(E, s => { s.staffUsers = [{ id: 'old1', name: 'Old', mobile: '7803399', pin: '4321' }]; s.managerUsers = [{ id: 'boss1', name: 'Mo', mobile: '7804444', pin: '5555' }]; });
       assert.equal((await post('/api/staff-login/' + E.boatId, { pin: '4321' })).status, 200);
       assert.equal((await post(at + 'start', { mobile: '7804444', boatId: E.boatId })).status, 404);
-      assert.equal((await post(at + 'start', { mobile: '7803333', boatId: E.boatId })).next, 'code');
-      assert.equal((await post(at + 'code', { mobile: '7803333', boatId: E.boatId, code: texts().pop().code, pin: '715246' })).status, 200);
+      assert.equal((await post(at + 'start', { mobile: '7803399', boatId: E.boatId })).next, 'code');
+      assert.equal((await post(at + 'code', { mobile: '7803399', boatId: E.boatId, code: texts().pop().code, pin: '715246' })).status, 200);
       assert.deepEqual((await users(E.boatId)).map(u => [u.id, u.name, u.phone]), [['old1', 'Old', true]]);
     });
     await t.test('a message that fails can be asked for again; a full plan and a stopped account say no', async () => {
