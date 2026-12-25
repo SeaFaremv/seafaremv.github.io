@@ -5,8 +5,8 @@ const PHOTO = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const PHOTO_MAX = 3000000;
 const LEADS = ['owner', 'manager'], EVERYONE = ['owner', 'manager', 'staff'];
 
-const answer = work => async (req, res) => {
-  try{ await work(req, res); }
+const answer = work => async (req, res, next) => {
+  try{ await work(req, res, next); }
   catch(e){ console.error(e); res.status(500).json({ ok:false, error:'Something went wrong. Try again.' }); }
 };
 const no = (res, status, error) => res.status(status).json({ ok:false, error });

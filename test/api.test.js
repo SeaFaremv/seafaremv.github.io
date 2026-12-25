@@ -361,6 +361,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const trips = async (d = tomorrow, token) => (await send('GET', `?day=${d}`, undefined, token)).trips;
     const open = async id => send('GET', `/trips/${id}`);
     let T1, T2;
+    // S1.staff (Ali) works in the ticket office; Bee is crew.
+    const bee = (await post('/api/staff-login/' + S1.boatId, { pin: '2222' })).token;
+    const setJob = async (name, job) => {
+      const p = (await get(`/api/staff/${S1.boatId}`, S1.token)).people.find(x => x.name === name);
+      assert.equal((await call('PUT', `/api/staff/${S1.boatId}/people/${p.id}`, { token: S1.token, body: { name, mobile: p.mobile, job, boatId: p.boatId } })).status, 200);
+    };
+    await setJob('Ali', 'office');
     await t.test('seats: only the owner, never more than registered', async () => {
       assert.equal((await send('PUT', '/seats', seats)).status, 400);
       await call('PUT', `/api/fleet/${S1.boatId}/details`, { token: S1.token, body: { passengers: 6 } });
@@ -391,6 +398,19 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const mixed = await Promise.all([[3, 4], [4, 3], [4, 5], [5, 3]].map(s => send('POST', `/trips/${T1.id}/bookings`, booking(s))));
       assert.ok(mixed.every(r => [200, 409].includes(r.status)) && mixed.some(r => r.status === 200));
       assert.equal((await q('SELECT count(*)::int n FROM (SELECT seat, leg FROM speed_seats WHERE trip_id = $1 GROUP BY seat, leg HAVING count(*) > 1) x', [T1.id]))[0].n, 0);
+    });
+    await t.test('only the owner, managers, captains and the ticket office book for customers', async () => {
+      const sell = token => send('POST', `/trips/${T2.id}/bookings`, booking([6], { method: 'cash' }), token);
+      const id = (await open(T1.id)).bookings[0].id;
+      assert.equal((await sell(bee)).status, 403);
+      for(const [method, p, body] of [['POST', 'pay', { method: 'cash' }], ['GET', 'slip'], ['POST', 'cancel', {}], ['POST', 'move', { tripId: T1.id, seats: ['5'] }]]) assert.equal((await send(method, `/bookings/${id}/${p}`, body, bee)).status, 403, p);
+      assert.deepEqual([(await send('GET', '', undefined, bee)).canSell, (await send('GET', `/trips/${T2.id}`, undefined, bee)).canSell, (await send('GET', '', undefined, S1.staff)).canSell], [false, false, true]);
+      const cancel = async (r, token) => { assert.equal(r.status, 200); const b = (await open(T2.id)).bookings.find(x => x.code === r.code); await send('POST', `/bookings/${b.id}/cancel`, { refund: b.total }); await send('POST', `/bookings/${b.id}/refunded`); };
+      for(const token of [S1.token, S1.manager, S1.staff]) await cancel(await sell(token));
+      await setJob('Bee', 'captain');
+      await cancel(await sell(bee));
+      await setJob('Bee', 'crew');
+      assert.equal((await sell(bee)).status, 403);
     });
     await t.test('one seat can be sold for different legs', async () => {
       const a = await send('POST', `/trips/${T2.id}/bookings`, booking([1], { from: 0, to: 1 })), b = await send('POST', `/trips/${T2.id}/bookings`, booking([1], { from: 1, to: 2 }));
@@ -453,11 +473,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await send('POST', '/trips', { id: 'trip-now-xx', boatId: S1.boatId, routeId: 'route-one', day: today, leaves: '23:59' }, S1.manager);
       now = await open('trip-now-xx');
       const paid = await send('POST', '/trips/trip-now-xx/bookings', booking([1], { method: 'cash', from: 0, to: 1 }), S1.staff), later = await send('POST', '/trips/trip-now-xx/bookings', booking([2]), S1.staff);
-      const scan = async (code, trip = 'trip-now-xx', token = S1.staff) => send('POST', `/trips/${trip}/scan`, { code }, token);
+      const scan = async (code, trip = 'trip-now-xx', token = bee) => send('POST', `/trips/${trip}/scan`, { code }, token);
       const one = await scan('SEAFARE:' + paid.code), two = await scan(later.code);
       assert.deepEqual([one.state, two.state, (await scan(paid.code, T1.id)).state, (await scan('NOPE')).state], ['valid', 'unpaid', 'wrong', 'unknown']);
       assert.equal((await send('POST', `/bookings/${two.booking.id}/board`, {}, S1.staff)).unpaid, true);
-      assert.equal((await send('POST', `/bookings/${one.booking.id}/board`, {}, S1.staff)).status, 200);
+      assert.equal((await send('POST', `/bookings/${one.booking.id}/board`, {}, bee)).status, 200);
       assert.equal((await scan(paid.code)).state, 'used');
       // A stopped boat stays in.
       await post(`/api/fleet/${S1.boatId}/entries`, { id: 'fault-speed-1', kind: 'fault', data: { what: 'Leak', stops: true } }, S1.staff);

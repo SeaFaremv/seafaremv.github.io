@@ -197,3 +197,24 @@ The live map, which needs location from each boat, is considered after step 5.
 - Agents, contracts and charters stay hidden.
 - Everyone signs in once more when step 1 goes live.
 - The customer form no longer suggests receivers from the boat's records.
+
+## Steps 3 to 5, as built
+
+- **Who sells tickets.** Booking seats for customers, taking the money, seeing
+  payment slips, moving and cancelling is for the owner, managers, captains and
+  the ticket office. The server checks this from the person's job on the staff
+  list. Other crew check tickets, board passengers and handle parcels.
+- A paid ticket is cancelled only by the owner or a manager, who also enter how
+  much goes back.
+- Passengers can book by themselves once a Super Admin has allowed that owner.
+  Unpaid seats are kept for 1, 2, 6 or 24 hours (the owner chooses). A slip
+  keeps the seats until somebody has checked it.
+- A seat is sold once per part of the route, enforced by the database.
+- Changing seats, prices or times never changes tickets already sold.
+- Salaries: extra hours count 1.25 times, Fridays and holidays 1.5 times, a day
+  missed takes off one thirtieth, pension is 7% for Maldivians. A paid salary
+  is fixed. Only the owner sees salaries and money.
+- Money counts when it is paid.
+- An owner of both kinds has Fleet, Booking, Cargo and More; Trip and Cargo
+  share the Cargo tab.
+- Boarding needs a connection; there is no offline boarding.

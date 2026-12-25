@@ -31,3 +31,78 @@ button.fl-line{ cursor:pointer; }
 .fl-tick input{ width:22px;height:22px;flex:none;margin:0;accent-color:var(--brand); }
 .fl-tick small{ display:block;font-weight:400;color:var(--ink-soft);font-size:calc(13px * var(--en-scale));margin-top:2px; }
 .fl-photo{ max-width:100%;border-radius:12px;display:block;margin-bottom:12px; }
+
+/* Staff, Booking, Money and the passenger pages */
+.sf-two{ display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end; }
+.sf-two > *{ min-width:0; }
+.sf-two .btn{ margin-bottom:16px; }
+.fl-stats .sum{ border-top:1px solid var(--line);margin-top:4px;padding-top:9px; }
+.fl-stats .sum span{ color:var(--ink); }
+.fl-stats .big{ font-size:calc(17px * var(--en-scale)); }
+.money-end{ flex:none;font-size:calc(14.5px * var(--en-scale)) !important; }
+.fl-line > .end{ color:var(--brand);font-size:calc(13px * var(--en-scale));flex:none; }
+.trip-time{ flex:none;font-size:calc(17px * var(--en-scale)) !important;min-width:48px; }
+.week-name{ font-size:calc(15px * var(--en-scale)); }
+.sf-stepper{ display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 0 12px; }
+.sf-stepper b{ font-size:calc(15px * var(--en-scale));text-align:center; }
+.sf-stepper button{ width:48px;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--brand);display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none; }
+.sf-stepper button:disabled{ opacity:.35; }
+.sf-stepper svg{ width:20px;height:20px; }
+.sf-days{ display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:16px; }
+.sf-days button{ min-height:44px;padding:0;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink-soft);font-size:calc(12.5px * var(--en-scale));cursor:pointer; }
+.sf-days button[aria-pressed="true"]{ background:var(--brand);border-color:var(--brand);color:var(--on-brand); }
+.sf-person{ border-bottom:1px solid var(--line);margin-bottom:14px; }
+.sf-person > b{ display:block;margin-bottom:8px;color:var(--brand); }
+.week{ display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px; }
+.week button{ min-height:52px;padding:4px 0;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;display:flex;flex-direction:column;align-items:center;justify-content:center;cursor:pointer;min-width:0; }
+.week button.now{ border:2px solid var(--brand); }
+.week small{ font-size:calc(11px * var(--en-scale));color:inherit;opacity:.8; }
+.week b{ font-size:calc(12px * var(--en-scale)); }
+.week .work{ background:var(--ok-bg);color:var(--ok-ink); }
+.week .off,.week .leave{ background:var(--info-bg);color:var(--info-ink); }
+.week .sick{ background:var(--warn-bg);color:var(--warn-ink); }
+.week .absent{ background:var(--bad-bg);color:var(--bad-ink); }
+.only-contacts .settings-block ~ .settings-block{ display:none; }
+
+/* Seats: small, port on the left and starboard on the right in every language */
+.seat-map{ max-width:326px;margin:0 auto; }
+.seat-bow{ text-align:center;color:var(--ink-soft);font-size:calc(12px * var(--en-scale));border:1.5px solid var(--line);border-bottom:0;border-radius:50% 50% 0 0/100% 100% 0 0;padding:12px 0 4px;margin:0 auto 6px;width:80%; }
+.seat-row{ display:flex;justify-content:center;gap:4px;margin-bottom:5px; }
+.seat-sides{ justify-content:space-between;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);margin-bottom:8px; }
+.seat{ flex:0 1 34px;min-width:24px;height:32px;padding:0;border-radius:7px 7px 10px 10px;border:1.5px solid var(--brand);background:var(--card);color:var(--brand);font:500 13px/1 inherit;font-family:inherit;cursor:pointer;display:block; }
+.aisle{ flex:0 0 30px; }
+.seat.none{ border-color:transparent;background:none; }
+.seat.off{ border-style:dashed;border-color:var(--line);color:var(--ink-soft); }
+.seat.taken{ background:var(--paper-dark);border-color:var(--line);color:var(--ink-soft);cursor:default; }
+.seat.picked{ background:var(--brand);color:var(--on-brand); }
+.seat-key{ display:flex;justify-content:center;gap:16px;margin-top:12px;font-size:calc(12.5px * var(--en-scale));color:var(--ink-soft); }
+.seat-key span{ display:flex;align-items:center;gap:6px; }
+.seat-key .seat{ width:20px;min-width:20px;height:19px;flex:none;border-radius:5px; }
+.seat-side{ padding:12px 10px; }
+.seat-side > b{ font-size:calc(14px * var(--en-scale)); }
+.seat-step{ display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:2px 4px;margin-top:8px; }
+.seat-step span{ flex:1 0 100%;font-size:calc(12.5px * var(--en-scale));color:var(--ink-soft); }
+.seat-step button{ width:44px;height:44px;border-radius:11px;border:1.5px solid var(--line);background:var(--card);color:var(--brand);font-size:20px;line-height:1;cursor:pointer; }
+.seat-wrong{ color:var(--red); }
+
+.scan-card{ border-radius:18px;padding:20px 16px;margin-bottom:12px;text-align:center;background:var(--bad-bg);color:var(--bad-ink); }
+.scan-card.good{ background:var(--ok-bg);color:var(--ok-ink); }
+.scan-card.warn{ background:var(--warn-bg);color:var(--warn-ink); }
+.scan-card b{ display:block;font-size:calc(21px * var(--en-scale)); }
+.scan-card span{ display:block;margin-top:4px;font-size:calc(14.5px * var(--en-scale)); }
+.ticket-qr{ text-align:center; }
+.sf-qr{ display:block;width:min(230px,70%);margin:0 auto 10px;border-radius:12px; }
+.ticket-qr b{ display:block;font-size:calc(20px * var(--en-scale));letter-spacing:1px;direction:ltr; }
+.ticket-qr small{ color:var(--ink-soft);font-size:calc(13px * var(--en-scale)); }
+.public-lang{ width:max-content;margin:0 0 16px;margin-inline-start:auto; }
+.cargo-switch{ display:flex;margin-bottom:14px; }
+.cargo-switch button{ flex:1; }
+.list-table{ overflow-x:auto; }
+.list-table table{ width:100%;border-collapse:collapse;font-size:calc(13.5px * var(--en-scale)); }
+.list-table th{ text-align:start;color:var(--ink-soft); }
+.list-table th,.list-table td{ padding:7px 6px;border-bottom:1px solid var(--line);overflow-wrap:anywhere; }
+@media print{
+  body.printing-list #panel,body.printing-list #panel *{ visibility:visible; }
+  body.printing-list .no-print{ display:none; }
+  body.printing-list #panel{ position:absolute;inset:0 0 auto 0;overflow:visible;height:auto; }
+}

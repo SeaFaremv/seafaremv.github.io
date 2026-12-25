@@ -1,0 +1,432 @@
+// Speedboat booking for the boat's own people: the day's trips, selling and
+// checking tickets, boarding, parcels, and the owner's seats, prices and times.
+
+const speedPath = more => `/api/speed/${CURRENT_BOAT_ID}${more || ''}`;
+const tripPath = id => speedPath(`/trips/${id}`);
+const PARCEL_NAMES = { waiting: 'On the jetty', loaded: 'On the boat', arrived: 'Arrived', collected: 'Collected' };
+const TICKET_WORDS = {
+  valid: ['Good ticket', 'good'], unpaid: ['Not paid yet', 'warn'], used: ['Already on board', 'warn'], wrong: ['For another trip', 'bad'], cancelled: ['This ticket is cancelled', 'bad'], unknown: ['No such ticket', 'bad'],
+};
+const sale = { tripId: '', from: 0, to: 1, seats: [] }; // seats being picked
+const move = { booking: null, day: '', tripId: '', seats: [] };
+const seatEdit = { boatId: '', layout: null, undo: [], passengers: '' };
+let scanned = null, foundText = '';
+
+const booking = createArea({
+  tab: 'booking',
+  reset: () => { scanned = null; foundText = ''; seatEdit.boatId = ''; sale.tripId = ''; booking.day = ''; },
+  source: (view, arg) => {
+    const day = booking.day ? `?day=${booking.day}` : '';
+    if(['trip', 'sell', 'scan', 'list'].includes(view)) return tripPath(arg);
+    if(['ticket', 'parcel'].includes(view)) return tripPath(arg.split('|')[0]);
+    if(view === 'move') return [speedPath(`?day=${move.day}`), tripPath(move.booking.tripId)];
+    if(view === 'moveseats') return [tripPath(arg), tripPath(move.booking.tripId)];
+    if(view === 'find') return speedPath(`/find?q=${encodeURIComponent(foundText)}`);
+    return speedPath(view ? '' : day);
+  },
+  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, sales: salesScreen },
+  on: {
+    day: d => { booking.day = d === todayHere() ? '' : d; booking.go(''); },
+    setup: view => booking.go(view),
+    newtrip: () => booking.openForm(tripForm()),
+    more: () => { state.settingsTab = 'menu'; location.hash = 'settings'; },
+    next: async (id, b) => {
+      const trip = booking.get(tripPath(id)).trip, step = nextStepWords(trip), left = booking.get(tripPath(id)).bookings.filter(x => x.status !== 'cancelled' && x.from * 2 === trip.step).flatMap(x => x.people).filter(p => !p.boardedAt).length;
+      if(!(await booking.ask(step.ask, step.leaving && left ? countOf(left, '1 passenger is not on board yet.', '{n} passengers are not on board yet.') : '', step.yes))) return;
+      booking.act('POST', `${tripPath(id)}/next`, { step: trip.step }, { button: b, no: e => alert(e.data && e.data.stopped ? `${t('This boat can\u2019t sail')}: ${e.data.stopped}\n${t('Clear the fault or finish the repair to use it again.')}` : t(e.status ? e.message : 'Could not save. Check your connection and try again.')) });
+    },
+    time: id => { const trip = booking.get(tripPath(id)).trip; booking.openForm({ title: 'Change the time', sub: tripTitle(trip), fields: [{ id: 'leaves', label: 'Leaves at', type: 'time', value: trip.leaves, hint: 'Call the passengers. The app does not tell them.' }], check: v => v.leaves ? '' : 'Enter the time it leaves.', submit: v => sfSend('PUT', `${tripPath(id)}/time`, v) }); },
+    canceltrip: async (id, b) => {
+      const x = booking.get(tripPath(id)), live = x.bookings.filter(y => y.status !== 'cancelled');
+      if(!(await booking.ask('Cancel this trip?', live.length ? countOf(live.length, '1 booking is cancelled too. The money to give back shows on the Booking page.', '{n} bookings are cancelled too. The money to give back shows on the Booking page.') : '', 'Cancel the trip'))) return;
+      if(await booking.send('POST', `${tripPath(id)}/cancel`, {}, { button: b, say: 'Trip cancelled' })) booking.go('trip', id);
+    },
+    sell: id => { startSale(id); booking.go('sell', id); },
+    from: v => { sale.from = +v; if(sale.to <= sale.from) sale.to = sale.from + 1; sale.seats = []; booking.draw(); },
+    to: v => { sale.to = +v; sale.seats = []; booking.draw(); },
+    pick: n => { sale.seats = sale.seats.includes(n) ? sale.seats.filter(x => x !== n) : [...sale.seats, n]; booking.draw(); },
+    names: id => booking.openForm(passengersForm(booking.get(tripPath(id)).trip, sale, {
+      method: true, submit: body => sfSend('POST', `${tripPath(id)}/bookings`, body), taken: () => { booking.closeForm(); },
+      done: async answer => { showToast(t('Sold')); booking.show('trip', id); booking.stale(); await booking.refresh(); const b = booking.get(tripPath(id)).bookings.find(x => x.code === answer.code); booking.go(b ? 'ticket' : 'trip', b ? `${id}|${b.id}` : id); },
+    })),
+    pay: async (arg, b) => {
+      const [id, method] = arg.split('|'), x = openTicket().b;
+      if(!(await booking.ask(method === 'cash' ? 'Did you get the cash?' : 'Has the money arrived in the bank?', fmtMoney(x.total)))) return;
+      booking.act('POST', speedPath(`/bookings/${id}/pay`), { method }, { button: b, say: 'Marked as paid' });
+    },
+    slip: (id, b) => showPhotoIn(document.getElementById('slip-box'), speedPath(`/bookings/${id}/slip`), b),
+    share: code => shareText(`${t('Your ticket')}: ${pageLink('t/' + code)}`),
+    board: (arg, b) => { const [id, person, on] = arg.split('|'); booking.act('POST', speedPath(`/bookings/${id}/board`), { people: person ? [person] : undefined, on: on !== 'no' }, { button: b, say: on === 'no' ? 'Taken off the list' : 'On board' }).then(r => r && booking.view === 'scan' && rescan()); },
+    cancel: async id => {
+      const x = openTicket().b;
+      if(x.paidAt){ booking.openForm(refundForm(x)); return; }
+      if(await booking.ask('Cancel this booking?', x.people.map(p => p.name).join(', '), 'Cancel the booking')) booking.act('POST', speedPath(`/bookings/${id}/cancel`), {}, { say: 'Booking cancelled' });
+    },
+    refunded: async (id, b) => { if(await booking.ask('Have you given the money back?')) booking.act('POST', speedPath(`/bookings/${id}/refunded`), {}, { button: b }); },
+    move: () => { const { b, trip } = openTicket(); Object.assign(move, { booking: b, day: trip.day, tripId: trip.id, seats: [] }); booking.go('move'); },
+    moveday: d => { if(d){ move.day = d; booking.draw(); } },
+    movetrip: id => { move.seats = []; booking.go('moveseats', id); },
+    movepick: n => { move.seats = move.seats.includes(n) ? move.seats.filter(x => x !== n) : move.seats.length < move.booking.people.length ? [...move.seats, n] : move.seats; booking.draw(); },
+    movesave: async (id, b) => {
+      const ok = await booking.send('POST', speedPath(`/bookings/${move.booking.id}/move`), { tripId: id, seats: move.seats }, { button: b, say: 'Moved' });
+      if(ok) booking.go('ticket', `${id}|${move.booking.id}`); else { move.seats = []; booking.draw(); }
+    },
+    camera: id => openQrScanner({ title: 'Scan a ticket', hint: 'Point the camera at the ticket\u2019s QR code.', onCode: text => { if(!/^SEAFARE:/.test(text)) return false; checkCode(id, text); return true; } }),
+    typed: () => {},
+    parcel: id => booking.openForm(parcelForm(booking.get(tripPath(id)).trip)),
+    parcelstep: (arg, b) => { const [id, status] = arg.split('|'); booking.act('POST', speedPath(`/parcels/${id}`), { status }, { button: b }); },
+    parcelpay: async (arg, b) => { const [id, method] = arg.split('|'); if(await booking.ask(method === 'cash' ? 'Did you get the cash?' : 'Has the money arrived in the bank?')) booking.act('POST', speedPath(`/parcels/${id}`), { method }, { button: b, say: 'Marked as paid' }); },
+    parceldrop: async (arg, b) => { const [trip, id] = arg.split('|'); if(await booking.ask('Delete this parcel?', '', 'Delete') && await booking.send('DELETE', speedPath(`/parcels/${id}`), {}, { button: b, say: 'Deleted' })) booking.go('trip', trip); },
+    sharelist: id => shareText(listText(booking.get(tripPath(id)))),
+    print: () => { document.body.classList.add('printing-list'); window.print(); document.body.classList.remove('printing-list'); },
+    editseats: id => { openSeatEditor(id); },
+    seat: key => changeSeats(l => { l.off = l.off.includes(key) ? l.off.filter(k => k !== key) : [...l.off, key]; }),
+    size: arg => { const [side, what, n] = arg.split('|'); changeSeats(l => { l[side][what] = Math.max(what === 'rows' ? 1 : 0, Math.min(what === 'rows' ? 15 : 4, l[side][what] + Number(n))); }); },
+    undo: () => { if(seatEdit.undo.length){ seatEdit.layout = JSON.parse(seatEdit.undo.pop()); booking.draw(); } },
+    passengers: v => { seatEdit.passengers = v.replace(/\D/g, ''); booking.draw(); },
+    saveseats: async (id, b) => {
+      const r = await booking.send('PUT', `/api/speed/${id}/seats`, { ...seatEdit.layout, passengers: Number(seatEdit.passengers) || 0 }, { button: b });
+      if(r){ seatEdit.undo = []; booking.go('setup'); }
+    },
+    route: id => booking.openForm(id ? pricesForm(booking.get(speedPath()).routes.find(r => r.id === id)) : stopsForm()),
+    schedule: id => booking.openForm(scheduleForm(booking.get(speedPath()).schedules.find(s => s.id === id))),
+    hold: async v => { await booking.act('PUT', speedPath('/sales'), { holdHours: Number(v) }); },
+    sharepage: () => shareText(`${t('Book a seat on our speedboat')}: ${pageLink('book/' + CURRENT_BOAT_ID)}`),
+    bank: () => { state.settingsTab = 'owner'; location.hash = 'settings'; },
+  },
+});
+
+/* ---------------- The day ---------------- */
+const tripTitle = x => `${sfWay(x.stops)}, ${dayName(x.day)}, ${x.leaves}`;
+function tripPill(x){
+  if(x.status === 'cancelled') return fleetPill('bad', t('Cancelled'));
+  if(x.status === 'done') return fleetPill('loaded', t('Finished'));
+  if(x.status === 'sea') return fleetPill('in_transit', x.step % 2 ? t('At sea') : tf('At {place}', { place: x.stops[x.step / 2] }));
+  return x.left ? fleetPill('delivered', countOf(x.left, '1 seat left', '{n} seats left')) : fleetPill('pending', t('Full'));
+}
+function nextStepWords(x){
+  const leaving = x.step % 2 === 0, place = x.stops[leaving ? x.step / 2 : (x.step + 1) / 2];
+  return leaving ? { leaving, label: tf('Leave {place}', { place }), ask: tf('Is the boat leaving {place} now?', { place }), yes: 'Yes, leaving' } : { leaving, label: tf('Arrived at {place}', { place }), ask: tf('Has the boat arrived at {place}?', { place }), yes: 'Yes, arrived' };
+}
+function bookingHome(data){
+  const owner = state.role === 'owner', lead = isTripLead(), ready = { seats: data.boats.some(b => b.layout), route: data.routes.length > 0, time: data.schedules.length > 0 || data.trips.length > 0 };
+  const card = x => `<button type="button" class="fl-card fl-tap" ${arGo('trip', x.id)}><div class="fl-top"><b class="trip-time">${x.leaves}</b><div><b>${esc(sfWay(x.stops))}</b><small>${esc([data.boats.length > 1 ? x.boatName : '', tf('{a} of {b} seats sold', { a: x.sold, b: x.seats }), x.parcels ? countOf(x.parcels, '1 parcel', '{n} parcels') : ''].filter(Boolean).join(' \u00b7 '))}</small></div>${tripPill(x)}</div></button>`;
+  const steps = owner && !(ready.seats && ready.route && ready.time) ? [['seats', 'Set up the seats', 'Rows and columns on each side', ready.seats], ['routes', 'Add a route and its prices', 'Where you go and what a ticket costs', ready.route], ['times', 'Add the times', 'Which days and when the boat leaves', ready.time]] : null;
+  return `<h2>${t('Booking')}</h2>
+    ${steps ? `<p class="sub">${t('Three steps and you can sell tickets.')}</p>${sfList(steps.map(([view, title, more, done], i) => sfLine(`${i + 1}. ${t(title)}`, t(more), done ? fleetPill('delivered', t('Done')) : '', arDo('setup', view))))}` : ''}
+    ${!data.boats.length ? sfEmpty(t('You have no speedboat yet. Add one under Fleet.')) : ''}
+    ${data.slips.length ? sfGroup(t('Payments to check')) + sfList(data.slips.map(b => sfLine(b.name, `${fmtMoney(b.total)}, ${spaced(b.code)}`, fleetPill('pending', t('Check')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
+    ${data.refunds.length ? sfGroup(t('Money to give back')) + sfList(data.refunds.map(b => sfLine(b.name, `${fmtMoney(b.refund)}, ${spaced(b.code)}`, fleetPill('bad', t('To give')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
+    ${sfStepper(data.day === data.today ? t('Today') : esc(dayName(data.day)), arDo('day', dayPlus(data.day, -1)), arDo('day', dayPlus(data.day, 1)))}
+    ${data.trips.map(card).join('') || sfEmpty(t('No trips on this day.'))}
+    <div class="fl-pair">${sfBtn(t('Find a ticket'), arGo('find'))}${lead && ready.seats && ready.route ? sfBtn(t('Add a trip'), arDo('newtrip')) : ''}</div>
+    ${lead && !steps && data.boats.length ? sfList([sfLine(t(owner ? 'Seats, prices and times' : 'Times'), owner && data.sells !== 'yes' ? t(SELLS[data.sells][0]) : '', '', arDo('setup', owner ? 'setup' : 'times'))]) : ''}`;
+}
+function findScreen(data){
+  return `${sfBack(arGo(''), t('Booking'))}<h2>${t('Find a ticket')}</h2>
+    <form id="find-form" class="cargo-search">${uiIcon('search')}<input type="search" id="find-text" value="${esc(foundText)}" placeholder="${esc(t('Name, mobile number or ticket code'))}" autocomplete="off" aria-label="${esc(t('Name, mobile number or ticket code'))}"></form>
+    ${sfList(data.bookings.map(b => sfLine(b.name, `${sfWay([b.trip.stops[b.from], b.trip.stops[b.to]])}, ${dayName(b.trip.day)}, ${b.trip.leaves}`, ticketPill(b), arGo('ticket', `${b.tripId}|${b.id}`)))) || (foundText.length > 2 ? sfEmpty(t('Nothing found.')) : '')}`;
+}
+
+/* ---------------- One trip ---------------- */
+function ticketPill(b){
+  if(b.status === 'cancelled') return fleetPill('bad', b.refund && !b.refundedAt ? t('Money to give back') : t('Cancelled'));
+  if(b.people.every(p => p.boardedAt)) return fleetPill('in_transit', t('On board'));
+  return b.paidAt ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : fleetPill('pending', t('Not paid'));
+}
+function tripScreen(data, id){
+  const x = data.trip, live = data.bookings.filter(b => b.status !== 'cancelled'), gone = data.bookings.filter(b => b.status === 'cancelled'), lead = isTripLead(), open = ['open', 'sea'].includes(x.status);
+  const sells = data.canSell, early = x.day > todayHere(), step = open && nextStepWords(x), stop = Math.ceil(x.step / 2);
+  const line = b => sfLine(b.name + (b.people.length > 1 ? ` +${b.people.length - 1}` : ''), `${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}${x.stops.length > 2 ? `, ${sfWay([x.stops[b.from], x.stops[b.to]])}` : ''}`, ticketPill(b), arGo('ticket', `${id}|${b.id}`));
+  return `${sfBack(arGo(''), t('Booking'))}
+    <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${tripPill(x)}</div>
+    ${x.status === 'sea' && x.stops.length > 2 ? `<ol class="trip-steps">${x.stops.map((s, i) => `<li class="${i < stop || (i === stop && !(x.step % 2)) ? 'done' : ''}">${esc(s)}</li>`).join('')}</ol>` : ''}
+    ${sfSums([[t('Sold'), tf('{a} of {b} seats', { a: x.sold, b: x.seats })], [t('On board'), x.boarded], x.unpaid ? [t('Bookings not paid'), x.unpaid] : null])}
+    ${open ? `<div class="fl-pair">${sells ? sfBtn(t('Sell tickets'), arDo('sell', id), 'btn-primary') : ''}${early ? '' : sfBtn(t('Scan tickets'), arGo('scan', id), sells ? '' : 'btn-primary')}</div>${sells ? '' : `<p class="fl-hint" style="margin:0 2px 12px;">${t('Seats are booked by the owner, a manager, the captain or the ticket office.')}</p>`}${early ? '' : sfBtn(step.label, `${arDo('next', id)} style="width:100%;"`)}` : ''}
+    ${sfGroup(t('Passengers'))}${sfList(live.map(line)) || sfEmpty(t('Nobody has booked yet.'))}
+    ${data.parcels.length || open ? sfGroup(t('Parcels')) : ''}${sfList(data.parcels.map(p => sfLine(p.what, `${p.receiver}, ${x.stops[p.to]}`, fleetPill(p.status === 'collected' ? 'delivered' : 'loaded', t(PARCEL_NAMES[p.status])), arGo('parcel', `${id}|${p.id}`))))}
+    ${open ? sfBtn(t('Add a parcel'), `${arDo('parcel', id)} style="width:100%;margin-bottom:14px;"`) : ''}
+    ${sfList([
+      sfLine(t('Passenger list'), t('For the harbour, to print or send'), '', arGo('list', id)),
+      lead && x.status === 'open' ? sfLine(t('Change the time'), '', '', arDo('time', id)) : '', lead && x.status === 'open' ? sfLine(t('Cancel this trip'), '', '', arDo('canceltrip', id)) : '',
+    ].filter(Boolean))}
+    ${gone.length ? sfGroup(t('Cancelled bookings')) + sfList(gone.map(line)) : ''}`;
+}
+function startSale(id){ if(sale.tripId !== id) Object.assign(sale, { tripId: id, from: 0, to: 0, seats: [] }); }
+// Which stops can still be boarded at.
+const stopsLeft = x => x.stops.map((s, i) => [i, s]).filter(([i]) => i < x.stops.length - 1 && x.step <= 2 * i);
+function stopPickers(x, now){
+  if(x.stops.length < 3) return '';
+  const from = stopsLeft(x), pick = (name, label, list, v) => `<div><label for="pick-${name}">${t(label)}</label><select id="pick-${name}" ${arDo(name)}>${list.map(([i, s]) => `<option value="${i}" ${i === v ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>`;
+  return `<div class="sf-two">${pick('from', 'From', from, now.from)}${pick('to', 'To', x.stops.map((s, i) => [i, s]).filter(([i]) => i > now.from), now.to)}</div>`;
+}
+const seatKey = `<div class="seat-key"><span><i class="seat"></i>${'{free}'}</span><span><i class="seat taken"></i>${'{taken}'}</span><span><i class="seat picked"></i>${'{yours}'}</span></div>`;
+const seatWords = yours => seatKey.replace('{free}', t('Free')).replace('{taken}', t('Taken')).replace('{yours}', t(yours));
+function pickMap(layout, taken, picked, action){
+  return seatMap(layout, n => taken.has(n) ? { cls: 'taken', say: tf('Seat {n}, taken', { n }) } : { cls: picked.includes(n) ? 'picked' : '', attr: `${arDo(action, n)} aria-pressed="${picked.includes(n)}"` });
+}
+function sellScreen(data, id){
+  const x = data.trip, from = stopsLeft(x);
+  startSale(id);
+  if(!from.length) return `${sfBack(arGo('trip', id), t('Back'))}${sfEmpty(t('Seats on this trip are no longer sold.'))}`;
+  if(!from.some(([i]) => i === sale.from)) Object.assign(sale, { from: from[0][0], to: 0 });
+  if(sale.to <= sale.from) sale.to = x.stops.length - 1;
+  const taken = new Set(data.taken.filter(s => s.leg >= sale.from && s.leg < sale.to).map(s => s.seat));
+  sale.seats = sale.seats.filter(n => !taken.has(n));
+  const fare = x.fares[`${sale.from}-${sale.to}`];
+  return `${sfBack(arGo('trip', id), t('Back'))}<h2>${t('Sell tickets')}</h2><p class="sub">${esc(tripTitle(x))}</p>${stopPickers(x, sale)}
+    <p class="sub">${esc(tf('Local {a}, visitor {b}', { a: fmtMoney(fare.local), b: fmtMoney(fare.visitor) }))}</p>
+    ${x.oldSeats ? `<p class="fl-hint" style="margin:0 0 10px;">${t('This trip was sold with the old seats, so it keeps them.')}</p>` : ''}
+    <div class="fl-card">${pickMap(x.layout, taken, sale.seats, 'pick')}${seatWords('Picked')}</div>
+    ${sfBtn(sale.seats.length ? countOf(sale.seats.length, 'Continue with 1 seat', 'Continue with {n} seats') : t('Tap the seats'), `${arDo('names', id)} ${sale.seats.length ? '' : 'disabled'}`, 'btn-primary btn-lg')}`;
+}
+// Who sits where. The same form for the counter and for passengers buying themselves.
+function passengersForm(trip, pick, o){
+  const id = newEntryId(), fare = trip.fare || trip.fares[`${pick.from}-${pick.to}`], seats = [...pick.seats].sort((a, b) => a - b);
+  const KINDS = [['', 'Local'], ['v', 'Visitor'], ...(trip.childPct < 100 ? [['c', 'Local child'], ['vc', 'Visitor child']] : [])];
+  const price = kind => Math.round((kind.includes('v') ? fare.visitor : fare.local) * (kind.includes('c') ? trip.childPct / 100 : 1) * 100) / 100;
+  const box = (n, i) => `<div class="sf-person"><b>${esc(tf('Seat {n}', { n }))}</b><label for="sf-name-${i}">${t('Full name')}</label><input type="text" id="sf-name-${i}" maxlength="80" autocomplete="${i ? 'off' : 'name'}">
+    <label for="sf-kind-${i}">${t('Who is it?')}</label><select id="sf-kind-${i}">${KINDS.map(([k, w]) => `<option value="${k}">${esc(`${t(w)}, ${fmtMoney(price(k))}`)}</option>`).join('')}</select>
+    <label for="sf-id-${i}">${t('ID card or passport number (optional)')}</label><input type="text" id="sf-id-${i}" maxlength="40" autocomplete="off"></div>`;
+  const val = x => document.getElementById(`sf-${x}`).value.trim();
+  return {
+    title: 'Passengers', sub: `${sfWay([trip.stops[pick.from], trip.stops[pick.to]])}, ${dayName(trip.day)}, ${trip.leaves}`, save: o.method ? 'Sell' : 'Book these seats',
+    fields: [
+      { id: 'mobile', label: 'Mobile number', type: 'tel' }, { id: 'people', type: 'html', html: seats.map(box).join('') },
+      o.method ? { id: 'method', label: 'Payment', type: 'select', value: 'cash', options: [['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')], ['', t('Not paid yet')]] } : null,
+      { id: 'sum', type: 'html', html: `<div class="load-total"><span>${t('Total')}</span><b id="sf-total"></b></div>${o.note ? `<p class="fl-hint" style="margin-top:0;">${esc(o.note)}</p>` : ''}` },
+    ],
+    wire: root => { const total = () => { document.getElementById('sf-total').textContent = fmtMoney(seats.reduce((n, _, i) => n + price(val(`kind-${i}`)), 0)); }; root.querySelectorAll('.sf-person select').forEach(s => s.addEventListener('change', total)); total(); },
+    check: v => seats.some((_, i) => !val(`name-${i}`)) ? 'Enter the name of every passenger.' : v.mobile.replace(/\D/g, '').length < 7 ? 'Check the mobile number.' : '',
+    submit: v => o.submit({ id, from: pick.from, to: pick.to, mobile: v.mobile, name: val('name-0'), method: v.method || undefined, people: seats.map((seat, i) => ({ seat, name: val(`name-${i}`), idNo: val(`id-${i}`), visitor: val(`kind-${i}`).includes('v'), child: val(`kind-${i}`).includes('c') })) }),
+    done: (answer, v) => { pick.seats = []; o.done(answer, v); },
+    failed: e => { if(e.data && e.data.taken){ alert(t(e.message)); pick.seats = []; o.taken(); } },
+  };
+}
+
+/* ---------------- One ticket ---------------- */
+function openTicket(){ const [trip, id] = booking.arg.split('|'), data = booking.get(tripPath(trip)); return { trip: data.trip, b: data.bookings.find(x => x.id === id) }; }
+const ENDED = { late: 'Not paid in time.', trip: 'The trip was cancelled.', staff: 'Cancelled by the boat.', passenger: 'Cancelled by the passenger.' };
+function ticketScreen(data, arg){
+  const [tripId, id] = arg.split('|'), b = data.bookings.find(x => x.id === id), x = data.trip;
+  if(!b) return `${sfBack(arGo('trip', tripId), t('Back'))}${sfEmpty(t('This booking is no longer here.'))}`;
+  const sells = data.canSell, live = b.status !== 'cancelled', lead = isTripLead(), boarded = b.people.some(p => p.boardedAt), open = ['open', 'sea'].includes(x.status);
+  return `${sfBack(arGo('trip', tripId), t('Trip'))}
+    <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(b.name)}</h2><small>${telLink(b.mobile)}</small><small>${esc(`${sfWay([x.stops[b.from], x.stops[b.to]])}, ${dayName(x.day)}, ${x.leaves}`)}</small></div>${ticketPill(b)}</div>
+    ${b.status === 'held' ? `<p class="fl-hint" style="margin:0 2px 10px;">${esc(tf('Kept until {time}, then the seats go back on sale.', { time: fleetWhen(b.keepUntil) }))}</p>` : ''}
+    ${!live ? `<p class="fl-hint" style="margin:0 2px 10px;">${t(ENDED[b.ended] || '')}</p>` : ''}
+    ${sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), t(p.visitor ? 'Visitor' : 'Local') + (p.child ? `, ${t('child')}` : ''), p.idNo, fmtMoney(p.fare)].filter(Boolean).join(' \u00b7 '), p.boardedAt ? fleetPill('in_transit', t('On board')) : '')))}
+    ${sfSums([[t('Total'), fmtMoney(b.total)], b.paidAt ? [t('Paid'), `${t(b.method === 'transfer' ? 'Bank transfer' : 'Cash')}, ${fleetWhen(b.paidAt)}`] : null, !live && b.refund ? [t(b.refundedAt ? 'Money given back' : 'Money to give back'), fmtMoney(b.refund)] : null, [t('Ticket code'), spaced(b.code)], [t('Sold by'), b.isPublic ? t('Booked by the passenger') : b.by]])}
+    <div id="slip-box">${b.hasSlip && sells ? sfBtn(t('See the payment slip'), `${arDo('slip', id)} style="width:100%;margin-bottom:12px;"`) : ''}</div>
+    ${live && !b.paidAt && sells ? `<div class="fl-pair">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`), 'btn-primary')}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`), 'btn-primary')}</div>` : ''}
+    ${!live && b.refund && !b.refundedAt && lead ? sfBtn(t('I have given the money back'), arDo('refunded', id), 'btn-primary btn-lg') : ''}
+    ${live ? `<div class="fl-stack">${sfBtn(t('Send the ticket'), arDo('share', b.code))}
+      ${open && !boarded && sells ? sfBtn(t('Move to other seats or another trip'), arDo('move', id)) : ''}
+      ${boarded && lead ? sfBtn(t('Not on board after all'), arDo('board', `${id}||no`)) : ''}
+      ${!boarded && (b.paidAt ? lead : sells) ? sfBtn(t('Cancel the booking'), arDo('cancel', id), 'btn-danger') : ''}</div>` : ''}`;
+}
+function refundForm(b){
+  return {
+    title: 'Cancel the booking', sub: b.people.map(p => p.name).join(', '), save: 'Cancel the booking',
+    fields: [{ id: 'refund', label: 'How much do you give back, MVR?', type: 'num', value: b.total, hint: 'Enter 0 to give nothing back.' }],
+    submit: v => sfSend('POST', speedPath(`/bookings/${b.id}/cancel`), { refund: Number(v.refund || 0) }),
+  };
+}
+function moveScreen(data){
+  const b = move.booking, old = booking.get(tripPath(b.tripId)).trip, names = [old.stops[b.from], old.stops[b.to]];
+  const fits = data.trips.filter(x => { const a = x.stops.indexOf(names[0]), z = x.stops.indexOf(names[1]); return a >= 0 && z > a && ['open', 'sea'].includes(x.status) && x.step <= 2 * a; });
+  return `${sfBack(arGo('ticket', `${b.tripId}|${b.id}`), t('Back'))}<h2>${t('Move to other seats or another trip')}</h2><p class="sub">${esc(`${b.name}, ${sfWay(names)}`)}</p>
+    <label for="move-day">${t('Day')}</label><input type="date" id="move-day" value="${esc(move.day)}" ${arDo('moveday')}>
+    ${sfList(fits.map(x => sfLine(x.leaves, `${sfWay(x.stops)}, ${x.boatName}${x.id === b.tripId ? `, ${t('this trip')}` : ''}`, tripPill(x), arDo('movetrip', x.id)))) || sfEmpty(t('No trip goes this way on that day.'))}`;
+}
+function moveSeats(data, id){
+  const b = move.booking, old = booking.get(tripPath(b.tripId)).trip, x = data.trip, from = x.stops.indexOf(old.stops[b.from]), to = x.stops.indexOf(old.stops[b.to]);
+  const taken = new Set(data.taken.filter(s => s.leg >= from && s.leg < to && s.bookingId !== b.id).map(s => s.seat)), left = b.people.length - move.seats.length;
+  return `${sfBack(arGo('move'), t('Back'))}<h2>${t('Choose the new seats')}</h2><p class="sub">${esc(tripTitle(x))}</p>
+    <div class="fl-card">${pickMap(x.layout, taken, move.seats, 'movepick')}${seatWords('Picked')}</div>
+    <p class="fl-hint" style="margin:0 2px 12px;">${t('The price stays the same.')}</p>
+    ${sfBtn(left ? tf('Pick {n} more', { n: left }) : t('Move here'), `${arDo('movesave', id)} ${left ? 'disabled' : ''}`, 'btn-primary btn-lg')}`;
+}
+
+/* ---------------- Boarding ---------------- */
+let scanCode = '';
+async function checkCode(tripId, code){
+  scanCode = code;
+  try{ scanned = await sfSend('POST', `${tripPath(tripId)}/scan`, { code }); }
+  catch(e){ console.error('scan failed', e); scanned = { state: '', error: e.status && e.status < 500 ? e.message : 'Could not load. Check your connection and try again.' }; }
+  if(booking.view === 'scan') booking.draw();
+}
+function rescan(){ if(scanCode) checkCode(booking.arg, scanCode); }
+function scanScreen(data, id){
+  const x = data.trip, s = scanned, b = s && s.booking, words = s && TICKET_WORDS[s.state];
+  const waiting = b && b.people.filter(p => !p.boardedAt);
+  return `${sfBack(arGo('trip', id), t('Trip'))}<h2>${t('Scan tickets')}</h2><p class="sub">${esc(`${sfWay(x.stops)}, ${x.leaves}. ${tf('{a} of {b} on board', { a: x.boarded, b: x.sold })}`)}</p>
+    ${s ? `<div class="scan-card ${words ? words[1] : 'bad'}" role="status"><b>${t(words ? words[0] : s.error)}</b>${b ? `<span>${esc(`${b.name}, ${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}`)}</span>` : ''}${s.trip ? `<span>${esc(tripTitle(s.trip))}</span>` : ''}</div>
+      ${b && s.state === 'unpaid' && !data.canSell ? `<p class="sub">${t('Ask the captain, a manager or the ticket office to take the payment.')}</p>` : ''}${b && s.state === 'unpaid' && data.canSell ? sfBtn(tf('Take {n} in cash', { n: fmtMoney(b.total) }), `data-scan-pay="${esc(b.id)}"`, 'btn-primary btn-lg') : ''}
+      ${b && s.state === 'valid' ? sfList(b.people.map(p => sfLine(p.name, tf('Seat {n}', { n: p.seat }), p.boardedAt ? fleetPill('in_transit', t('On board')) : fleetPill('delivered', t('Board')), p.boardedAt ? '' : arDo('board', `${b.id}|${p.id}`)))) + (waiting.length > 1 ? sfBtn(tf('Board all {n}', { n: waiting.length }), arDo('board', `${b.id}|`), 'btn-primary btn-lg') : '') : ''}` : ''}
+    <div class="fl-stack">${sfBtn(s ? t('Scan the next one') : t('Scan with the camera'), arDo('camera', id), s && ['valid', 'unpaid'].includes(s.state) ? '' : 'btn-primary btn-lg')}</div>
+    <form id="scan-form"><label for="scan-text">${t('Or type the ticket code')}</label><div class="sf-two"><input type="text" id="scan-text" autocapitalize="characters" autocomplete="off" maxlength="14"><button type="submit" class="btn btn-ghost">${t('Check')}</button></div></form>`;
+}
+// Forms that live inside these screens.
+const drawBooking = booking.wire;
+booking.wire = root => {
+  drawBooking(root);
+  root.querySelector('#find-form')?.addEventListener('submit', e => { e.preventDefault(); foundText = document.getElementById('find-text').value.trim(); booking.draw(); });
+  root.querySelector('#scan-form')?.addEventListener('submit', e => { e.preventDefault(); const code = document.getElementById('scan-text').value; if(code.trim()) checkCode(booking.arg, code); });
+  root.querySelector('[data-scan-pay]')?.addEventListener('click', async e => { if(await booking.send('POST', speedPath(`/bookings/${e.currentTarget.dataset.scanPay}/pay`), { method: 'cash' }, { button: e.currentTarget, say: 'Marked as paid' })) rescan(); booking.draw(); });
+};
+
+/* ---------------- The harbour's list, and parcels ---------------- */
+const listPeople = data => data.bookings.filter(b => b.status !== 'cancelled').flatMap(b => b.people.map(p => ({ ...p, from: b.from, to: b.to }))).sort((a, b) => a.seat - b.seat);
+function listText(data){
+  const x = data.trip;
+  return [`${x.boatName}${x.registration ? ` (${x.registration})` : ''}`, tripTitle(x), data.crew.length ? `${t('Crew')}: ${data.crew.map(c => c.name).join(', ')}` : '', ...listPeople(data).map((p, i) => `${i + 1}. ${p.name}${p.idNo ? `, ${p.idNo}` : ''}, ${tf('Seat {n}', { n: p.seat })}${x.stops.length > 2 ? `, ${sfWay([x.stops[p.from], x.stops[p.to]])}` : ''}`)].filter(Boolean).join('\n');
+}
+function passengerList(data, id){
+  const x = data.trip, people = listPeople(data), via = x.stops.length > 2;
+  return `<div class="no-print">${sfBack(arGo('trip', id), t('Trip'))}</div><h2>${t('Passenger list')}</h2><p class="sub">${esc(`${x.boatName}${x.registration ? `, ${x.registration}` : ''}`)}<br>${esc(tripTitle(x))}</p>
+    ${data.crew.length ? `<p class="sub">${esc(`${t('Crew')}: ${data.crew.map(c => `${c.name} (${t(JOB_NAMES[c.job])})`).join(', ')}`)}</p>` : ''}
+    <div class="fl-card list-table"><table><thead><tr><th>${t('Seat')}</th><th>${t('Name')}</th><th>${t('ID number')}</th>${via ? `<th>${t('To')}</th>` : ''}</tr></thead><tbody>${people.map(p => `<tr><td>${p.seat}</td><td>${esc(p.name)}${p.child ? ` (${t('child')})` : ''}</td><td>${esc(p.idNo)}</td>${via ? `<td>${esc(x.stops[p.to])}</td>` : ''}</tr>`).join('')}</tbody></table>${people.length ? '' : sfEmpty(t('Nobody has booked yet.'))}</div>
+    <div class="fl-pair no-print">${sfBtn(t('Print'), arDo('print'))}${sfBtn(t('Send'), arDo('sharelist', id), 'btn-primary')}</div>`;
+}
+function parcelScreen(data, arg){
+  const [tripId, id] = arg.split('|'), p = data.parcels.find(x => x.id === id), x = data.trip, steps = Object.keys(PARCEL_NAMES);
+  if(!p) return `${sfBack(arGo('trip', tripId), t('Trip'))}${sfEmpty(t('This entry is no longer here.'))}`;
+  const next = steps[steps.indexOf(p.status) + 1], person = (name, mobile) => `${esc(name)}, ${telLink(mobile)}`;
+  return `${sfBack(arGo('trip', tripId), t('Trip'))}<div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(p.what)}</h2><small>${esc(`${sfWay([x.stops[p.from], x.stops[p.to]])}, ${dayName(x.day)}, ${x.leaves}`)}</small></div>${fleetPill(p.status === 'collected' ? 'delivered' : 'loaded', t(PARCEL_NAMES[p.status]))}</div>
+    <div class="fl-card fl-stats"><div><span>${t('From')}</span><b>${person(p.sender, p.senderMobile)}</b></div><div><span>${t('To')}</span><b>${person(p.receiver, p.receiverMobile)}</b></div><div><span>${t('Price')}</span><b>${fmtMoney(p.price)}${p.paidAt ? `, ${t('Paid')}` : ''}</b></div><div><span>${t('Code')}</span><b>${spaced(p.code)}</b></div></div>
+    ${next ? sfBtn(t({ loaded: 'It is on the boat', arrived: 'It has arrived', collected: 'It has been collected' }[next]), arDo('parcelstep', `${id}|${next}`), 'btn-primary btn-lg') : ''}
+    <div class="fl-stack">${!p.paidAt && p.price ? `<div class="fl-pair" style="margin:0;">${sfBtn(t('Paid in cash'), arDo('parcelpay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('parcelpay', `${id}|transfer`))}</div>` : ''}
+      ${sfBtn(t('Send the parcel link'), `data-parcel-share="${esc(p.code)}" ${arDo('share', p.code)}`)}${isTripLead() ? sfBtn(t('Delete'), arDo('parceldrop', arg), 'btn-danger') : ''}</div>`;
+}
+function parcelForm(x){
+  const id = newEntryId(), from = stopsLeft(x);
+  return {
+    title: 'Add a parcel', sub: tripTitle(x),
+    fields: [
+      { id: 'what', label: 'What is it?', type: 'text', max: 200 }, { id: 'sender', label: 'Sender\u2019s name', type: 'text' }, { id: 'senderMobile', label: 'Sender\u2019s mobile number', type: 'tel' },
+      { id: 'receiver', label: 'Receiver\u2019s name', type: 'text' }, { id: 'receiverMobile', label: 'Receiver\u2019s mobile number', type: 'tel' },
+      x.stops.length > 2 ? { id: 'from', label: 'From', type: 'select', value: from[0] && from[0][0], options: from } : null, x.stops.length > 2 ? { id: 'to', label: 'To', type: 'select', value: x.stops.length - 1, options: x.stops.map((s, i) => [i, s]).slice(1) } : null,
+      { id: 'price', label: 'Price, MVR', type: 'num', value: x.parcel || '' }, { id: 'method', label: 'Payment', type: 'select', value: 'cash', options: [['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')], ['', t('Not paid yet')]] },
+    ],
+    check: v => v.what && v.sender && v.receiver ? '' : 'Please fill in every box.',
+    submit: v => sfSend('POST', `${tripPath(x.id)}/parcels`, { ...v, id, from: v.from === undefined ? 0 : Number(v.from), to: v.to === undefined ? x.stops.length - 1 : Number(v.to) }),
+    done: () => { showToast(t('Saved')); booking.go('trip', x.id); },
+  };
+}
+
+/* ---------------- Set-up: seats, routes, times, selling to the public ---------------- */
+const SELLS = {
+  no: ['Passengers can\u2019t book by themselves yet.', 'Add a speedboat first.'], waiting: ['Waiting for SeaFare to allow public booking.', 'We look at every new speedboat owner before passengers can book by themselves. You can already sell tickets here.'],
+  yes: ['Passengers can book by themselves.', 'Send this link, or put it on your page. They see your trips, pick seats and send the payment slip.'], refused: ['Passengers can\u2019t book by themselves.', 'SeaFare has not allowed public booking for your boats. You can still sell tickets here.'],
+};
+function setupScreen(data){
+  return `${sfBack(arGo(''), t('Booking'))}<h2>${t('Seats, prices and times')}</h2>
+    ${sfGroup(t('Seats'))}${sfList(data.boats.map(b => sfLine(b.name, b.seats ? countOf(b.seats, '1 seat', '{n} seats') : t('Not entered'), b.seats ? '' : fleetPill('pending', t('Add')), arDo('editseats', b.id))))}
+    ${sfList([sfLine(t('Routes and prices'), data.routes.map(r => sfWay(r.stops)).join(', ') || t('Not entered'), '', arGo('routes')), sfLine(t('Times'), data.schedules.length ? countOf(data.schedules.length, '1 regular trip', '{n} regular trips') : t('Not entered'), '', arGo('times')), sfLine(t('Booking by passengers'), t(SELLS[data.sells][0]), '', arGo('sales'))])}`;
+}
+function openSeatEditor(id){
+  const b = booking.get(speedPath()).boats.find(x => x.id === id);
+  if(!b) return;
+  const big = b.passengers > 40 ? 3 : 2, rows = Math.max(1, Math.min(15, Math.ceil((b.passengers || 20) / (big * 2))));
+  Object.assign(seatEdit, { boatId: id, undo: [], passengers: String(b.passengers || ''), layout: JSON.parse(JSON.stringify(b.layout || { port: { rows, cols: big }, star: { rows, cols: big }, off: [] })), isNew: !b.layout });
+  booking.go('seats', id);
+}
+function changeSeats(change){
+  const before = JSON.stringify(seatEdit.layout), l = JSON.parse(before);
+  change(l);
+  l.off = l.off.filter(k => { const [side, r, c] = k.split('-'), s = side === 'p' ? l.port : l.star; return +r < s.rows && +c < s.cols; });
+  if(JSON.stringify(l) !== before) seatEdit.undo.push(before);
+  seatEdit.layout = l;
+  booking.draw();
+}
+function seatsScreen(data, id){
+  if(!id){ // from the first steps: the only boat, or a list to choose from
+    const without = data.boats.filter(b => !b.layout);
+    if(data.boats.length === 1 || without.length === 1){ setTimeout(() => openSeatEditor((without[0] || data.boats[0]).id), 0); return ''; }
+    return setupScreen(data);
+  }
+  if(seatEdit.boatId !== id){ setTimeout(() => openSeatEditor(id), 0); return ''; }
+  const b = data.boats.find(x => x.id === id), l = seatEdit.layout, n = Object.keys(seatNumbers(l)).length, max = Number(seatEdit.passengers) || 0;
+  const step = (side, what, label, v) => `<div class="seat-step"><span>${t(label)}</span><button type="button" aria-label="${t('Less')}" ${arDo('size', `${side}|${what}|-1`)}>\u2212</button><b>${v}</b><button type="button" aria-label="${t('More')}" ${arDo('size', `${side}|${what}|1`)}>+</button></div>`;
+  const side = (k, title) => `<div class="fl-card seat-side"><b>${t(title)}</b>${step(k, 'rows', 'Rows', l[k].rows)}${step(k, 'cols', 'Columns', l[k].cols)}</div>`;
+  const wrong = !max ? t('First enter how many passengers the boat is registered for.') : n > max ? tf('Too many: registered for {n}', { n: max }) : '';
+  return `${sfBack(arGo('setup'), t('Back'))}<h2>${esc(tf('Seats on {boat}', { boat: b.name }))}</h2>
+    <label for="seat-max">${t('Passengers the boat is registered for')}</label><input type="text" inputmode="numeric" id="seat-max" value="${esc(seatEdit.passengers)}" ${arDo('passengers')}>
+    <div class="sf-two">${side('port', 'Port (left)')}${side('star', 'Starboard (right)')}</div>
+    <div class="fl-card"><p class="sub" style="margin-bottom:10px;">${t('Tap a seat to remove it. Tap + to put it back.')}</p>${seatMap(l, (no, key) => ({ cls: no ? '' : 'off', attr: arDo('seat', key), say: no ? tf('Seat {n}, tap to remove', { n: no }) : t('No seat here, tap to add') }), true)}
+      <div class="load-total" style="padding-bottom:0;"><span>${countOf(n, '1 seat', '{n} seats')}</span><small class="${wrong ? 'seat-wrong' : ''}">${esc(wrong || (seatEdit.undo.length || seatEdit.isNew ? t('Not saved yet') : t('Saved')))}</small></div></div>
+    <div class="fl-pair">${sfBtn(t('Undo'), `${arDo('undo')} ${seatEdit.undo.length ? '' : 'disabled'}`)}${sfBtn(t('Save seats'), `${arDo('saveseats', id)} ${wrong ? 'disabled' : ''}`, 'btn-primary')}</div>
+    <p class="fl-hint" style="margin:0 2px;">${t('Trips that already have tickets keep the seats they were sold with.')}</p>`;
+}
+function routesScreen(data){
+  return `${sfBack(arGo('setup'), t('Back'))}<h2>${t('Routes and prices')}</h2>
+    ${sfList(data.routes.map(r => { const f = r.fares[`0-${r.stops.length - 1}`]; return sfLine(sfWay(r.stops), tf('Local {a}, visitor {b}', { a: fmtMoney(f.local), b: fmtMoney(f.visitor) }), '', arDo('route', r.id)); })) || sfEmpty(t('No routes yet.'))}
+    ${sfBtn(t('Add a route'), `${arDo('route')} style="width:100%;"`, 'btn-primary')}`;
+}
+function stopsForm(){
+  return {
+    title: 'Add a route', save: 'Continue', sub: t('The way back is included.'),
+    fields: [{ id: 'first', label: 'Starts at', type: 'text', max: 60 }, { id: 'last', label: 'Ends at', type: 'text', max: 60 }, { id: 'via', label: 'Stops on the way, one on each line (optional)', type: 'lines' }],
+    check: v => !v.first || !v.last ? 'Enter where the route starts and ends.' : v.via.split('\n').filter(s => s.trim()).length > 4 ? 'A route can have up to 6 stops.' : '',
+    submit: async v => [v.first, ...v.via.split('\n').map(s => s.trim()).filter(Boolean), v.last],
+    done: stops => booking.openForm(pricesForm(null, stops)),
+  };
+}
+function pricesForm(r, newStops){
+  const stops = r ? r.stops : newStops, id = r ? r.id : newEntryId(), pairs = stops.flatMap((_, a) => stops.map((_, b) => [a, b])).filter(([a, b]) => a < b);
+  const num = (k, label, v) => `<div><label for="sf-${k}">${t(label)}</label><input type="text" inputmode="decimal" id="sf-${k}" value="${esc(v)}"></div>`;
+  const val = k => document.getElementById(`sf-${k}`).value.replace(/[,\s]/g, '');
+  return {
+    title: 'Ticket prices', sub: sfWay(stops),
+    fields: [
+      { id: 'fares', type: 'html', html: pairs.map(([a, b]) => { const f = r ? r.fares[`${a}-${b}`] : {}; return `<div class="sf-person">${stops.length > 2 ? `<b>${esc(sfWay([stops[a], stops[b]]))}</b>` : ''}<div class="sf-two">${num(`l${a}-${b}`, 'Local, MVR', f.local)}${num(`v${a}-${b}`, 'Visitor, MVR', f.visitor)}</div></div>`; }).join('') },
+      { id: 'childPct', label: 'A child pays, % of the price', type: 'num', value: r ? r.childPct : 50 }, { id: 'parcel', label: 'Small parcel, MVR (optional)', type: 'num', value: r && r.parcel ? r.parcel : '' },
+    ],
+    submit: v => sfSend('PUT', speedPath(`/routes/${id}`), { stops, childPct: v.childPct, parcel: v.parcel, fares: Object.fromEntries(pairs.map(([a, b]) => [`${a}-${b}`, { local: val(`l${a}-${b}`), visitor: val(`v${a}-${b}`) }])) }),
+    done: () => { showToast(t('Saved')); booking.go(r ? 'routes' : booking.get(speedPath()).schedules.length ? 'routes' : ''); },
+    ...(r && { remove: { label: 'Remove this route', ask: 'Remove this route?', more: 'Its regular times go too. Trips that already have tickets stay.', path: speedPath(`/routes/${id}`), done: () => booking.go('routes') } }),
+  };
+}
+const daysWords = days => days.length === 7 ? t('Every day') : days.map(d => t(WEEK[d])).join(', ');
+function timesScreen(data){
+  const line = s => { const r = data.routes.find(x => x.id === s.routeId), b = data.boats.find(x => x.id === s.boatId), stops = r ? (s.back ? [...r.stops].reverse() : r.stops) : []; return sfLine(`${s.leaves} ${sfWay(stops)}`, [daysWords(s.days), data.boats.length > 1 && b ? b.name : '', s.from > data.today ? tf('from {date}', { date: fmtDMY(s.from) }) : '', s.to ? tf('until {date}', { date: fmtDMY(s.to) }) : ''].filter(Boolean).join(', '), '', arDo('schedule', s.id)); };
+  const can = data.routes.length && data.boats.some(b => b.layout);
+  return `${sfBack(arGo(state.role === 'owner' ? 'setup' : ''), t('Back'))}<h2>${t('Times')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
+    ${sfList(data.schedules.map(line)) || sfEmpty(t('No regular trips yet.'))}
+    ${can ? sfBtn(t('Add a time'), `${arDo('schedule')} style="width:100%;"`, 'btn-primary') : `<p class="fl-hint" style="margin:0 2px;">${t('First add the seats and a route.')}</p>`}`;
+}
+// The boat and the way, for a schedule and for one extra trip.
+function boatAndWay(data, s){
+  const boats = data.boats.filter(b => b.layout), ways = data.routes.flatMap(r => [[`${r.id}|`, sfWay(r.stops)], [`${r.id}|back`, sfWay([...r.stops].reverse())]]);
+  return [
+    { id: 'boatId', label: 'Boat', type: 'select', value: s ? s.boatId : boats[0] && boats[0].id, options: boats.map(b => [b.id, b.name]) },
+    { id: 'way', label: 'Route', type: 'select', value: s ? `${s.routeId}|${s.back ? 'back' : ''}` : ways[0] && ways[0][0], options: ways },
+  ];
+}
+const wayOf = v => { const [routeId, back] = v.way.split('|'); return { routeId, back: back === 'back' }; };
+function scheduleForm(s){
+  const data = booking.get(speedPath()), id = s ? s.id : newEntryId();
+  return {
+    title: s ? 'Regular trip' : 'Add a time',
+    fields: [...boatAndWay(data, s), { id: 'days', label: 'Days', type: 'days', value: s ? s.days : [0, 1, 2, 3, 4, 5, 6] }, { id: 'leaves', label: 'Leaves at', type: 'time', value: s ? s.leaves : '' }, { id: 'from', label: 'First day', type: 'date', value: s ? s.from : data.today }, { id: 'to', label: 'Last day (optional)', type: 'date', value: s && s.to }],
+    check: v => !v.days.length ? 'Choose at least one day.' : v.leaves ? '' : 'Enter the time it leaves.',
+    submit: v => sfSend('PUT', speedPath(`/schedules/${id}`), { ...v, ...wayOf(v) }),
+    done: () => { showToast(t('Saved')); booking.go('times'); },
+    ...(s && { remove: { label: 'Remove this time', ask: 'Remove this time?', more: 'Trips that already have tickets stay.', path: speedPath(`/schedules/${id}`), done: () => booking.go('times') } }),
+  };
+}
+function tripForm(){
+  const data = booking.get(booking.paths()[0]), id = newEntryId();
+  return {
+    title: 'Add a trip', sub: t('One extra trip, outside the regular times.'), fields: [...boatAndWay(data), { id: 'day', label: 'Day', type: 'date', value: data.day < data.today ? data.today : data.day }, { id: 'leaves', label: 'Leaves at', type: 'time' }],
+    check: v => v.day && v.leaves ? '' : 'Enter the day and the time.', submit: v => sfSend('POST', speedPath('/trips'), { ...v, ...wayOf(v), id }), done: () => { showToast(t('Saved')); booking.go('trip', id); },
+  };
+}
+function salesScreen(data){
+  const [title, more] = SELLS[data.sells];
+  return `${sfBack(arGo('setup'), t('Back'))}<h2>${t('Booking by passengers')}</h2><div class="fl-card"><b class="week-name">${t(title)}</b><p class="sub" style="margin:4px 0 0;">${t(more)}</p></div>
+    ${data.sells === 'yes' ? sfBtn(t('Send the booking link'), arDo('sharepage'), 'btn-primary btn-lg') : ''}
+    <label for="hold-hours" style="margin-top:18px;">${t('Keep unpaid seats for')}</label><select id="hold-hours" ${arDo('hold')}>${[1, 2, 6, 24].map(h => `<option value="${h}" ${h === data.holdHours ? 'selected' : ''}>${h === 1 ? t('1 hour') : tf('{n} hours', { n: h })}</option>`).join('')}</select>
+    ${sfList([sfLine(t('Bank account'), t('Passengers are told to pay into the account under Payment Details.'), '', arDo('bank'))])}`;
+}

@@ -340,5 +340,5 @@ module.exports = function createStaff({ sql, auth, encryptField, decryptField, t
     });
   }
 
-  return { ensureSchema, addRoutes };
+  return { ensureSchema, addRoutes, jobOf: async (session, boatId) => { const me = await meOf(session, boatId); return me && me.job; } };
 };

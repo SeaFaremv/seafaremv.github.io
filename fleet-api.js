@@ -134,7 +134,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
         return res.json({ ok:true, boat: { id: boatId, name: boats[0].name, kind: boats[0].kind, stopped: stop && stop.what, hours, details: { engines: (boats[0].fleet && boats[0].fleet.engines) || 1 } }, entries: entries.map(e => show(e, session)) });
       }
       const [boats, entries] = await Promise.all([
-        sql`SELECT id, name, kind, fleet, seats FROM boats WHERE id = ${boatId}`,
+        sql`SELECT b.id, b.name, b.kind, b.fleet, b.seats, o.owner_type FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${boatId}`,
         // Open faults, unfinished repairs and papers always; the latest of the rest.
         sql`SELECT * FROM (
               SELECT id, kind, at, data, closed_at, made_by, made_by_key, created_at, version, photo IS NOT NULL AS has_photo,
@@ -143,7 +143,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
             WHERE n <= 60 OR kind = 'paper' OR (kind IN ('fault', 'repair') AND closed_at IS NULL)
             ORDER BY at DESC, created_at DESC`,
       ]);
-      res.json({ ok:true, boat: (await overview(boats))[0], entries: entries.map(e => show(e, session)) });
+      res.json({ ok:true, boat: { ...(await overview(boats))[0], ownerType: boats[0].owner_type }, entries: entries.map(e => show(e, session)) });
     }));
 
     app.put('/api/fleet/:boatId/details', requireBoat('owner'), answer(async (req, res) => {

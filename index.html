@@ -1932,8 +1932,14 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="fleet/fleet.css?v=2">
-<script src="fleet/fleet.js?v=2"></script>
+<link rel="stylesheet" href="fleet/fleet.css?v=3">
+<script src="fleet/fleet.js?v=3"></script>
+<script src="fleet/area.js?v=3"></script>
+<script src="fleet/staff.js?v=3"></script>
+<script src="fleet/booking.js?v=3"></script>
+<script src="fleet/money.js?v=3"></script>
+<script src="fleet/public.js?v=3"></script>
+<script src="fleet/words.js?v=3"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -2026,7 +2032,7 @@ async function api(path, opts){
   return res;
 }
 function requestError(res, data){
-  return Object.assign(new Error((data && data.error) || `HTTP ${res.status}`), { status: res.status });
+  return Object.assign(new Error((data && data.error) || `HTTP ${res.status}`), { status: res.status, data });
 }
 // The host puts the server to sleep when it's quiet, and waking it takes
 // 30-50 seconds -- so every request gets a real timeout and more tries. An
@@ -2123,6 +2129,7 @@ async function loadPublicBoat(){
       return res;
     }));
     _boatNameCache[id] = boat.name;
+    if(boat.kind === 'speedboat' && state.entryMode === 'customer'){ window.rememberBoat?.({ id, kind: boat.kind }); setTimeout(() => location.replace('#book/' + id), 0); }
     state.trips = boat.trip ? [boat.trip] : [];
     Object.assign(state.settings, { tripDefaults: boat.contacts, language: boat.language, darkTheme: boat.darkTheme });
   }catch(e){
@@ -2943,6 +2950,7 @@ const TR = {
   "Open": "ހުޅުވާ"
 };
 if(typeof FLEET_DV !== 'undefined') Object.assign(TR, FLEET_DV);
+if(typeof MORE_DV !== 'undefined') Object.assign(TR, MORE_DV);
 function t(s){
   return (state.lang === 'dv' && TR[s]) ? TR[s] : s;
 }
@@ -4213,15 +4221,23 @@ function getRoles(){
 // later (via Settings) would leave Home/Invoices/Shipments/Track/Settings
 // stuck in the old language while everything else on the page updates.
 function getRoleTabs(){
-  const lead = first => [{id:'fleet',label:t(first),icon:'fleet'},{id:'dashboard',label:t('Trip'),icon:'trip'},{id:'shipments',label:t('Cargo'),icon:'cargo'},{id:'settings',label:t('More'),icon:'more'},{id:'invoices',hidden:true},{id:'track',hidden:true}];
+  // The tabs follow the kind of boat that is open. An owner of both kinds has
+  // the day's booking and their cargo side by side; their other pages are in More.
+  const tab = (id, label, icon) => ({ id, label: t(label), icon }), hide = (...ids) => ids.map(id => ({ id, hidden: true }));
+  const speed = window.isSpeedboat?.(), both = window.ownsBoth?.();
+  const fleetTab = first => tab('fleet', first, speed ? 'speed' : 'fleet'), more = tab('settings', 'More', 'more'), book = tab('booking', 'Booking', 'seat'), cargo = [tab('dashboard', 'Trip', 'trip'), tab('shipments', 'Cargo', 'cargo')];
+  const lead = first => both ? [fleetTab(first), book, cargo[1], more, ...hide('dashboard', 'people', 'work', 'money', 'invoices', 'track')]
+    : speed ? [fleetTab(first), book, tab('people', 'Staff', 'people'), more, ...hide('work', 'money')]
+    : [fleetTab(first), ...cargo, more, ...hide('people', 'work', 'money', 'invoices', 'track')];
   const customer = [{id:'start',hidden:true},{id:'checkin',label:t('Send cargo'),icon:'cargo'},{id:'track',label:t('Find my cargo'),icon:'search'}];
   return {
     owner: lead('Fleet'), manager: lead('Boat'),
-    staff: [{id:'dashboard',label:t('Trip'),icon:'trip'},{id:'shipments',label:t('Cargo'),icon:'cargo'},{id:'fleet',label:t('Boat'),icon:'fleet'}],
+    staff: [...(speed ? [book] : cargo), fleetTab('Boat'), tab('work', 'My work', 'staff')],
     sender: customer, receiver: customer,
   };
 }
 const DEFAULT_TAB = { owner:'dashboard', manager:'dashboard', staff:'dashboard', sender:'start', receiver:'track' };
+function defaultTab(role){ return INTERNAL_ROLES.includes(role) && window.isSpeedboat?.() ? 'booking' : DEFAULT_TAB[role]; }
 const INTERNAL_ROLES = ['owner','manager','staff'];
 
 // Glass theme + font size are device-level (not per-boat), so they're
@@ -4314,7 +4330,7 @@ async function enterBoat(role, data){
   history.replaceState(null, '', '#' + state.tab);
 }
 function resumeSessionState(role, name){
-  state.entryMode = 'internal'; state.gateRole = role; state.role = role; state.staffName = name; state.tab = DEFAULT_TAB[role];
+  state.entryMode = 'internal'; state.gateRole = role; state.role = role; state.staffName = name; state.tab = defaultTab(role);
 }
 function renderStaffGate(){
   const area = document.getElementById('gate-area');
@@ -4531,13 +4547,15 @@ function renderTabs(){
   el.style.display = state.tab === 'start' ? 'none' : 'flex';
   const waitingStaff = (state.settings.pendingStaff || []).length;
   // Invoices is reached from More, so More stays lit while it's open.
-  const current = all.some(x => x.id === state.tab && !x.hidden) ? state.tab : 'settings';
+  const current = all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'dashboard' ? 'shipments' : 'settings';
   el.innerHTML = all.filter(x => !x.hidden).map(x => `<button type="button" class="${x.id === current ? 'active' : ''}"${x.id === current ? ' aria-current="page"' : ''} data-tab="${x.id}">${uiIcon(x.icon)}<span>${x.label}</span>${x.id === 'settings' && waitingStaff ? `<span class="badge">${waitingStaff}</span>` : ''}</button>`).join('');
   el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.tab;
     state.addCustomerOpen = false;
     if(id === 'settings') state.settingsTab = 'menu';
     if(id === 'fleet') window.fleetHome?.();
+    window.areaOf?.(id)?.show('');
+    if(id === 'shipments' && window.isSpeedboat?.()){ openACargoBoat(); return; }
     if(id === state.tab){ render(); document.getElementById('panel').scrollTop = 0; return; }
     location.hash = state.entryMode === 'customer' ? customerHash(id) : id;
   }));
@@ -4549,6 +4567,15 @@ function renderTabs(){
   document.getElementById('header-search-btn').style.display = 'none';
   renderHeaderThemeToggle();
   updateHeaderLine();
+}
+// An owner of both kinds taps Cargo while a speedboat is open.
+function openACargoBoat(){
+  const open = () => {
+    const boats = (state.orgBoats || []).filter(b => b.kind === 'cargo' && b.status !== 'suspended' && (b.is_primary || isOrgPro()));
+    if(!boats.length){ showToast(t('You have no cargo boat yet. Add one under Fleet.'), 3000); return; }
+    openFleetBoat(boats[0].id, 'cargo');
+  };
+  if(state.orgBoats) open(); else loadOrg().then(ok => ok ? open() : showToast(t('Could not load. Check your connection and try again.'), 3000));
 }
 // Under the app name: whose boat this is and who is signed in.
 function updateHeaderLine(){
@@ -6806,10 +6833,11 @@ async function cleanupCompletedShipments(){
     contributions = due.length ? {} : null;
     due.forEach(s => {
       const key = monthKeyFor(s.loadedAt || s.createdAt);
-      if(!contributions[key]) contributions[key] = { revenue: 0, shipmentCount: 0, byIsland: {} };
+      if(!contributions[key]) contributions[key] = { revenue: 0, shipmentCount: 0, byIsland: {}, byTrip: {} };
       const bucket = contributions[key];
       bucket.revenue += (s.total || 0);
       bucket.shipmentCount += 1;
+      if(s.tripId) bucket.byTrip[s.tripId] = (bucket.byTrip[s.tripId] || 0) + (s.total || 0);
       bucket.byIsland[s.island] = bucket.byIsland[s.island] || { count: 0, revenue: 0 };
       bucket.byIsland[s.island].count += 1;
       bucket.byIsland[s.island].revenue += (s.total || 0);
@@ -6826,6 +6854,8 @@ async function cleanupCompletedShipments(){
       const existing = reports[key] || { revenue: 0, shipmentCount: 0, byIsland: {} };
       existing.revenue += c.revenue;
       existing.shipmentCount += c.shipmentCount;
+      existing.byTrip = existing.byTrip || {};
+      Object.keys(c.byTrip).forEach(id => { existing.byTrip[id] = (existing.byTrip[id] || 0) + c.byTrip[id]; });
       Object.keys(c.byIsland).forEach(isl => {
         const e = existing.byIsland[isl] || { count: 0, revenue: 0 };
         e.count += c.byIsland[isl].count;
@@ -8598,6 +8628,7 @@ function renderTripSettings(){
   const trackingSet = !!tripD.trackingLink;
   const viberSet = !!tripD.viberLink;
 
+  body.classList.toggle('only-contacts', !!window.isSpeedboat?.());
   const contactsField = (edit.tripContacts || !contactsSet) ? `
       <label>${t("Boat contact numbers")}</label>
       <input type="text" id="trip-contacts-input" placeholder="${t("e.g. 7777777 / 9999999")}" value="${escapeHtml(tripD.boatContacts||'')}">
@@ -9137,10 +9168,11 @@ function render(){
 
   document.getElementById('mode-toggle').style.display = 'none';
 
-  renderTabs();
-
   const allowed = getRoleTabs()[state.role].map(t => t.id);
-  if(!allowed.includes(state.tab)) state.tab = DEFAULT_TAB[state.role];
+  if(!allowed.includes(state.tab)) state.tab = defaultTab(state.role);
+  // Trip and Cargo belong to a cargo boat.
+  if(window.isSpeedboat?.() && ['dashboard', 'shipments', 'invoices', 'track'].includes(state.tab)) state.tab = 'booking';
+  renderTabs();
   if(!(state.tab === 'settings' && state.settingsTab === 'reports')){ state.reportTripView = null; state.reportIslandView = null; }
 
   // Every time the Dashboard is freshly opened (not on every re-render
@@ -9192,8 +9224,9 @@ function render(){
   else if(state.tab === 'track') renderTrack();
   else if(state.tab === 'invoices') renderInvoices();
   else if(state.tab === 'settings') renderSettings();
-  else if(state.tab === 'fleet'){
-    if(window.renderFleet) renderFleet();
+  else if(window.areaOf?.(state.tab)) areaOf(state.tab).draw();
+  else if(['fleet', 'booking', 'people', 'work', 'money'].includes(state.tab)){
+    if(state.tab === 'fleet' && window.renderFleet) renderFleet();
     else { // the Fleet file didn't arrive: Trip and Cargo still work
       document.getElementById('panel').innerHTML = `<div class="empty" style="padding:48px 20px;">${t('Could not load. Check your connection and try again.')}<br><button type="button" class="btn btn-primary" id="fleet-reload-btn" style="margin-top:16px;">${t('Try again')}</button></div>`;
       document.getElementById('fleet-reload-btn').addEventListener('click', () => location.reload());
@@ -9207,6 +9240,7 @@ const UI_ICONS = {
   trip:'<path d="M3 17l1.5-6h15L21 17"/><path d="M5 17v2a1 1 0 001 1h12a1 1 0 001-1v-2"/><path d="M12 3v8"/><path d="M8 6l4-3 4 3"/>',
   cargo:'<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
   more:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+  seat:'<path d="M4 7a2 2 0 012-2h12a2 2 0 012 2v3a2 2 0 000 4v3a2 2 0 01-2 2H6a2 2 0 01-2-2v-3a2 2 0 000-4z"/><path d="M14 5v2.500M14 10.800v2.400M14 16.500V19"/>',
   speed:'<path d="M2 14h20l-3 5H6z"/><path d="M7 14l3-5h5l3 5"/><path d="M2 9h4M3 6h5"/>',
   search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>',
   chev:'<path d="M9 6l6 6-6 6"/>', back:'<path d="M15 6l-6 6 6 6"/>',
@@ -9801,23 +9835,26 @@ function renderMore(){
   const owner = state.role === 'owner';
   const waiting = (state.settings.pendingStaff || []).length;
   const unpaid = state.shipments.filter(isUnpaid);
+  const speed = window.isSpeedboat?.();
+  const staffRows = `${speed ? '' : moreRow('people','Staff','data-go="people"')}${moreRow('staff','Sign-in links and PINs','data-sub="staff"', waiting ? `<span class="badge" style="padding:3px 9px;">${waiting}</span>` : '')}`;
   panel.innerHTML = `
     <h2>${t('More')}</h2>
-    <div class="sf-group">${t('Money')}</div>
-    <div class="sf-list">
-      ${moreRow('money','Invoices','data-go="invoices"', unpaid.length ? `${fmtMoney(sumTotal(unpaid))} ${t('Unpaid')}` : '')}
-      ${moreRow('report','Reports','data-sub="reports"')}
+    ${owner || !speed ? `<div class="sf-group">${t('Money')}</div>` : ''}
+    <div class="sf-list" ${owner || !speed ? '' : 'hidden'}>
+      ${owner ? moreRow('report','Money in and out','data-go="money"') : ''}
+      ${speed ? '' : moreRow('money','Invoices','data-go="invoices"', unpaid.length ? `${fmtMoney(sumTotal(unpaid))} ${t('Unpaid')}` : '') + moreRow('report','Reports','data-sub="reports"')}
       ${owner ? moreRow('card','Payment Details','data-sub="owner"') : ''}
     </div>
     <div class="sf-group">${t('People')}</div>
     <div class="sf-list">
-      ${owner ? moreRow('qr','Customers and boat QR code','data-sub="customers"') : ''}
-      ${moreRow('staff','Staff and managers','data-sub="staff"', waiting ? `<span class="badge" style="padding:3px 9px;">${waiting}</span>` : '')}
+      ${owner && !speed ? moreRow('qr','Customers and boat QR code','data-sub="customers"') : ''}
+      ${speed && window.ownsBoth?.() ? moreRow('people','Staff','data-go="people"') : ''}${staffRows}
     </div>
     <div class="sf-group">${t('Boat')}</div>
     <div class="sf-list">
-      ${owner ? moreRow('tag','Item prices','data-sub="rates"') : ''}
-      ${moreRow('route','Routes and contacts','data-sub="trip"')}
+      ${speed || window.ownsBoth?.() ? moreRow('seat', owner ? 'Seats, prices and times' : 'Times', 'data-act="setup"') : ''}
+      ${owner && !speed ? moreRow('tag','Item prices','data-sub="rates"') : ''}
+      ${moreRow('route', speed ? 'Contact numbers and links' : 'Routes and contacts','data-sub="trip"')}
       ${owner ? moreRow('gear','Boat account','data-sub="account"') : ''}
     </div>
     <div class="sf-group">${t('App')}</div>
@@ -9834,7 +9871,7 @@ function renderMore(){
   panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
   panel.querySelectorAll('[data-sub]').forEach(b => b.addEventListener('click', () => { document.getElementById('panel').scrollTop = 0; navigateToSettingsSubtab(b.dataset.sub); }));
   panel.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click', () => switchLanguage(b.dataset.lang)));
-  const acts = { prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { setup:() => { booking.show(owner ? 'setup' : 'times'); location.hash = 'booking'; }, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
   panel.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => acts[b.dataset.act]()));
 }
 function switchLanguage(lang){
@@ -9851,7 +9888,7 @@ function renderSettings(){
   const isManager = state.role === 'manager';
   const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
-  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff and managers', trip:'Routes and contacts', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Account Details' };
+  const titles = { owner:'Payment Details', account:'Boat account', staff:'Sign-in links and PINs', trip: window.isSpeedboat?.() ? 'Contact numbers and links' : 'Routes and contacts', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Account Details' };
   panel.innerHTML = `
     <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${t('More')}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>
@@ -10032,16 +10069,18 @@ function renderLandingPage(){
   const area = document.getElementById('gate-area');
   area.innerHTML = `
     <div class="sf-welcome">
-      <h2>${t('Cargo by boat, made simple')}</h2>
+      <h2>${t('Cargo and speedboats, made simple')}</h2>
       <p>${t('Send cargo, follow it, or run your boat.')}</p>
       <button type="button" class="sf-choice main" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
+      <button type="button" class="sf-choice" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
       <div class="sf-group">${t('Boat owners')}</div>
       <button type="button" class="sf-choice" id="landing-signin-btn"><span class="ic">${uiIcon('trip')}</span><span><b>${t('Sign In')}</b><small>${t('Open your boat')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-signup-btn"><span class="ic">${uiIcon('star')}</span><span><b>${t('Register a boat')}</b><small>${t('Your first boat is free')}</small></span></button>
     </div>`;
   document.getElementById('landing-signin-btn').addEventListener('click', () => { location.hash = 'org'; });
   document.getElementById('landing-signup-btn').addEventListener('click', () => { location.hash = 'signup'; });
-  document.getElementById('landing-scan-btn').addEventListener('click', openQrScanner);
+  document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
+  document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
 }
 
 function renderTrips(leftoverNote){
@@ -10192,6 +10231,11 @@ renderDashboard = function(){
   const top = panel.scrollTop, winY = window.scrollY;
   if(state.tab === 'shipments') renderShipmentsTab();
   else if(state.tab === 'dashboard') _drawTrip();
+  // An owner of both kinds has one Cargo tab for these two pages.
+  if(window.ownsBoth?.() && !state.addCustomerOpen){
+    panel.insertAdjacentHTML('afterbegin', `<div class="mode-toggle cargo-switch"><button type="button" class="${state.tab === 'dashboard' ? 'active' : ''}" data-to="dashboard">${t('Trip')}</button><button type="button" class="${state.tab === 'shipments' ? 'active' : ''}" data-to="shipments">${t('Cargo')}</button></div>`);
+    panel.querySelectorAll('.cargo-switch button').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.to; }));
+  }
   syncLoadSheet();
   panel.scrollTop = top;
   window.scrollTo(0, winY);
@@ -10199,20 +10243,22 @@ renderDashboard = function(){
 
 /* ---------------- Super Admin dashboard ---------------- */
 
-async function openQrScanner(){
+// With `o`, looks for something else than the boat's own code: o.onCode says
+// whether what was read is it.
+async function openQrScanner(o){
   loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.js').catch(e => console.error('jsQR failed to load', e));
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;background:#000;z-index:2000;display:flex;flex-direction:column;';
   overlay.innerHTML = `
     <div style="display:flex;justify-content:space-between;align-items:center;padding:calc(14px + env(safe-area-inset-top)) 16px 14px;">
-      <span style="color:#fff;font-family:'Figtree',sans-serif;">${t("Scan Boat QR Code")}</span>
+      <span style="color:#fff;font-family:'Figtree',sans-serif;">${t(o ? o.title : "Scan Boat QR Code")}</span>
       <button id="qr-scan-close" style="background:rgba(255,255,255,0.12);border:none;color:#fff;font-size:calc(20px * var(--en-scale));line-height:1;cursor:pointer;padding:8px 14px;border-radius:8px;flex-shrink:0;">\u00d7</button>
     </div>
     <div style="flex:1;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;">
       <video id="qr-scan-video" autoplay playsinline muted style="max-width:100%;max-height:100%;"></video>
       <div style="position:absolute;width:70%;aspect-ratio:1;border:2px solid var(--teal-light);border-radius:12px;pointer-events:none;"></div>
     </div>
-    <div id="qr-scan-status" style="color:rgba(255,255,255,0.75);text-align:center;padding:14px;font-size:calc(13.5px * var(--en-scale));">Point your camera at the boat's QR code.</div>
+    <div id="qr-scan-status" style="color:rgba(255,255,255,0.75);text-align:center;padding:14px;font-size:calc(13.5px * var(--en-scale));">${t(o ? o.hint : "Point your camera at the boat's QR code.")}</div>
   `;
   document.body.appendChild(overlay);
 
@@ -10238,6 +10284,12 @@ async function openQrScanner(){
       const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const code = typeof jsQR === 'function' ? jsQR(imageData.data, imageData.width, imageData.height) : null;
       if(code && code.data){
+        if(o){
+          if(o.onCode(code.data)){ cleanup(); return; }
+          statusEl.textContent = t('That is not a SeaFare ticket.');
+          requestAnimationFrame(tick);
+          return;
+        }
         statusEl.textContent = t('Got it \u2014 opening...');
         try{
           const url = new URL(code.data, location.href);
@@ -10539,7 +10591,7 @@ function createAdminBannerStack(){
   return stack;
 }
 function showAdminNotificationBanner(n){
-  const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
+  const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', sales_request: 'Ticket Sales To Allow', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
   const title = typeLabels[n.type] || n.type || 'New notification';
   if(typeof Notification !== 'undefined' && Notification.permission === 'granted'){
     try{
@@ -10894,6 +10946,11 @@ function openAdminOrgPopup(orgId){
       ${o.priorDeletion ? `<div class="note" style="border-color:var(--amber);color:#8a5a00;margin-top:10px;"><strong>Previously deleted:</strong> "${escapeHtml(o.priorDeletion.boat_name||'')}" was removed on ${escapeHtml(String(o.priorDeletion.deleted_at).slice(0,10))} (${o.priorDeletion.reason === 'auto_deleted_inactive_suspension' ? 'auto-deleted after 15 days suspended' : 'deleted by admin'}). This owner has since signed up again with the same mobile number.</div>` : ''}
       <div class="tag-meta" style="margin-top:10px;">${o.contact_number ? telLink(o.contact_number) : ''} ${o.gmail ? '\u00b7 '+escapeHtml(o.gmail) : ''}</div>
 
+      ${o.sells && o.sells !== 'no' ? `<div style="margin-top:12px;">
+        <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Speedboat tickets for the public</div>
+        <div class="view-field"><span class="vf-value">${{ waiting:'Waiting for you', yes:'Allowed', refused:'Not allowed' }[o.sells]}</span>
+          ${o.sells !== 'yes' ? '<button class="vf-show" data-admin-sales="yes">Allow</button>' : ''}${o.sells !== 'refused' ? '<button class="vf-show" data-admin-sales="no">Don\u2019t allow</button>' : ''}</div>
+      </div>` : ''}
       <div style="margin-top:12px;">
         <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Pro Subscription</div>
         <div id="admin-org-popup-pro">${renderAdminOrgProBlock(o.id)}</div>
@@ -10934,6 +10991,15 @@ function openAdminOrgPopup(orgId){
   document.getElementById('admin-org-popup-close-btn').addEventListener('click', closeAdminOrgPopup);
   wireAdminOrgProButtons();
 
+  overlay.querySelectorAll('[data-admin-sales]').forEach(btn => btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    try{
+      await adminFetch(`/api/admin/organizations/${o.id}/sales`, { method:'POST', body: { allow: btn.dataset.adminSales === 'yes' } });
+      state.adminOrgs = null;
+      await loadAdminOrgs();
+      openAdminOrgPopup(o.id);
+    }catch(e){ console.error('sales change failed', e); btn.disabled = false; alert('Something went wrong. Try again.'); }
+  }));
   document.getElementById('admin-org-popup-panel').querySelectorAll('[data-admin-toggle-totp]').forEach(btn => btn.addEventListener('click', () => {
     const id = btn.dataset.adminToggleTotp;
     state.adminRevealedTotp = state.adminRevealedTotp === id ? null : id;
@@ -11505,7 +11571,7 @@ function renderAdminTabBody(){
       if(!document.getElementById('admin-body')) return;
       const notes = state.adminNotifications || [];
       const unreadCount = notes.filter(n => !n.read).length;
-      const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
+      const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', sales_request: 'Ticket Sales To Allow', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
       body.innerHTML = `
         <button type="button" class="btn btn-ghost" id="admin-enable-push-btn" style="width:100%;margin-bottom:12px;">${state.adminPushSubscribed ? t('\u2713 Push Notifications Enabled \u2014 tap to disable') : t('\ud83d\udd14 Enable Push Notifications on This Device')}</button>
         ${unreadCount ? `<button type="button" class="btn btn-ghost" id="admin-notif-mark-all-btn" style="width:100%;margin-bottom:12px;">Mark all ${unreadCount} as read</button>` : ''}
@@ -11563,7 +11629,7 @@ function renderAdminTabBody(){
 async function loadOrg(){
   try{
     const data = await withRetries(signal => api('/api/org/me', { signal }));
-    state.orgData = data.organization; state.orgBoats = data.boats || [];
+    state.orgData = data.organization; state.orgBoats = data.boats || []; state.orgBoats.forEach(b => window.rememberBoat?.({ ...b, ownerType: data.organization.ownerType }));
     return true;
   }catch(e){ console.error('loadOrg failed', e); return false; }
 }
@@ -11628,6 +11694,7 @@ const PRO_PLAN_FEATURES = [
   'Add up to 2 managers per boat',
   'Dhivehi language switch',
 ];
+function proFeatures(){ return state.orgData && state.orgData.ownerType === 'speedboat' ? PRO_PLAN_FEATURES.filter(p => p !== 'Make unlimited shipments') : PRO_PLAN_FEATURES; }
 // Builds one plan tier card -- used both side-by-side (Free + Pro) on the
 // Choose-a-Plan screen, and standalone (Pro only, no button) as the visual
 // header of the Upgrade to Pro popup, so the "this is what Pro gets you"
@@ -11679,7 +11746,7 @@ function renderChoosePlanScreen(){
               title: t('Free'), priceHtml: t('Free'), icon: 'box', highlight: false,
               points: [
                 t('1 boat'),
-                t('Up to 500 shipments total'),
+                state.orgData && state.orgData.ownerType === 'speedboat' ? t('Sell as many tickets as you like') : t('Up to 500 shipments total'),
                 t('Up to 2 staff'),
                 t('No managers'),
               ],
@@ -11687,7 +11754,7 @@ function renderChoosePlanScreen(){
             })}
             ${planCard({
               title: t('Pro'), priceHtml: `<strong>\u0783500</strong> / ${t('mo')}`, icon: 'crown', highlight: true,
-              points: PRO_PLAN_FEATURES.map(p => t(p)),
+              points: proFeatures().map(p => t(p)),
               btnId: 'choose-plan-pro-btn', btnLabel: proPending ? t('Continue with Free Version') : t('Continue with Pro'),
             })}
           </div>
@@ -11750,42 +11817,8 @@ function renderOwnerTypeQuestion(){
   document.getElementById('owns-login-btn').addEventListener('click', () => { state.orgScreen = 'login'; state.orgError = ''; renderOrgArea(); });
   document.getElementById('owns-back-btn').addEventListener('click', orgBackToStart);
 }
-function renderSpeedboatSoon(){
-  const area = document.getElementById('gate-area');
-  area.innerHTML = `
-    <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
-      <div class="panel" id="soon-panel">
-        <h2>${t('Speedboats are coming soon')}</h2>
-        <p class="sub">${t('Seats, bookings and tickets are being built now. Leave your number and we will tell you when it opens.')}</p>
-        <label for="soon-mobile">${t('Your mobile number')}</label>
-        <input type="tel" id="soon-mobile" autocomplete="tel">
-        <div class="pin-error" id="soon-error" role="alert"></div>
-        <button type="button" class="btn btn-primary" id="soon-send-btn" style="width:100%;margin:10px 0;">${t('Tell me when it opens')}</button>
-        <button type="button" class="btn btn-ghost" id="soon-back-btn" style="width:100%;border-color:transparent;">${t('Back')}</button>
-      </div>
-    </div>`;
-  const ok = wireMobileValidation('soon-mobile');
-  document.getElementById('soon-back-btn').addEventListener('click', () => { state.signupOwns = null; renderOrgArea(); });
-  document.getElementById('soon-send-btn').addEventListener('click', async e => {
-    if(!ok()) return;
-    const btn = e.currentTarget, errorEl = document.getElementById('soon-error');
-    btn.disabled = true; errorEl.textContent = '';
-    try{
-      const res = await api('/api/speedboat-interest', { method:'POST', body:{ mobile: document.getElementById('soon-mobile').value.trim() } });
-      if(!res.ok) throw requestError(res, await res.json().catch(() => null));
-      document.getElementById('soon-panel').innerHTML = `<h2>${t('Thank you')}</h2><p class="sub">${t('We will contact you when speedboat booking opens.')}</p><button type="button" class="btn btn-primary" id="soon-done-btn" style="width:100%;">${t('Close')}</button>`;
-      document.getElementById('soon-done-btn').addEventListener('click', () => { state.signupOwns = null; orgBackToStart(); });
-    }catch(err){
-      console.error('speedboat interest failed', err);
-      btn.disabled = false;
-      errorEl.textContent = t(err.status ? err.message : 'Something went wrong. Try again.');
-    }
-  });
-}
-
 function renderSignupForm(){
   if(!state.signupOwns){ renderOwnerTypeQuestion(); return; }
-  if(state.signupOwns === 'speedboat'){ renderSpeedboatSoon(); return; }
   const area = document.getElementById('gate-area');
   area.innerHTML = `
     <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
@@ -11799,7 +11832,7 @@ function renderSignupForm(){
         <input type="tel" id="su-mobile" autocomplete="off">
         ${state.signupOwns === 'both' ? `
           <label for="su-boat-kind">${t('What kind of boat is your first one?')}</label>
-          <select id="su-boat-kind"><option value="cargo" selected>${t('Cargo boat')}</option><option value="speedboat" disabled>${t('Speedboat (coming soon)')}</option></select>` : ''}
+          <select id="su-boat-kind"><option value="cargo" selected>${t('Cargo boat')}</option><option value="speedboat">${t('Speedboat')}</option></select>` : ''}
         <label>${t("Boat name *")}</label>
         <input type="text" id="su-boat-name" placeholder="${t("e.g. GreenLine Cargo")}" autocomplete="off">
 
@@ -12192,6 +12225,7 @@ async function submitSignup(){
     socialLinks: extras.socialLinks.split('\n').map(s=>s.trim()).filter(Boolean),
     passkey: val('su-passkey'),
     ownerType: state.signupOwns,
+    boatKind: state.signupOwns === 'both' ? val('su-boat-kind') : state.signupOwns,
   };
 
   const requiredMap = { boatName:'su-boat-name', ownerName:'su-owner-name', mobile:'su-mobile', passkey:'su-passkey' };
@@ -12238,8 +12272,9 @@ async function submitSignup(){
         trackingLink: body.trackingLink, viberLink: body.viberLink,
         socialLinks: body.socialLinks, routes: body.routes,
       };
-      state.orgBoats = [{ id: data.boatId, name: body.boatName, is_primary: true, status: 'active' }];
+      state.orgBoats = [{ id: data.boatId, name: body.boatName, is_primary: true, status: 'active', kind: data.boatKind }];
       CURRENT_BOAT_ID = data.boatId;
+      window.rememberBoat?.({ id: data.boatId, kind: data.boatKind, ownerType: data.ownerType });
       renderOrgArea();
     } else if(data && data.blocked){
       errorEl.textContent = '';
@@ -12452,7 +12487,7 @@ function renderOrgLogin(){
       btn.disabled = false; btn.textContent = t('Log In');
       if(res.ok && data.token){
         state.orgAuthed = true; state.orgError = '';
-        state.orgData = data.organization; state.orgBoats = data.boats || [];
+        state.orgData = data.organization; state.orgBoats = data.boats || []; state.orgBoats.forEach(b => window.rememberBoat?.({ ...b, ownerType: data.organization.ownerType }));
         saveSession('owner', null, null, data.token);
         renderOrgArea();
       } else {
@@ -12693,6 +12728,7 @@ function renderOrgDashboard(){
           </div>
           ${boats.length === 0 ? `
             <p class="sub" style="margin-bottom:10px;">${t("You don't have a boat yet — your first one is free, no approval needed.")}</p>
+            <label for="first-boat-kind">${t('Kind of boat')}</label><select id="first-boat-kind"><option value="speedboat" ${org.ownerType === 'speedboat' ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${org.ownerType === 'speedboat' ? '' : 'selected'}>${t('Cargo boat')}</option></select>
             <label>${t("Boat name")}</label>
             <input type="text" id="first-boat-name">
             <label>${t("Boat contact number(s) *")}</label>
@@ -12704,6 +12740,7 @@ function renderOrgDashboard(){
             ${(state.boatRequestOpen && isOrgPro()) ? `
               <div style="margin-top:14px;">
                 <p class="sub">${t("You're on Pro — additional boats are granted instantly, no payment or approval needed.")}</p>
+                <label for="req-boat-kind">${t('Kind of boat')}</label><select id="req-boat-kind"><option value="speedboat" ${org.ownerType === 'speedboat' ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${org.ownerType === 'speedboat' ? '' : 'selected'}>${t('Cargo boat')}</option></select>
                 <label>${t("New boat name")}</label>
                 <input type="text" id="req-boat-name">
                 <label>${t("Boat contact number(s) *")}</label>
@@ -12816,7 +12853,7 @@ function renderOrgDashboard(){
     errorEl.textContent = '';
     btn.disabled = true; btn.textContent = 'Adding\u2026';
     try{
-      const res = await api('/api/boats/first-free', { method:'POST', body: { boatName, contactNumber } });
+      const res = await api('/api/boats/first-free', { method:'POST', body: { boatName, contactNumber, kind: document.getElementById('first-boat-kind').value } });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok){
         await loadOrg();
@@ -12838,6 +12875,7 @@ function renderOrgDashboard(){
     const submitLabel = isOrgPro() ? 'Add Boat' : 'Submit Request';
     clearFieldErrors(['req-boat-name']);
     const name = document.getElementById('req-boat-name').value.trim();
+    const kind = document.getElementById('req-boat-kind').value;
     const contactNumber = document.getElementById('req-boat-contact').value.trim();
     // The screenshot field doesn't exist at all for a Pro org (see the
     // markup above) -- optional chaining so this doesn't throw there.
@@ -12889,7 +12927,7 @@ function renderOrgDashboard(){
     try{
       let screenshot = null;
       if(file) screenshot = await compressImageToDataUrl(file, 800, 0.55);
-      const res = await api('/api/boat-requests', { method:'POST', body: { requestedBoatName: name, contactNumber, paymentScreenshot: screenshot } });
+      const res = await api('/api/boat-requests', { method:'POST', body: { requestedBoatName: name, contactNumber, kind, paymentScreenshot: screenshot } });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok){
         state.boatRequestOpen = false;
@@ -12995,11 +13033,16 @@ function handleHash(){
     }
     CURRENT_BOAT_ID = boatId;
     state.entryMode = 'customer';
+    if(window.isSpeedboat?.(boatId)){ location.replace('#book/' + boatId); return; }
     if(!['sender','receiver'].includes(state.role)) state.role = 'sender';
     const page = h.split('/')[2];
     state.tab = getRoleTabs().sender.some(x => x.id === page) ? page : 'start';
     return openBoat();
   }
+
+  // Passengers: find a trip and book, or open a ticket. A signed-in person
+  // comes back to their boat with the Back link or by opening the app again.
+  if(['book', 't'].includes(h.split('/')[0])){ if(window.openPassengerPage) openPassengerPage(h.split('/')); else renderLandingPage(); return; }
 
   if(state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role)){
     if(getRoleTabs()[state.role].some(t => t.id === h)) state.tab = h;
@@ -13196,7 +13239,7 @@ async function init(){
   // occur mid-session, so they belong to whichever role was last active.
   // Customer links, sign-up and the admin page never use one.
   const linkRole = { [OWNER_HASH]:'owner', org:'owner', [INTERNAL_HASH]:'staff', [MANAGER_HASH]:'manager' }[first];
-  const role = ['c','admin','signup'].includes(first) ? null
+  const role = ['c','admin','signup','book','t'].includes(first) ? null
     : linkRole || (rawHash === '' && loadSession('owner') ? 'owner' : loadLastActiveRole());
   if(first === 'admin'){
     state.entryMode = 'admin';

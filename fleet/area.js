@@ -1,0 +1,276 @@
+// What the Staff, Booking, Money and passenger screens share: loading and
+// keeping what the server said, moving between screens, forms, and small bits
+// of page such as rows, the seat map and the ticket's QR code.
+//
+// Loaded before the main script in index.html and uses its helpers (t, tf,
+// api, withRetries, escapeHtml, uiIcon...) when a screen is drawn.
+
+const esc = v => escapeHtml(v === null || v === undefined ? '' : String(v));
+const arGo = (view, arg) => `data-ar-go="${esc(view)}"${arg === undefined ? '' : ` data-ar-arg="${esc(arg)}"`}`;
+const arDo = (name, arg) => `data-ar-do="${esc(name)}"${arg === undefined ? '' : ` data-ar-arg="${esc(arg)}"`}`;
+const sfBack = (attr, words) => `<button type="button" class="btn-link sf-back" ${attr}>${uiIcon('back')}${esc(words)}</button>`;
+const sfBtn = (label, attr, cls) => `<button type="button" class="btn ${cls || 'btn-ghost'}" ${attr}>${esc(label)}</button>`;
+// One line of a list: a title, a smaller line under it and something at the end.
+function sfLine(title, more, end, attr){
+  const inside = `<div><b>${esc(title)}</b>${more ? `<small>${esc(more)}</small>` : ''}</div>${end || ''}`;
+  return attr ? `<button type="button" class="fl-line" ${attr}>${inside}${uiIcon('chev', 'chev')}</button>` : `<div class="fl-line">${inside}</div>`;
+}
+const sfList = lines => lines.length ? `<div class="fl-list">${lines.join('')}</div>` : '';
+const sfGroup = words => `<div class="fl-group">${esc(words)}</div>`;
+const sfEmpty = words => `<div class="empty">${esc(words)}</div>`;
+const sfSums = rows => `<div class="fl-card fl-stats">${rows.filter(Boolean).map(([a, b, cls]) => `<div${cls ? ` class="${cls}"` : ''}><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`;
+
+/* ---------------- An area: a set of screens over the server's answers ----------------
+   screens[view](data, arg) returns the page. source(view, arg) names the address
+   its data comes from (or several; the first one's answer is `data`). */
+function createArea(o){
+  const answers = {}, asked = {};
+  const area = {
+    view: '', arg: null, form: null, failed: '', loading: false, again: false,
+    root: o.root || (() => document.getElementById('panel')),
+    isOpen: o.isOpen || (() => state.entryMode === 'internal' && state.tab === o.tab),
+    paths(){ return [].concat(o.source(area.view, area.arg) || []); },
+    get(path){ return answers[path]; },
+    forget(){ for(const k in answers) delete answers[k]; Object.assign(area, { view: '', arg: null, form: null, failed: '' }); o.reset?.(); },
+    // Ask again the next time something is drawn.
+    stale(){ for(const k in asked) delete asked[k]; },
+    show(view, arg){ Object.assign(area, { view: view || '', arg: arg === undefined ? null : arg, form: null, failed: '' }); },
+    go(view, arg){ area.show(view, arg); area.clear(); area.draw(); },
+    clear(){ const r = area.root(); r.innerHTML = ''; r.scrollTop = 0; document.getElementById('gate-area').scrollTop = 0; },
+    openForm(form){ area.form = form; area.clear(); area.draw(); },
+    closeForm(){ area.form = null; area.stale(); area.clear(); area.draw(); },
+    draw(){
+      if(!area.isOpen()) return;
+      const root = area.root();
+      if(area.form){ if(!root.querySelector('#sf-form')) drawForm(area, root); return; }
+      const paths = area.paths(), ready = paths.every(p => answers[p]);
+      if(!ready){
+        const failed = area.failed && !area.loading;
+        root.innerHTML = `${area.view ? sfBack('data-ar-home', t('Back')) : ''}<div class="empty" style="padding:48px 20px;">${failed ? `${t(area.failed)}<br><button type="button" class="btn btn-primary" data-ar-again style="margin-top:16px;">${t('Try again')}</button>` : t('Loading\u2026')}</div>`;
+        root.querySelector('[data-ar-again]')?.addEventListener('click', () => { area.failed = ''; area.stale(); area.draw(); });
+        root.querySelector('[data-ar-home]')?.addEventListener('click', () => area.go(''));
+        if(failed) return;
+      } else {
+        const top = root.scrollTop;
+        root.innerHTML = o.screens[area.view](answers[paths[0]], area.arg);
+        root.scrollTop = top;
+        area.wire(root);
+      }
+      if(paths.some(p => !(Date.now() - asked[p] < 5000))) area.refresh();
+    },
+    wire(root){
+      root.querySelectorAll('[data-ar-go]').forEach(b => b.addEventListener('click', () => area.go(b.dataset.arGo, b.dataset.arArg)));
+      root.querySelectorAll('[data-ar-do]').forEach(b => b.addEventListener(b.matches('input,select') ? 'change' : 'click', () => o.on[b.dataset.arDo](b.matches('input,select') ? b.value : b.dataset.arArg, b)));
+    },
+    async refresh(){
+      if(area.loading){ area.again = true; return; }
+      area.loading = true;
+      let changed = false;
+      do{
+        area.again = false;
+        await Promise.all(area.paths().map(async path => {
+          asked[path] = Date.now();
+          try{
+            const data = await withRetries(signal => api(path, { signal }), { retries: 1 });
+            if(JSON.stringify(data) !== JSON.stringify(answers[path])){ answers[path] = data; changed = true; }
+            area.failed = '';
+          }catch(e){
+            console.error('could not load', path, e);
+            area.failed = e.status && e.status < 500 && e.status !== 404 ? e.message : e.status === 404 && e.message !== 'HTTP 404' ? e.message : fleetFailure(e);
+            // Gone or not allowed any more: what was there must not stay on the screen.
+            if(e.status && e.status < 500){ if(answers[path]){ delete answers[path]; } }
+            if(!answers[path]) changed = true;
+          }
+        }));
+      } while(area.again);
+      area.loading = false;
+      if(changed || !area.paths().every(p => answers[p])) if(!document.querySelector('[data-choice]')) area.draw();
+    },
+    // Sends a change. Resolves to the server's answer, or null when it said no
+    // (which the person has then been told).
+    async send(method, path, body, opt){
+      const p = opt || {};
+      if(p.button) p.button.disabled = true;
+      try{
+        const answer = await withRetries(signal => api(path, { method, signal, body: body || {} }), { retries: 1, timeoutMs: p.slow ? 60000 : 20000 });
+        if(p.say !== '') showToast(t(p.say || 'Saved'));
+        return answer;
+      }catch(e){
+        console.error('could not send', path, e);
+        if(p.no) p.no(e); else alert(t(e.status && e.status < 500 ? e.message : 'Could not save. Check your connection and try again.'));
+        return null;
+      } finally {
+        if(p.button) p.button.disabled = false;
+        area.stale();
+      }
+    },
+    async act(method, path, body, opt){ const r = await area.send(method, path, body, opt); area.draw(); return r; },
+    async ask(title, more, yes){ return askChoice(t(title), more || '', [{ label: t(yes || 'Yes'), value: true, main: true }]); },
+  };
+  return area;
+}
+
+/* ---------------- Forms ----------------
+   { title, sub, fields, save, check(values), submit(values), done(answer), remove: { label, ask, run }, wire(root) }
+   A field: { id, label, type, value, options, hint, more }. submit throws or resolves to the answer. */
+function formField(f){
+  const id = `sf-${f.id}`, label = f.label === undefined ? '' : `<label for="${id}">${esc(f.raw ? f.label : t(f.label))}</label>`;
+  const hint = f.hint ? `<p class="fl-hint">${esc(t(f.hint))}</p>` : '';
+  const input = (type, extra) => `${label}<input type="${type}" id="${id}" value="${esc(f.value)}" autocomplete="off" ${extra || ''}>${hint}`;
+  const kinds = {
+    text: () => input('text', `maxlength="${f.max || 80}"`), num: () => input('text', 'inputmode="decimal"'), tel: () => input('tel'), date: () => input('date'), time: () => input('time'),
+    select: () => `${label}<select id="${id}">${f.options.map(([v, words]) => `<option value="${esc(v)}" ${String(v) === String(f.value === null || f.value === undefined ? '' : f.value) ? 'selected' : ''}>${esc(words)}</option>`).join('')}</select>${hint}`,
+    lines: () => `${label}<textarea id="${id}" rows="3">${esc(f.value)}</textarea>${hint}`,
+    tick: () => `<label class="fl-tick"><input type="checkbox" id="${id}" ${f.value ? 'checked' : ''}><span>${esc(t(f.label))}${f.more ? `<small>${esc(t(f.more))}</small>` : ''}</span></label>`,
+    days: () => `${label}<div class="sf-days" id="${id}">${WEEK.map((d, i) => `<button type="button" data-day="${i}" aria-pressed="${(f.value || []).includes(i)}">${esc(t(d))}</button>`).join('')}</div>${hint}`,
+    photo: () => `<div id="${id}-box"></div><input type="file" accept="image/*" id="${id}" style="display:none;"><button type="button" class="btn btn-ghost" id="${id}-add" style="width:100%;margin-bottom:12px;">${uiIcon('photo')}${esc(t(f.label))}</button>`,
+    html: () => f.html,
+  };
+  return kinds[f.type]();
+}
+const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+function drawForm(area, root){
+  const form = area.form, el = id => document.getElementById('sf-' + id), photos = {};
+  root.innerHTML = `${sfBack('id="sf-back"', t('Back'))}<h2>${esc(form.raw ? form.title : t(form.title))}</h2>${form.sub ? `<p class="sub">${esc(form.sub)}</p>` : ''}
+    <form id="sf-form" class="sf-card" novalidate>${form.fields.filter(Boolean).map(formField).join('')}<div class="pin-error" id="sf-error" role="alert"></div>
+      <button type="submit" class="btn btn-primary btn-lg" id="sf-save">${esc(t(form.save || 'Save'))}</button></form>
+    ${form.remove ? `<button type="button" class="btn btn-danger" id="sf-remove" style="width:100%;margin-top:12px;">${esc(t(form.remove.label))}</button>` : ''}`;
+  const fail = words => { if(el('error')) el('error').textContent = words ? t(words) : ''; };
+  const read = () => Object.fromEntries(form.fields.filter(f => f && f.type !== 'html').map(f => {
+    const x = el(f.id);
+    if(f.type === 'tick') return [f.id, x.checked];
+    if(f.type === 'days') return [f.id, [...x.querySelectorAll('[aria-pressed="true"]')].map(b => +b.dataset.day)];
+    if(f.type === 'photo') return [f.id, photos[f.id]];
+    return [f.id, f.type === 'num' ? x.value.replace(/[,\s]/g, '') : f.type === 'lines' ? x.value : x.value.trim()];
+  }));
+  const back = () => form.back ? form.back() : area.closeForm();
+  el('back').addEventListener('click', back);
+  root.querySelectorAll('.sf-days button').forEach(b => b.addEventListener('click', () => b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true')));
+  for(const f of form.fields) if(f && f.type === 'photo'){
+    el(f.id + '-add').addEventListener('click', () => el(f.id).click());
+    el(f.id).addEventListener('change', async () => {
+      const file = el(f.id).files[0];
+      if(!file) return;
+      try{
+        photos[f.id] = await compressImageToDataUrl(file, 1400, 0.6);
+        el(f.id + '-box').innerHTML = `<img class="fl-photo" alt="${t('Photo')}">`;
+        el(f.id + '-box').firstChild.src = photos[f.id]; fail('');
+      }catch(e){ console.error('photo failed', e); fail('That photo can\u2019t be used. Try another one.'); }
+    });
+  }
+  form.wire?.(root, read, fail);
+  el('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = read(), wrong = form.check?.(v), button = el('save');
+    fail(wrong);
+    if(wrong || button.disabled) return;
+    button.disabled = true;
+    try{
+      const answer = await form.submit(v);
+      area.stale();
+      if(area.form !== form) return; // left it, or went on to a next form
+      if(form.done) form.done(answer, v);
+      else { showToast(t('Saved')); area.closeForm(); }
+    }catch(err){
+      console.error('form save failed', err);
+      if(area.form !== form) return;
+      button.disabled = false;
+      fail(err.status && err.status < 500 ? err.message : 'Could not save. Check your connection and try again.');
+      form.failed?.(err);
+    }
+  });
+  el('remove')?.addEventListener('click', async e => {
+    if(!(await area.ask(form.remove.ask, form.remove.more && t(form.remove.more), form.remove.label))) return;
+    if(await area.send('DELETE', form.remove.path, {}, { button: e.target })) (form.remove.done || back)();
+  });
+}
+// For a form's submit: sends and hands back the answer, or throws why not.
+const sfSend = (method, path, body, slow) => withRetries(signal => api(path, { method, signal, body }), { retries: 1, timeoutMs: slow ? 60000 : 20000 });
+
+/* ---------------- Days and months ---------------- */
+const dayPlus = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
+const weekdayOf = day => WEEK[new Date(day).getUTCDay()];
+const dayName = day => `${t(weekdayOf(day))} ${fmtDMY(day)}`;
+const todayHere = () => fleetDay(new Date());
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthName = m => `${t(MONTHS[+m.slice(5) - 1])} ${m.slice(0, 4)}`;
+const monthPlus = (m, n) => { const d = new Date(`${m}-15T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
+function sfStepper(words, before, after){
+  return `<div class="sf-stepper"><button type="button" aria-label="${t('Before')}" ${before}>${uiIcon('back', 'chev')}</button><b>${words}</b><button type="button" aria-label="${t('After')}" ${after}>${uiIcon('chev', 'chev')}</button></div>`;
+}
+
+/* ---------------- Sharing ---------------- */
+async function shareText(text){
+  if(navigator.share){ try{ await navigator.share({ text }); }catch(e){ if(e.name !== 'AbortError') copyText(text); } }
+  else copyText(text);
+}
+function copyText(text){
+  navigator.clipboard?.writeText(text).then(() => showToast(t('Copied!')), () => showMessageBox(t('Copy this'), text)) || showMessageBox(t('Copy this'), text);
+}
+const pageLink = hash => `${location.origin}${location.pathname}#${hash}`;
+
+/* ---------------- Seats ----------------
+   { port: { rows, cols }, star: { rows, cols }, off: ['p-6-0'] }. Numbered from
+   the front, left to right, the same way as seatList in booking-rules.js. */
+function seatNumbers(layout){
+  const out = {}, off = new Set(layout.off);
+  let n = 0;
+  for(let r = 0; r < Math.max(layout.port.rows, layout.star.rows); r++) for(const [side, s] of [['p', layout.port], ['s', layout.star]])
+    for(let c = 0; r < s.rows && c < s.cols; c++) if(!off.has(`${side}-${r}-${c}`)) out[`${side}-${r}-${c}`] = String(++n);
+  return out;
+}
+// seat(n, key) -> { cls, attr, say }; n is '' where a seat was taken out.
+function seatMap(layout, seat, editing){
+  const numbers = seatNumbers(layout), rows = [];
+  const cell = (side, r, c, there) => {
+    if(!there) return '<i class="seat none"></i>';
+    const key = `${side}-${r}-${c}`, n = numbers[key] || '';
+    if(!n && !editing) return '<i class="seat none"></i>';
+    const s = seat(n, key);
+    return `<button type="button" class="seat ${s.cls || ''}" ${s.attr || 'disabled'} aria-label="${esc(s.say || tf('Seat {n}', { n }))}">${n || '+'}</button>`;
+  };
+  for(let r = 0; r < Math.max(layout.port.rows, layout.star.rows); r++){
+    const side = (k, s) => Array.from({ length: s.cols }, (_, c) => cell(k, r, c, r < s.rows)).join('');
+    rows.push(`<div class="seat-row">${side('p', layout.port)}<i class="aisle"></i>${side('s', layout.star)}</div>`);
+  }
+  return `<div class="seat-map" dir="ltr"><div class="seat-bow">${t('Front')}</div><div class="seat-row seat-sides"><span>${t('Port (left)')}</span><span>${t('Starboard (right)')}</span></div>${rows.join('')}</div>`;
+}
+
+/* ---------------- The ticket's QR code (version 2, level M, 26 letters at most) ---------------- */
+function qrSquares(text){
+  const bytes = [...new TextEncoder().encode(text)], N = 25, DATA = 28, EC = 16, bin = b => b.toString(2).padStart(8, '0');
+  let bits = '0100' + bin(bytes.length) + bytes.map(bin).join('');
+  bits += '0'.repeat(Math.min(4, DATA * 8 - bits.length)); bits += '0'.repeat((8 - bits.length % 8) % 8);
+  const data = bits.match(/.{8}/g).map(b => parseInt(b, 2));
+  for(let i = 0; data.length < DATA; i++) data.push(i % 2 ? 17 : 236);
+  const mul = (a, b) => { let r = 0; for(; b; b >>= 1){ if(b & 1) r ^= a; a = a << 1 ^ (a & 128 ? 285 : 0); } return r; };
+  let gen = [1], root = 1;
+  for(let i = 0; i < EC; i++){
+    const g = Array(gen.length + 1).fill(0);
+    gen.forEach((c, j) => { g[j] ^= c; g[j + 1] ^= mul(c, root); });
+    gen = g; root = mul(root, 2);
+  }
+  const rem = [...data, ...Array(EC).fill(0)];
+  for(let i = 0; i < DATA; i++){ const f = rem[i]; if(f) gen.forEach((g, j) => { rem[i + j] ^= mul(g, f); }); }
+  const stream = [...data, ...rem.slice(DATA)].map(bin).join(''), m = Array.from({ length: N }, () => Array(N).fill(null));
+  const finder = (y, x) => { for(let r = -1; r < 8; r++) for(let c = -1; c < 8; c++) if(m[y + r]?.[x + c] !== undefined){ const e = Math.max(Math.abs(r - 3), Math.abs(c - 3)); m[y + r][x + c] = e === 2 || e === 4 ? 0 : 1; } };
+  finder(0, 0); finder(0, N - 7); finder(N - 7, 0);
+  for(let r = -2; r < 3; r++) for(let c = -2; c < 3; c++) m[18 + r][18 + c] = Math.max(Math.abs(r), Math.abs(c)) === 1 ? 0 : 1;
+  for(let i = 8; i < N - 8; i++) m[6][i] = m[i][6] = i % 2 ? 0 : 1;
+  const a = [[8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8], [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8]];
+  const b = [...Array(7)].map((_, i) => [N - 1 - i, 8]).concat([...Array(8)].map((_, i) => [8, N - 8 + i]));
+  [...'101010000010010'].map(Number).forEach((v, i) => { m[a[i][0]][a[i][1]] = v; m[b[i][0]][b[i][1]] = v; });
+  m[N - 8][8] = 1;
+  let k = 0, up = true;
+  for(let x = N - 1; x > 0; x -= 2){
+    if(x === 6) x--;
+    for(let i = 0; i < N; i++) for(const c of [x, x - 1]){ const y = up ? N - 1 - i : i; if(m[y][c] === null) m[y][c] = +(stream[k++] || 0) ^ ((y + c) % 2 ? 0 : 1); }
+    up = !up;
+  }
+  return m;
+}
+function qrPicture(text){
+  const m = qrSquares(text), d = m.flatMap((row, y) => row.map((v, x) => v ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('');
+  return `<svg class="sf-qr" viewBox="0 0 33 33" role="img" aria-label="QR"><rect width="33" height="33" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
+}
+const spaced = code => code.replace(/(.{5})(?=.)/, '$1 ');

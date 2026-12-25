@@ -21,6 +21,19 @@ function fleetBoat(){ return fleet.boat && fleet.boat.id === CURRENT_BOAT_ID ? f
 // What is keeping the open boat in, or '' when it can sail (as last heard).
 function fleetStop(){ const b = fleetBoat(); return (b && b.stopped) || ''; }
 
+/* ---------------- Which kind of boat is open ---------------- */
+// Kept on the phone, so the right tabs show before the server answers.
+const KINDS_KEY = 'seafare_kinds_v1';
+const boatKinds = (() => { try{ return JSON.parse(localStorage.getItem(KINDS_KEY)) || {}; }catch(e){ return {}; } })();
+function rememberBoat(b){
+  if(!b || !b.kind) return;
+  boatKinds[b.id] = b.kind;
+  if(b.ownerType) boatKinds.owner = b.ownerType;
+  try{ localStorage.setItem(KINDS_KEY, JSON.stringify(boatKinds)); }catch(e){}
+}
+function isSpeedboat(id){ return boatKinds[id || CURRENT_BOAT_ID] === 'speedboat'; }
+function ownsBoth(){ return state.role === 'owner' && ((state.orgData && state.orgData.ownerType) || boatKinds.owner) === 'both'; }
+
 /* ---------------- Loading ---------------- */
 async function fleetGet(path){ return withRetries(signal => api(path, { signal }), { retries: 1 }); }
 // Loads the open boat. True when it worked. An older server without Fleet
@@ -31,7 +44,7 @@ async function loadFleetBoat(){
   try{
     const data = await fleetGet(`/api/fleet/${boatId}`);
     if(boatId !== CURRENT_BOAT_ID || role !== state.role) return false;
-    fleet.boat = data.boat; fleet.entries = data.entries; fleet.failed = '';
+    rememberBoat(data.boat); fleet.boat = data.boat; fleet.entries = data.entries; fleet.failed = '';
     return true;
   }catch(e){
     console.error('loadFleetBoat failed', e);
@@ -43,7 +56,7 @@ async function loadFleetList(){
   try{
     const [data] = await Promise.all([fleetGet('/api/fleet'), loadOrg()]);
     fleet.boats = data.boats; fleet.failed = '';
-    data.boats.forEach(b => { _boatNameCache[b.id] = b.name; });
+    data.boats.forEach(b => { _boatNameCache[b.id] = b.name; rememberBoat(b); });
     return true;
   }catch(e){ console.error('loadFleetList failed', e); fleet.failed = fleetFailure(e); return false; }
 }
@@ -60,15 +73,17 @@ async function refreshFleet(){
 }
 // Called now and then by the page's own polling. Redraws only what changed.
 async function pollFleet(){
+  const area = window.areaOf && areaOf(state.tab);
+  if(area){ if(!area.form && !area.loading && !document.querySelector('#panel input:focus, #panel select:focus')) await area.refresh(); return; }
   if(fleet.loading || fleet.form) return;
   if(state.tab === 'fleet'){ if(!document.querySelector('[data-choice]')) await refreshFleet(); return; }
   if(state.tab !== 'dashboard') return;
   const trip = currentOpenTrip();
-  if(!trip || trip.departed) return;
+  if(isSpeedboat() || !trip || trip.departed) return;
   const before = fleetStop();
   if(await loadFleetBoat() && fleetStop() !== before && state.tab === 'dashboard' && !state.addCustomerOpen) renderDashboard();
 }
-function forgetFleet(){ Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
+function forgetFleet(){ ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
 
 /* ---------------- Entries waiting for signal ---------------- */
 // Every fuel, hours and fault entry is kept on the phone until the server
@@ -179,6 +194,7 @@ function fleetStatus(b){
   if(b.status === 'sea') return fleetPill('in_transit', t('At sea'));
   if(b.status === 'delivering') return fleetPill('in_transit', t('Delivering'));
   if(b.stopped) return fleetPill('bad', t('Can\u2019t sail'));
+  if(b.status === 'planned') return fleetPill('loaded', t('Trip today'));
   return b.status === 'loading' ? fleetPill('loaded', t('Loading')) : fleetPill('delivered', t('No trip'));
 }
 function fleetAttention(a){
@@ -230,6 +246,7 @@ async function openFleetBoat(boatId, view){
     if(CURRENT_BOAT_ID !== boatId || state.entryMode !== 'internal') return;
     updateHeaderLine();
   }
+  if(view === 'booking' || view === 'cargo'){ location.hash = view === 'cargo' ? 'shipments' : view; return; }
   if(view === 'staff'){ state.settingsTab = 'staff'; location.hash = 'settings'; return; }
   if(state.tab !== 'fleet'){ fleet.view = view || 'boat'; fleet.form = null; render(); return; }
   fleetGo(view || 'boat');
@@ -266,16 +283,24 @@ function listScreen(){
   const card = b => {
     if(!usable(b)) return `<button type="button" class="fl-card fl-tap" data-fl-closed="${escapeHtml(b.id)}"><div class="fl-top"><span class="ic">${uiIcon('fleet')}</span><div><b>${escapeHtml(b.name)}</b></div>${fleetPill('bad', details.has(b.id) ? t('Needs Pro') : t('Suspended'))}</div></button>`;
     const d = details.get(b.id), trip = d.trip;
-    const say = d.stopped || (trip ? `${trip.origin} ${state.lang === 'dv' ? '\u2190' : '\u2192'} ${(trip.destinations || []).join(', ')}, ${fmtDMY(trip.date)}` : d.details.registration || '');
+    const say = d.stopped || (trip ? `${sfWay([trip.origin, (trip.destinations || []).join(', ')])}, ${fmtDMY(trip.date)}${d.kind === 'speedboat' ? ` ${trip.departureTime}` : ''}` : d.details.registration || '');
     return `<button type="button" class="fl-card fl-tap" data-fl-open="${escapeHtml(b.id)}">
-      <div class="fl-top"><span class="ic">${uiIcon('fleet')}</span><div><b>${escapeHtml(d.name)}</b>${say ? `<small>${escapeHtml(say)}</small>` : ''}</div>${fleetStatus(d)}</div>
+      <div class="fl-top"><span class="ic">${uiIcon(d.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(d.name)}</b>${say ? `<small>${escapeHtml(say)}</small>` : ''}</div>${fleetStatus(d)}</div>
       <div class="fl-two"><div><span>${t('Last fuel')}</span><b>${d.lastFuel ? `${fleetNumber(d.lastFuel.litres)} L, ${fleetDate(d.lastFuel.at)}` : t('Not entered')}</b></div>
         <div><span>${t('Next service')}</span><b>${fleetService(d.service)}</b></div></div></button>`;
   };
-  return `<h2>${t('Fleet')}</h2><p class="sub">${all.length === 1 ? t('1 cargo boat') : tf('{n} cargo boats', { n: all.length })}</p>
+  return `<h2>${t('Fleet')}</h2><p class="sub">${fleetCount(all.map(b => (details.get(b.id) || b).kind))}</p>
     ${attentionList(attention)}${attention.length ? `<div class="fl-group">${t('Boats')}</div>` : ''}
     ${all.map(card).join('')}
     <button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>`;
+}
+// Island names in Latin letters read left to right in Dhivehi too, so the arrow follows the names.
+const sfWay = stops => { const dv = /[\u0780-\u07bf]/.test(stops[0] || ''); return `${dv ? '\u2067' : '\u2066'}${stops.join(dv ? ' \u2190 ' : ' \u2192 ')}\u2069`; };
+// One thing or several: "1 seat", "4 seats".
+const countOf = (n, one, many) => n === 1 ? t(one) : tf(many, { n });
+function fleetCount(kinds){
+  const n = kinds.filter(k => k === 'speedboat').length, c = kinds.length - n;
+  return [n ? n === 1 ? t('1 speedboat') : tf('{n} speedboats', { n }) : '', c ? c === 1 ? t('1 cargo boat') : tf('{n} cargo boats', { n: c }) : ''].filter(Boolean).join(', ');
 }
 function boatScreen(b){
   const papers = fleet.entries.filter(e => e.kind === 'paper');
@@ -283,9 +308,9 @@ function boatScreen(b){
   const row = (view, title, more) => `<button type="button" class="fl-line" data-fl-view="${view}"><div><b>${t(title)}</b><small>${escapeHtml(more)}</small></div>${uiIcon('chev', 'chev')}</button>`;
   const service = b.service;
   return `${state.role === 'owner' ? backButton('', t('Fleet')) : ''}
-    <div class="fl-top" style="margin-bottom:14px;"><div><h2>${escapeHtml(b.name)}</h2><small>${escapeHtml([t('Cargo boat'), b.details.registration].filter(Boolean).join(', '))}</small></div>${fleetStatus(b)}</div>
+    <div class="fl-top" style="margin-bottom:14px;"><div><h2>${escapeHtml(b.name)}</h2><small>${escapeHtml([t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat'), b.details.registration].filter(Boolean).join(', '))}</small></div>${fleetStatus(b)}</div>
     ${stopNote(b.stopped, 'Clear the fault or finish the repair to use it again.')}
-    <div class="fl-pair"><button type="button" class="btn btn-primary" data-fl-trip>${t('Open trip')}</button><button type="button" class="btn btn-ghost" data-fl-form="fuel">${t('Log fuel')}</button></div>
+    <div class="fl-pair"><button type="button" class="btn btn-primary" data-fl-trip>${t(b.kind === 'speedboat' ? 'See trips' : 'Open trip')}</button><button type="button" class="btn btn-ghost" data-fl-form="fuel">${t('Log fuel')}</button></div>
     ${attentionList(b.attention.filter(a => a.code !== 'stopped').map(a => ({ boat: b, a })))}
     <div class="fl-card fl-stats" style="margin-top:12px;">
       <div><span>${t('Engine hours')}</span><b>${fleetHours(b.hours)}</b></div>
@@ -297,6 +322,7 @@ function boatScreen(b){
       ${row('fuel', 'Fuel and engine hours', b.lastFuel ? `${t('Last fuel')}: ${fleetNumber(b.lastFuel.litres)} L, ${fleetDate(b.lastFuel.at)}` : t('Not entered'))}
       ${row('faults', 'Faults and repairs', b.openFaults || b.repairs ? tf('{a} faults, {b} repairs open', { a: b.openFaults, b: b.repairs }) : t('Nothing open'))}
       ${row('papers', 'Papers', paper ? fleetAttention(paper).title : papers.length ? t('All in date') : t('Not entered'))}
+      ${state.role === 'owner' && b.kind === 'speedboat' ? `<button type="button" class="fl-line" data-fl-seats><div><b>${t('Edit seats')}</b><small>${b.seats ? countOf(b.seats, '1 seat', '{n} seats') : t('Not entered')}</small></div>${uiIcon('chev', 'chev')}</button>` : ''}
       ${state.role === 'owner' ? `<button type="button" class="fl-line" data-fl-form="details"><div><b>${t('Boat details')}</b><small>${t('Registration, length, engines, service')}</small></div>${uiIcon('chev', 'chev')}</button>` : ''}
     </div>${waitingList()}`;
 }
@@ -364,7 +390,8 @@ function wireFleet(root){
   const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => fn(b)));
   on('[data-fl-view]', b => fleetGo(b.dataset.flView));
   on('[data-fl-open]', b => openFleetBoat(b.dataset.flOpen, b.dataset.flTo));
-  on('[data-fl-trip]', () => { location.hash = 'dashboard'; });
+  on('[data-fl-trip]', () => { location.hash = isSpeedboat() ? 'booking' : 'dashboard'; });
+  on('[data-fl-seats]', () => { booking.show('seats', CURRENT_BOAT_ID); location.hash = 'booking'; });
   on('[data-fl-form]', b => fleetGo(fleet.view, { kind: b.dataset.flForm, faultId: b.dataset.flFault, type: b.dataset.flType }));
   on('[data-fl-edit]', b => { const entry = fleet.entries.find(e => e.id === b.dataset.flEdit); if(entry) fleetGo(fleet.view, { kind: entry.kind, entry }); });
   on('[data-fl-close]', async b => {
@@ -407,10 +434,10 @@ function renderFleetForm(panel){
       + (entry && entry.closedAt ? '' : tick('service', 'This is the regular service', 'Finishing it starts the count to the next service.', d.service) + tick('stops', 'The boat is out of use', 'It can\u2019t leave on a trip until this work is finished.', entry ? d.stops : fault && fault.data.stops)), 'Save'],
     paper: () => [paperType === 'other' ? 'Paper' : PAPER_NAMES[paperType], (paperType === 'other' ? field('name', 'Name of the paper', d.name, 'maxlength="80"') : '') + `<label for="fl-ends">${t('Date it ends')}</label><input type="date" id="fl-ends" value="${value(d.ends)}">
       <div id="fl-photo-box"></div><input type="file" accept="image/*" id="fl-photo" style="display:none;"><div class="fl-stack" style="margin-top:0;">${entry && entry.hasPhoto ? `<button type="button" class="btn btn-ghost" id="fl-photo-see">${t('See the photo')}</button>` : ''}<button type="button" class="btn btn-ghost" id="fl-photo-add">${uiIcon('photo')}${t(entry && entry.hasPhoto ? 'Change photo' : 'Add photo')}</button></div>`, 'Save'],
-    details: () => ['Boat details', field('registration', 'Registration number', det.registration, 'maxlength="40"') + num('length', 'Length, feet', det.length) + num('engines', 'Number of engines', det.engines || 1)
+    details: () => ['Boat details', field('registration', 'Registration number', det.registration, 'maxlength="40"') + num('length', 'Length, feet', det.length) + num('engines', 'Number of engines', det.engines || 1) + (b && b.kind === 'speedboat' ? num('passengers', 'Passengers the boat is registered for', det.passengers) : '')
       + `<h3 style="margin-top:8px;">${t('Regular service')}</h3>` + num('every', 'Service every how many engine hours', det.every) + num('serviceAt', 'Next service at, engine hours', det.serviceAt)
       + `<label for="fl-serviceOn">${t('Or by this date')}</label><input type="date" id="fl-serviceOn" value="${value(det.serviceOn)}">`, 'Save'],
-    boat: () => ['Add a boat', field('name', 'New boat name', '', 'maxlength="80"') + field('contact', 'Boat contact number(s) *', '', 'inputmode="tel"'), 'Add a boat'],
+    boat: () => ['Add a boat', `<label for="fl-kind">${t('Kind of boat')}</label><select id="fl-kind"><option value="speedboat" ${isSpeedboat() ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${isSpeedboat() ? '' : 'selected'}>${t('Cargo boat')}</option></select>` + field('name', 'New boat name', '', 'maxlength="80"') + field('contact', 'Boat contact number(s) *', '', 'inputmode="tel"'), 'Add a boat'],
   };
   const [title, inside, save] = forms[kind]();
   const removable = entry && entry.canEdit;
@@ -455,8 +482,8 @@ function renderFleetForm(panel){
       fault: () => ({ what: text('what'), stops: ticked('stops', d.stops) }),
       repair: () => ({ what: text('what'), workshop: text('workshop'), cost: amount('cost') || null, stops: ticked('stops', d.stops), service: ticked('service', d.service), faultId: entry ? d.faultId : faultId }),
       paper: () => ({ type: paperType, ends: text('ends'), name: text('name') }),
-      details: () => ({ registration: text('registration'), length: amount('length'), engines: amount('engines'), every: amount('every'), serviceAt: amount('serviceAt'), serviceOn: text('serviceOn') }),
-      boat: () => ({ requestedBoatName: text('name'), contactNumber: text('contact') }),
+      details: () => ({ registration: text('registration'), length: amount('length'), engines: amount('engines'), every: amount('every'), serviceAt: amount('serviceAt'), serviceOn: text('serviceOn'), ...(el('passengers') && { passengers: amount('passengers') }) }),
+      boat: () => ({ requestedBoatName: text('name'), contactNumber: text('contact'), kind: text('kind') }),
     }[kind]();
   };
   // The things worth saying at once, without asking the server -- which also
