@@ -1829,15 +1829,15 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=17">
-<script src="/fleet/fleet.js?v=17"></script>
-<script src="/fleet/area.js?v=17"></script>
-<script src="/fleet/staff.js?v=17"></script>
-<script src="/fleet/crew.js?v=17"></script>
-<script src="/fleet/signin.js?v=17"></script>
-<script src="/fleet/booking.js?v=17"></script>
-<script src="/fleet/money.js?v=17"></script>
-<script src="/fleet/public.js?v=17"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=18">
+<script src="/fleet/fleet.js?v=18"></script>
+<script src="/fleet/area.js?v=18"></script>
+<script src="/fleet/staff.js?v=18"></script>
+<script src="/fleet/crew.js?v=18"></script>
+<script src="/fleet/signin.js?v=18"></script>
+<script src="/fleet/booking.js?v=18"></script>
+<script src="/fleet/money.js?v=18"></script>
+<script src="/fleet/public.js?v=18"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -3192,27 +3192,20 @@ function renderInvoicePopupContent(s){
 // Renders the invoice to an image and resolves to a File, or null on
 // failure. Pure background work -- no gesture-gated APIs called here.
 async function prepareInvoiceShareFile(s){
+  if(!_boatNameCache[CURRENT_BOAT_ID]) await getCurrentBoatName();
+  return imageFileOf(() => buildInvoiceImageNode(s), `invoice-${(s.invoiceId||s.id).replace(/[^a-z0-9-]/gi,'')}.png`);
+}
+// A picture of what `build` puts on the page (it is taken off again), or null.
+async function imageFileOf(build, filename){
   try{ await loadScriptOnce('https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'); }
   catch(e){ console.error('html2canvas failed to load', e); return null; }
   if(typeof html2canvas === 'undefined') return null;
-  if(!_boatNameCache[CURRENT_BOAT_ID]) await getCurrentBoatName();
-  const node = buildInvoiceImageNode(s);
+  const node = build();
   let canvas;
-  try{
-    canvas = await html2canvas(node, { scale: 2, backgroundColor: '#ffffff' });
-  } catch(e){
-    node.remove();
-    console.error('invoice image generation failed', e);
-    return null;
-  }
-  node.remove();
-  return new Promise(resolve => {
-    canvas.toBlob(blob => {
-      if(!blob){ resolve(null); return; }
-      const filename = `invoice-${(s.invoiceId||s.id).replace(/[^a-z0-9-]/gi,'')}.png`;
-      resolve(new File([blob], filename, { type: 'image/png' }));
-    }, 'image/png');
-  });
+  try{ canvas = await html2canvas(node, { scale: 2, backgroundColor: '#ffffff' }); }
+  catch(e){ console.error('image generation failed', e); return null; }
+  finally{ node.remove(); }
+  return new Promise(resolve => canvas.toBlob(blob => resolve(blob && new File([blob], filename, { type: 'image/png' })), 'image/png'));
 }
 
 // Called synchronously (or as close to it as possible) from inside a real

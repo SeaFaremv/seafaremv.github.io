@@ -100,7 +100,24 @@ button.fl-line{ cursor:pointer; }
 .list-table table{ width:100%;border-collapse:collapse;font-size:calc(13.5px * var(--en-scale)); }
 .list-table th{ text-align:start;color:var(--ink-soft); }
 .list-table th,.list-table td{ padding:7px 6px;border-bottom:1px solid var(--line);overflow-wrap:anywhere; }
+/* The payslip: paper, also when the app is dark */
+.payslip{ background:#fff;color:#0f1b2a;border:1px solid var(--line);border-radius:12px;padding:20px 18px;margin-bottom:14px;font-size:14px;line-height:1.4; }
+.payslip-top{ display:flex;justify-content:space-between;gap:14px;padding-bottom:14px;border-bottom:2px solid #0b5cb5; }
+.payslip-top h3{ margin:0;font-size:20px;font-weight:500;color:#0b5cb5; }
+.payslip-top span{ color:#4d5f73; }
+.payslip-top b{ font-weight:500;text-align:end;min-width:0;overflow-wrap:anywhere; }
+.payslip dl{ margin:14px 0 0; }
+.payslip dl div{ display:flex;justify-content:space-between;gap:14px;padding:5px 0; }
+.payslip dt{ color:#4d5f73; }
+.payslip dd{ margin:0;text-align:end;min-width:0;overflow-wrap:anywhere; }
+.payslip-rows{ border-top:1px solid #d5dee8;padding-top:9px; }
+.payslip dl .sum{ border-top:1px solid #d5dee8;margin-top:6px;padding-top:11px;font-size:16px;font-weight:500; }
+.payslip .sum dt{ color:inherit; }
+.payslip-sign{ display:flex;gap:18px;margin-top:62px; }
+.payslip-sign span{ flex:1;border-top:1px solid #8494a6;padding-top:6px;color:#4d5f73;font-size:12.5px; }
+.payslip-picture{ position:absolute;left:-9999px;top:0;width:420px;margin:0;border:0;border-radius:0;padding:28px 26px; }
 @media print{
+  body.printing-list .payslip{ border:0; }
   body.printing-list #panel,body.printing-list #panel *{ visibility:visible; }
   body.printing-list .no-print{ display:none; }
   body.printing-list #panel{ position:absolute;inset:0 0 auto 0;overflow:visible;height:auto; }

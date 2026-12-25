@@ -16,8 +16,8 @@ const hoursWord = n => tf('{n} hours', { n: fleetNumber(n) });
 
 const staff = createArea({
   tab: 'people',
-  source: (view, arg) => view === 'week' ? staffPath(`?from=${arg}`) : view === 'pay' ? staffPath(`/pay/${arg}`) : view === 'slip' ? staffPath(`/pay/${arg.split('|')[0]}`) : staffPath(),
-  screens: { '': staffHome, person: personScreen, setup: personSettings, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen },
+  source: (view, arg) => view === 'week' ? staffPath(`?from=${arg}`) : view === 'pay' ? staffPath(`/pay/${arg}`) : ['slip', 'payslip'].includes(view) ? staffPath(`/pay/${arg.split('|')[0]}`) : staffPath(),
+  screens: { '': staffHome, person: personScreen, setup: personSettings, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen, payslip: payslipScreen },
   on: {
     add: () => staff.openForm(personForm()),
     allow: async (arg, b) => {
@@ -59,6 +59,21 @@ const staff = createArea({
       if(await staff.ask('Mark this salary as not paid?', p.name)) staff.act('PUT', staffPath(`/pay/${m}/${id}`), { ...p.extra, paid: false }, { button: b });
     },
     extra: arg => { const [m, id] = arg.split('|'); staff.openForm(extraForm(m, staff.get(staffPath(`/pay/${m}`)).people.find(x => x.id === id))); },
+    printslip: () => {
+      const title = document.title;
+      document.title = payslip.name; // the name of the PDF
+      document.body.classList.add('printing-list'); window.print(); document.body.classList.remove('printing-list');
+      document.title = title;
+    },
+    shareslip: async (_, b) => {
+      // iOS opens the share sheet only straight from the tap, so the picture is
+      // made as soon as the payslip is shown.
+      if(!payslip.file){ const word = b.textContent; b.disabled = true; b.textContent = t('Preparing\u2026'); await payslip.making; b.disabled = false; b.textContent = word; }
+      const { file } = payslip;
+      if(!file){ alert(t('The picture could not be made. Check your connection, or use Print.')); makePayslipPicture(); return; }
+      if(navigator.canShare && navigator.canShare({ files: [file] })){ navigator.share({ files: [file] }).catch(e => { if(e.name !== 'AbortError') downloadFile(file); }); return; }
+      downloadFile(file);
+    },
     mine: () => { location.hash = 'work'; },
     more: () => { state.settingsTab = 'menu'; location.hash = 'settings'; },
   },
@@ -99,7 +114,7 @@ function allowCard(data, p){
   const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
   const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${k === 'pay' && !p.allow.cargo ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
   if(state.role !== 'owner') return speed ? `${title}${sfList([row('board')])}` : '';
-  if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices and the owner\u2019s account. They see salaries but can\u2019t change them.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
+  if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices and the owner\u2019s account. They see salaries and can make payslips, but can\u2019t change them.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
   return `${title}${sfList([...(speed ? ['sell', 'board', 'sail'] : []), 'cargo', 'pay', 'fuel'].map(row))}
     <p class="fl-hint" style="margin:-4px 2px 14px;">${esc(`${boat ? tf('They see only {boat}.', { boat: boat.name }) : t('They can\u2019t sign in until you choose their boat.')} ${t('Everyone can report a fault and see their own work.')}`)}</p>`;
 }
@@ -218,8 +233,47 @@ function slipScreen(data, arg){
   return `${back}<div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(monthName(m))}</small></div>${p.paidAt ? fleetPill('delivered', t('Paid')) : fleetPill('pending', t('Not paid'))}</div>
     ${sfSums(slipRows(p.slip, count, p.paidAt ? p.slip.trips : extra.trips))}
     ${extra.note ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc(extra.note)}</p>` : ''}
+    <div class="fl-stack" style="margin-bottom:10px;">${sfBtn(t('Make the payslip'), arGo('payslip', arg), state.role === 'owner' ? '' : 'btn-primary btn-lg')}</div>
     ${state.role === 'owner' ? `<div class="fl-stack">${p.paidAt ? sfBtn(t('Mark as not paid'), arDo('unpaid', arg)) : sfBtn(t('Mark as paid'), arDo('paid', arg), 'btn-primary btn-lg') + sfBtn(t('Trips, allowance and advance'), arDo('extra', arg))}</div>` : ''}
     <p class="fl-hint" style="margin:0 2px;">${t('Extra hours count 1.25 times, on Fridays and holidays 1.5 times. A day missed takes off one thirtieth.')}</p>`;
+}
+
+/* ---------------- The payslip ----------------
+   A page to print, save as a PDF or send as a picture. The owner and managers
+   make it; it changes nothing. Always dark on white, like paper. */
+const payslip = { name: '', html: '', file: null, making: null };
+function payslipScreen(data, arg){
+  const [m, id] = arg.split('|'), p = data.people.find(x => x.id === id), back = sfBack(arGo('slip', arg), t('Back'));
+  if(!p || !p.slip) return `${back}${sfEmpty(t('No salary entered yet'))}`;
+  const boats = (staff.get(staffPath()) || { boats: [] }).boats, boat = (boats.find(b => b.id === p.boatId) || {}).name || _boatNameCache[CURRENT_BOAT_ID] || '';
+  const count = p.paidAt ? p.slip.count : p.count, trips = p.paidAt ? p.slip.trips : (p.extra || {}).trips;
+  const html = `<div class="payslip-top"><div><h3>${t('Payslip')}</h3><span>${esc(monthName(m))}</span></div><b>${esc(boat)}</b></div>
+    <dl><div><dt>${t('Name')}</dt><dd>${esc(p.name)}</dd></div><div><dt>${t('Job')}</dt><dd>${esc(t(JOB_NAMES[p.job]))}</dd></div><div><dt>${t('Salary')}</dt><dd>${p.paidAt ? esc(tf('Paid on {date}', { date: fmtDMY(fleetDay(p.paidAt)) })) : t('Not paid yet')}</dd></div></dl>
+    <dl class="payslip-rows">${slipRows(p.slip, count, trips).filter(Boolean).map(([a, b, sum]) => `<div${sum ? ' class="sum"' : ''}><dt>${esc(a)}</dt><dd>${esc(b)}</dd></div>`).join('')}</dl>
+    <div class="payslip-sign"><span>${t('For the boat')}</span><span>${t('Received by')}</span></div>`;
+  if(html !== payslip.html){
+    Object.assign(payslip, { html, name: `${t('Payslip')} ${p.name} ${monthName(m)}` });
+    makePayslipPicture();
+  }
+  return `<div class="no-print">${back}</div><div class="payslip">${html}</div>
+    <div class="fl-stack no-print">${sfBtn(t('Send the payslip'), arDo('shareslip'), 'btn-primary btn-lg')}${sfBtn(t('Print or save as PDF'), arDo('printslip'))}</div>
+    ${p.paidAt ? '' : `<p class="fl-hint no-print" style="margin:0 2px;">${t('This salary is not marked as paid, so the amount can still change.')}</p>`}`;
+}
+function makePayslipPicture(){
+  const { html, name } = payslip;
+  payslip.file = null;
+  payslip.making = imageFileOf(() => {
+    const box = document.createElement('div');
+    box.className = 'payslip payslip-picture'; box.innerHTML = html; box.setAttribute('aria-hidden', 'true');
+    return document.body.appendChild(box);
+  }, `${name.replace(/[^\p{L}\p{N}]+/gu, '-')}.png`).then(file => { if(payslip.html === html) payslip.file = file; });
+}
+function downloadFile(file){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  showToast(t('Saved to your downloads'));
 }
 
 /* ---------------- Forms ---------------- */
