@@ -15,7 +15,7 @@ const hoursWord = n => tf('{n} hours', { n: fleetNumber(n) });
 const staff = createArea({
   tab: 'people',
   source: (view, arg) => view === 'week' ? staffPath(`?from=${arg}`) : view === 'pay' ? staffPath(`/pay/${arg}`) : view === 'slip' ? staffPath(`/pay/${arg.split('|')[0]}`) : staffPath(),
-  screens: { '': staffHome, person: personScreen, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen },
+  screens: { '': staffHome, person: personScreen, setup: personSettings, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen },
   on: {
     add: () => staff.openForm(personForm()),
     allow: async (arg, b) => {
@@ -27,12 +27,12 @@ const staff = createArea({
       const p = staffPerson(id);
       if(!(await staff.ask('Give a new PIN?', `${p.name}. ${t('A PIN they have now stops working, and their phone is signed out.')}`))) return;
       const r = await staff.act('POST', staffPath(`/people/${id}/pin`), {}, { button: b, say: '' });
-      if(r) await askChoice(tf('PIN for {name}: {pin}', { name: p.name, pin: r.pin }), t('It is shown only now. They open the staff link, choose \u201cI got a PIN from the boat owner\u201d and enter it.'), [{ label: t('Send the PIN'), value: true, main: true }])
-        .then(go => { if(go) shareText(`${tf('{name}, sign in to SeaFare as staff of {boat}.', { name: p.name, boat: boatNameOf(staff.get(staffPath()), r.boatId) })}\nPIN: ${r.pin}\n${siteLink(`staff/${r.boatId}`)}`); });
+      if(r) await askChoice(tf('PIN for {name}: {pin}', { name: p.name, pin: r.pin }), t(p.signIn === 'manager' ? 'It is shown only now. They open the manager link and enter it.' : 'It is shown only now. They open the staff link, choose \u201cI got a PIN from the boat owner\u201d and enter it.'), [{ label: t('Send the PIN'), value: true, main: true }])
+        .then(go => { if(go) shareText(`${tf(p.signIn === 'manager' ? '{name}, sign in to SeaFare as manager of {boat}.' : '{name}, sign in to SeaFare as staff of {boat}.', { name: p.name, boat: boatNameOf(staff.get(staffPath()), r.boatId) })}\nPIN: ${r.pin}\n${siteLink(`${p.signIn === 'manager' ? 'manager' : 'staff'}/${r.boatId}`)}`); });
     },
     settings: () => { state.settingsTab = 'staff'; location.hash = 'settings'; },
     sendlink: id => { const p = staffPerson(id); shareText(`${tf('{name}, sign in to SeaFare as staff of {boat} with your mobile number {n}:', { name: p.name, boat: boatNameOf(staff.get(staffPath()), p.boatId), n: p.mobile })}\n${staffLink(p)}`); },
-    copylink: id => copyText(staffLink(staffPerson(id))),
+    copylink: id => { const p = staffPerson(id); copyText(p.signIn === 'manager' ? managerLink(p) : staffLink(p)); },
     edit: id => staff.openForm(personForm(staffPerson(id))),
     terms: id => staff.openForm(termsForm(staffPerson(id))),
     everyone: (_, b) => staff.act('POST', staffPath('/at-work'), {}, { button: b }),
@@ -63,10 +63,12 @@ const staff = createArea({
   },
 });
 function staffPerson(id){ const d = staff.get(staffPath()) || staff.get(staff.paths()[0]); return d.people.find(p => p.id === id); }
+const managerLink = p => siteLink(`manager/${p.boatId}`);
 const staffLink = p => siteLink(`staff/${p.boatId}`);
 // The link for one person, or what is missing before they can sign in.
 function signInCard(p){
-  if(!p.canEdit || p.signIn === 'manager') return '';
+  if(!p.canEdit) return '';
+  if(p.signIn === 'manager') return `${sfGroup(t('Sign-in link'))}<div class="fl-card"><b class="sf-link">${esc(managerLink(p))}</b><p class="fl-hint" style="margin:4px 0 12px;">${t('Managers sign in with their PIN.')}</p><div class="fl-pair" style="margin:0;">${sfBtn(t('New PIN'), arDo('pin', p.id))}${sfBtn(t('Copy'), arDo('copylink', p.id))}</div></div>`;
   const missing = !p.mobile ? 'Add their mobile number first.' : !p.boatId ? 'Choose their boat first.' : '';
   return `${sfGroup(t('Sign-in link'))}<div class="fl-card">${missing ? `<p class="sub" style="margin:0 0 12px;">${t(missing)}</p>${sfBtn(t('Name, job and boat'), `${arDo('edit', p.id)} style="width:100%;"`)}`
     : `<b class="sf-link">${esc(staffLink(p))}</b><p class="fl-hint" style="margin:4px 0 12px;">${esc(tf('They sign in with {n}. The first time, a code goes to that number.', { n: p.mobile }))}</p><div class="fl-pair" style="margin:0;">${sfBtn(t('Send the link'), arDo('sendlink', p.id), 'btn-primary')}${sfBtn(t('Copy'), arDo('copylink', p.id))}</div>`}
@@ -111,17 +113,21 @@ async function staffListIn(box){
   try{ const data = await fleetGet(staffPath()); if(box.isConnected) draw(data); }
   catch(e){ console.error('staff list failed', e); if(box.isConnected && !known) box.innerHTML = `<div class="empty">${t(fleetFailure(e))}</div>`; }
 }
-let cameFromSettings = false;
+let cameFromSettings = false, justAdded = false;
 async function openStaffPerson(id){
   if(!id && !staff.get(staffPath())){ staff.show(''); await staff.refresh(); if(!staff.get(staffPath())){ alert(t(staff.failed)); return; } }
-  staff.show(id ? 'person' : '', id || null); staff.stale();
+  staff.show(id ? 'setup' : '', id || null); staff.stale();
   cameFromSettings = true;
   if(!id) staff.form = personForm();
   location.hash = 'people';
 }
-const personBack = () => cameFromSettings ? sfBack(arDo('settings'), t('Staff settings')) : sfBack(arGo(''), t('Staff'));
+// A person's settings and their days are two pages; the one opened first leads back.
+const personBack = id => cameFromSettings ? sfBack(arGo('setup', id), t('Settings')) : sfBack(arGo(''), t('Staff'));
+const setupBackOf = id => cameFromSettings ? sfBack(arDo('settings'), t('Staff settings')) : justAdded ? sfBack(arGo(''), t('Staff')) : sfBack(arGo('person', id), t('Back'));
+const staffFromSettings = () => cameFromSettings && (!!staff.view || !!staff.form);
+
 function staffHome(data){
-  cameFromSettings = false;
+  cameFromSettings = justAdded = false;
   const { people } = data, here = people.filter(p => p.now === 'work').length, waiting = data.leave.filter(l => l.status === 'waiting');
   const due = people.flatMap(p => p.papers.filter(x => x.due).map(x => ({ p, x }))), pending = ((state.settings || {}).pendingStaff || []).length;
   const line = p => sfLine(p.name, [t(JOB_NAMES[p.job]), data.boats.length > 1 || !p.boatId ? boatOf(data, p) : ''].filter(Boolean).join(', '), dayPill(p.now), arGo('person', p.id));
@@ -142,22 +148,33 @@ function staffHome(data){
 const crewPaperName = x => x.type === 'other' ? x.name : t(CREW_PAPERS[x.type]);
 function personScreen(data, id){
   const p = data.people.find(x => x.id === id);
-  if(!p) return `${personBack()}${sfEmpty(t('This person is no longer on the list.'))}`;
+  if(!p) return `${cameFromSettings ? sfBack(arDo('settings'), t('Staff settings')) : personBack(id)}${sfEmpty(t('This person is no longer on the list.'))}`;
   const leave = data.leave.filter(l => l.personId === id), today = data.days.find(d => d.personId === id && d.day === data.today);
-  const terms = p.pay && [p.pay.basic ? tf('{n} a month', { n: fmtMoney(p.pay.basic) }) : '', p.pay.rate ? tf('{n} a trip', { n: fmtMoney(p.pay.rate) }) : ''].filter(Boolean).join(', ');
-  return `${personBack()}
+  return `${personBack(id)}
     <div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(`${t(JOB_NAMES[p.job])}, ${boatOf(data, p)}`)}</small>${p.mobile ? `<small>${telLink(p.mobile)}</small>` : ''}</div>${dayPill(p.now)}</div>
     ${p.canEdit ? `<div class="fl-pair">${sfBtn(t('Enter today'), arDo('day', `${id}|${data.today}`), 'btn-primary')}${sfBtn(t('Give leave'), arDo('giveleave', id))}</div>` : ''}
     ${today && (today.overtime || today.holiday) ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc([today.overtime ? `${t('Extra hours')}: ${fleetNumber(today.overtime)}` : '', today.holiday ? `${t('Friday or holiday hours')}: ${fleetNumber(today.holiday)}` : ''].filter(Boolean).join(', '))}</p>` : ''}
     ${leave.some(l => l.status === 'waiting') ? leave.filter(l => l.status === 'waiting').map(l => p.canEdit ? leaveRequest(data, l) : '').join('') : ''}
     ${leave.some(l => l.status === 'approved') ? sfGroup(t('Leave')) + sfList(leave.filter(l => l.status === 'approved').map(l => sfLine(t(LEAVE_NAMES[l.kind]), leaveDays(l), '', p.canEdit ? arDo('dropleave', l.id) : ''))) : ''}
-    ${allowCard(data, p)}
-    ${signInCard(p)}
     ${sfGroup(t('Papers'))}${sfList(p.papers.map(x => sfLine(crewPaperName(x), tf('Ends {date}', { date: fmtDMY(x.ends) }), x.ends < data.today ? fleetPill('bad', t('Ended')) : x.due ? fleetPill('pending', t('Soon')) : fleetPill('delivered', t('In date')), p.canEdit ? arDo('paper', `${id}|${x.id}`) : '')))}
     ${p.canEdit ? sfBtn(t('Add a paper'), `${arDo('paper', `${id}|`)} style="width:100%;margin-bottom:18px;"`) : ''}
     ${sfList([
+      p.canEdit && !cameFromSettings ? sfLine(t('Settings'), t('What they can use, sign-in, name, job and boat'), '', arGo('setup', id)) : '',
+    ].filter(Boolean))}`;
+}
+// Everything that is set for one person, on one page.
+function personSettings(data, id){
+  const p = data.people.find(x => x.id === id);
+  if(!p) return `${sfBack(arDo('settings'), t('Staff settings'))}${sfEmpty(t('This person is no longer on the list.'))}`;
+  const terms = p.pay && [p.pay.basic ? tf('{n} a month', { n: fmtMoney(p.pay.basic) }) : '', p.pay.rate ? tf('{n} a trip', { n: fmtMoney(p.pay.rate) }) : ''].filter(Boolean).join(', ');
+  return `${setupBackOf(id)}
+    <div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(`${t(p.signIn === 'manager' ? 'Manager' : JOB_NAMES[p.job])}, ${boatOf(data, p)}`)}</small>${p.mobile ? `<small>${telLink(p.mobile)}</small>` : ''}</div>${p.signIn ? '' : fleetPill('loaded', t('Not signed in yet'))}</div>
+    ${p.canEdit ? allowCard(data, p) : ''}
+    ${signInCard(p)}
+    ${sfGroup(t('Details'))}${sfList([
+      p.canEdit ? sfLine(t('Name, job and boat'), t('Change these, or remove the person'), '', arDo('edit', id)) : '',
       state.role === 'owner' ? sfLine(t('Salary'), terms || t('Not entered'), '', arDo('terms', id)) : '',
-      p.canEdit ? sfLine(t('Name, job and boat'), p.signIn ? t('Signs in to the app') : t('Has no sign-in to the app'), '', arDo('edit', id)) : '',
+      sfLine(t('Days, leave and papers'), p.now ? `${t('Today')}: ${t(DAY_NAMES[p.now])}` : t('Today is not entered'), '', arGo('person', id)),
     ].filter(Boolean))}`;
 }
 function weekScreen(data, from){
@@ -184,7 +201,7 @@ function payScreen(data, m){
   return `${sfBack(arGo(''), t('Staff'))}<h2>${t('Salaries')}</h2>${sfStepper(monthName(m), arGo('pay', monthPlus(m, -1)), arGo('pay', monthPlus(m, 1)))}
     ${sfSums([[t('Total'), fmtMoney(total)], [t('Still to pay'), fmtMoney(left)]])}
     ${sfList(data.people.map(p => p.slip ? sfLine(p.name, fmtMoney(p.slip.net), p.paidAt ? fleetPill('delivered', t('Paid')) : fleetPill('pending', t('Not paid')), arGo('slip', `${m}|${p.id}`))
-      : sfLine(p.name, t('No salary entered yet'), fleetPill('loaded', t('Add')), arGo('person', p.id)))) || sfEmpty(t('Nobody is on the list yet.'))}`;
+      : sfLine(p.name, t('No salary entered yet'), fleetPill('loaded', t('Add')), arGo('setup', p.id)))) || sfEmpty(t('Nobody is on the list yet.'))}`;
 }
 function slipRows(s, count, trips){
   return [
@@ -217,8 +234,8 @@ function personForm(p, boatId){
     ],
     check: v => v.name ? '' : 'Enter the name.',
     submit: v => sfSend(p ? 'PUT' : 'POST', staffPath(p ? `/people/${id}` : '/people'), { ...v, id }),
-    done: () => { showToast(t('Saved')); staff.go('person', id); },
-    ...(p && { remove: { label: 'Remove from staff', ask: 'Remove this person?', more: p.signIn ? 'Their sign-in to the app stops working too.' : '', path: staffPath(`/people/${id}`), done: () => { staff.go(''); refreshSettings(); } } }),
+    done: () => { showToast(t('Saved')); if(!p) justAdded = true; staff.go('setup', id); },
+    ...(p && { remove: { label: 'Remove from staff', ask: 'Remove this person?', more: p.signIn ? 'Their sign-in to the app stops working too.' : '', path: staffPath(`/people/${id}`), done: () => { refreshSettings(); if(!cameFromSettings){ staff.go(''); return; } staff.show(''); staff.stale(); navigateToSettingsSubtab('staff'); } } }),
   };
 }
 // Removing somebody also takes them off the boat's sign-in list.

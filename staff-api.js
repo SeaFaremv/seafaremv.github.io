@@ -308,11 +308,22 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       await sql`UPDATE staff_people SET allow = COALESCE(allow, '{}'::jsonb) || ${JSON.stringify(change)}::jsonb WHERE id = ${p.id}`;
       res.json({ ok:true });
     }));
+    const newPin = others => {
+      let pin;
+      do pin = String(crypto.randomInt(1000, 10000)); while(others.some(u => u.pin && verifySecret(pin, u.pin)));
+      return pin;
+    };
     // A new PIN to hand over. It is shown this once and kept only as a hash.
     app.post('/api/staff/:boatId/people/:personId/pin', requireBoat(...LEADS), answer(async (req, res) => {
       const p = await find(req.session, req.boatId, req.params.personId);
       if(!p) return no(res, 404, NOT_HERE);
-      if(p.loginRole === 'manager') return no(res, 400, 'Something went wrong. Try again.');
+      if(p.loginRole === 'manager'){ // only the owner gets here (see mayChange)
+        const all = await logins.all(p.loginBoat, 'managerUsers'), pin = newPin(all.filter(u => access.userKey(u) !== p.loginKey));
+        if(!all.some(u => access.userKey(u) === p.loginKey)) return no(res, 404, NOT_HERE);
+        await logins.setPin(p.loginBoat, 'managerUsers', p.loginKey, hashSecret(pin));
+        await auth.endPeopleSessions(p.loginBoat, 'manager', [p.loginKey]);
+        return res.json({ ok:true, pin, boatId: p.loginBoat });
+      }
       const here = p.loginKey ? await logins.all(p.loginBoat) : [], user = here.find(u => access.userKey(u) === p.loginKey), boat = p.boatId || (user && p.loginBoat);
       if(!boat) return no(res, 409, 'Choose their boat first.');
       if(!(user && user.pin)){
@@ -323,8 +334,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       const moved = !user || p.loginBoat !== boat, full = moved && await logins.full(boat), key = user ? p.loginKey : p.id;
       if(full) return no(res, 409, full);
       const others = (await logins.all(boat)).filter(u => u.pin && !u.phone && access.userKey(u) !== key);
-      let pin;
-      do pin = String(crypto.randomInt(1000, 10000)); while(others.some(u => verifySecret(pin, u.pin)));
+      const pin = newPin(others);
       await sql.transaction([
         logins.put(boat, key, { ...user, id: key, name: p.name, mobile: p.mobile, status: 'approved', pin: hashSecret(pin), phone: false }),
         ...(user && moved ? [logins.drop(p.loginBoat, 'staffUsers', key)] : []),

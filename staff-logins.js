@@ -15,8 +15,14 @@ module.exports = function createLogins(sql){
         SELECT jsonb_agg(u) FROM jsonb_array_elements(value->${list}::text) AS u
         WHERE COALESCE(NULLIF(u->>'id', ''), NULLIF(u->>'username', ''), u->>'name') IS DISTINCT FROM ${key}::text), '[]'::jsonb))
       WHERE boat_id = ${boatId} AND key = 'settings' AND jsonb_typeof(value->${list}::text) = 'array'`,
-    async all(boatId){
-      const rows = await sql`SELECT value->'staffUsers' AS list FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
+    // A new PIN for somebody on one of the lists (staffUsers or managerUsers).
+    setPin: (boatId, list, key, pin) => sql`
+      UPDATE app_data SET updated_at = clock_timestamp(), value = jsonb_set(value, ${`{${list}}`}::text[], (
+        SELECT jsonb_agg(CASE WHEN COALESCE(NULLIF(u->>'id', ''), NULLIF(u->>'username', ''), u->>'name') = ${key}::text THEN u || jsonb_build_object('pin', ${pin}::text) ELSE u END)
+        FROM jsonb_array_elements(value->${list}::text) AS u))
+      WHERE boat_id = ${boatId} AND key = 'settings' AND jsonb_typeof(value->${list}::text) = 'array' AND jsonb_array_length(value->${list}::text) > 0`,
+    async all(boatId, name = 'staffUsers'){
+      const rows = await sql`SELECT value->${name}::text AS list FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
       return rows.length && Array.isArray(rows[0].list) ? rows[0].list : [];
     },
     // Why nobody more can be added to this boat, or ''.

@@ -3707,7 +3707,7 @@ function renderTabs(){
   el.style.display = state.tab === 'start' ? 'none' : 'flex';
   const waitingStaff = (state.settings.pendingStaff || []).length;
   // Invoices is reached from More, so More stays lit while it's open.
-  const current = all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'dashboard' ? 'shipments' : 'settings';
+  const current = state.tab === 'people' && window.staffFromSettings?.() ? 'settings' : all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'dashboard' ? 'shipments' : 'settings';
   el.innerHTML = all.filter(x => !x.hidden).map(x => `<button type="button" class="${x.id === current ? 'active' : ''}"${x.id === current ? ' aria-current="page"' : ''} data-tab="${x.id}">${uiIcon(x.icon)}<span>${x.label}</span>${x.id === 'settings' && waitingStaff ? `<span class="badge">${waitingStaff}</span>` : ''}</button>`).join('');
   el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.tab;
@@ -7300,41 +7300,25 @@ function renderStaffManagement(){
   const justSetPins = {}; // id -> plaintext pin, this screen-open only
 
   body.innerHTML = `
-    <p class="sub" style="margin-bottom:12px;">${t("Tap a person to choose what they can use, send their link or give a new PIN.")}</p>
+    <p class="sub" style="margin-bottom:12px;">${t("Tap a person to open their settings.")}</p>
+    <div class="settings-block"${(state.settings.pendingStaff || []).length ? '' : ' hidden'}>
+      <h3>${t("Pending Access Requests")}</h3>
+      <div id="pending-list"></div>
+    </div>
     <div id="staff-list"></div>
     ${(state.settings.planLimitsEnabled && (state.settings.staffUsers||[]).length >= (state.settings.isPro ? 10 : 2)) ? `
       <div class="note" style="margin-bottom:10px;">${state.settings.isPro ? t('You\u2019ve reached the 10-staff limit for this boat on the Pro plan.') : t('You\u2019ve reached the 2-staff limit on the Free plan. Upgrade to Pro for up to 10 per boat.')}</div>
       ${!state.settings.isPro ? `<button class="btn btn-amber" id="staff-section-upgrade-btn" style="width:100%;margin-bottom:10px;">${t('Upgrade to Pro')}</button>` : ''}
     ` : ''}
-    <button type="button" class="btn btn-primary" id="staff-add-btn" style="width:100%;margin-bottom:22px;">${t('Add a person')}</button>
-
-    <div class="settings-block"${(state.settings.pendingStaff || []).length ? '' : ' hidden'}>
-      <h3>${t("Pending Access Requests")}</h3>
-      ${isFirstDaySinceSignup() ? `<p class="sub" style="margin-bottom:14px;">${t("Anyone with the staff link can request access on their own. They can't sign in until you approve them here and share the generated PIN.")}</p>` : ''}
-      <div id="pending-list"></div>
+    <div class="fl-stack" style="margin:0 0 18px;">
+      <button type="button" class="btn btn-primary" id="staff-add-btn">${t('Add a person')}</button>
+      ${isManager ? '' : `<button type="button" class="btn btn-ghost" id="open-manager-invite-btn">${t('Add Manager')}</button>`}
     </div>
-
-    <div class="settings-block">
-      <h3>${t("Staff Links")}</h3>
-      <div class="url-box"><div><div class="tag-label">Staff sign-in / request-access link</div><div class="u">${escapeHtml(staffUrl)}</div></div></div>
-      <div class="url-box"><div><div class="tag-label">Staff \u2014 for Add to Home Screen</div><div class="u">${escapeHtml(baseUrl() + 'staff/')}</div></div></div>
-      <div class="note">${t("Share the sign-in link with staff. Use the \"Add to Home Screen\" link specifically when saving an icon on a phone — iOS doesn't reliably remember the # link for that.")}</div>
-    </div>
-
-    ${!isManager ? `
-    <div class="settings-block">
-      <h3>${t("Manager Access")}</h3>
-      ${isFirstDaySinceSignup() ? `<p class="sub" style="margin-bottom:14px;">${t("Give someone full run of this boat \u2014 Dashboard, Trips, Invoices, Reports, and Settings (Staff & Trip Settings only) \u2014 without letting them see or edit your account details or item prices. Only you can add or remove managers.")}</p>` : ''}
-      <div id="manager-list"></div>
-      <button class="btn btn-primary" id="open-manager-invite-btn" style="margin-top:10px;">${t("+ Add Manager")}</button>
-    </div>
-
-    <div class="settings-block">
-      <h3>${t("Manager Links")}</h3>
-      <div class="url-box"><div><div class="tag-label">Manager sign-in link</div><div class="u">${escapeHtml(managerUrl)}</div></div></div>
-      <div class="note">${t("Share this only with people you've personally added as a manager below — it's not a self-request link.")}</div>
-    </div>
-    ` : ''}
+    <details class="sf-details"><summary>${t('Sign-in links')}</summary>
+      <div class="url-box"><div><div class="tag-label">${t('Staff, to sign in or ask for access')}</div><div class="u">${escapeHtml(staffUrl)}</div></div></div>
+      <div class="url-box"><div><div class="tag-label">${t('Staff, to add to the Home Screen')}</div><div class="u">${escapeHtml(baseUrl() + 'staff/')}</div></div></div>
+      ${isManager ? '' : `<div class="url-box"><div><div class="tag-label">${t('Managers, to sign in')}</div><div class="u">${escapeHtml(managerUrl)}</div></div></div>`}
+    </details>
   `;
 
   const renderPendingList = () => {
@@ -7412,67 +7396,6 @@ function renderStaffManagement(){
 
   document.getElementById('staff-section-upgrade-btn')?.addEventListener('click', () => openProFeatureRequiredPopup(t('Adding more than 2 staff is a Pro feature. Upgrade to Pro to add up to 10 staff per boat.')));
   if(!isManager){
-    const renderManagerList = () => {
-      const list = state.settings.managerUsers || [];
-      const el = document.getElementById('manager-list');
-      if(!list.length){ el.innerHTML = `<div class="staff-empty">No managers yet. Add one above to hand off day-to-day running of this boat.</div>`; return; }
-      el.innerHTML = `
-        <div style="display:flex;flex-direction:column;gap:8px;">
-          ${list.map((u,idx) => `
-            <div class="staff-row">
-              <div class="staff-row-info">
-                <span class="sname">${escapeHtml(u.name)}</span>
-                <span class="tag-meta">${u.username ? escapeHtml(u.username) : (u.email||'\u2014')}</span>
-                <span class="status-pill status-delivered">${t("Manager")}</span>
-              </div>
-              <div class="staff-row-actions">
-                ${justSetPins[u.id] ? `<button class="btn btn-primary" data-manager-share="${idx}">${t("Share")}</button>` : ''}
-                <button class="btn btn-ghost" data-manager-reset="${idx}">${t("Reset PIN")}</button>
-                <button class="btn btn-danger" data-manager-del="${idx}">${t("Remove")}</button>
-              </div>
-            </div>
-          `).join('')}
-        </div>
-      `;
-      el.querySelectorAll('[data-manager-share]').forEach(b => b.addEventListener('click', () => {
-        const idx = parseInt(b.dataset.managerShare,10);
-        const u = list[idx];
-        if(u && justSetPins[u.id]) openStaffSharePanel(u.name, justSetPins[u.id], managerUrl, u.username);
-      }));
-      el.querySelectorAll('[data-manager-reset]').forEach(b => b.addEventListener('click', async () => {
-        const idx = parseInt(b.dataset.managerReset,10);
-        const target = list[idx];
-        if(!target) return;
-        b.disabled = true;
-        let newPin = '';
-        await withFreshSettings(fresh => {
-          const managers = fresh.managerUsers || (fresh.managerUsers = []);
-          const pos = managers.findIndex(u => u.id === target.id);
-          if(pos === -1) return;
-          const recentlyUsed = new Set(Object.values(justSetPins));
-          do { newPin = String(Math.floor(1000 + Math.random()*9000)); } while(recentlyUsed.has(newPin));
-          managers[pos] = { ...managers[pos], pin: newPin };
-        });
-        if(newPin) justSetPins[target.id] = newPin;
-        renderManagerList();
-        if(newPin) openStaffSharePanel(target.name, newPin, managerUrl, target.username);
-      }));
-      el.querySelectorAll('[data-manager-del]').forEach(b => b.addEventListener('click', async () => {
-        const idx = parseInt(b.dataset.managerDel,10);
-        b.disabled = true;
-        await withFreshSettings(fresh => {
-          const list = fresh.managerUsers || (fresh.managerUsers = []);
-          const target = (state.settings.managerUsers || [])[idx];
-          if(target){
-            const pos = list.findIndex(u => u.id === target.id);
-            if(pos > -1) list.splice(pos, 1);
-          }
-        });
-        renderManagerList();
-      }));
-    };
-    renderManagerList();
-
     function closeManagerInviteModal(){ document.getElementById('add-manager-popup-overlay')?.remove(); unlockBodyScroll(); }
 
     document.getElementById('open-manager-invite-btn')?.addEventListener('click', () => {
@@ -7528,7 +7451,7 @@ function renderStaffManagement(){
         }
         justSetPins[newId] = newPin;
         closeManagerInviteModal();
-        renderManagerList();
+        renderStaffList();
         openStaffSharePanel(name, newPin, managerUrl, newUsername);
       });
     });

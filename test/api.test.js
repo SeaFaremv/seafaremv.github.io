@@ -786,6 +786,19 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await call('PUT', `/api/staff/${F.boatId}/people/${who.id}/allow`, { token: F.token, body: { pay: true } });
       await save(F.staff, [paid]); [now] = (await get(data, F.token)).value; assert.equal(now.paid, true);
     });
+    await t.test('the owner gives a manager a new PIN', async () => {
+      const F = await crew(await signUp({})), people = async () => (await get(`/api/staff/${F.boatId}`, F.token)).people;
+      const boss = (await people()).find(x => x.signIn === 'manager'), path = `/api/staff/${F.boatId}/people/${boss.id}/pin`;
+      assert.equal((await post(path, {}, F.manager)).status, 404); // not their own
+      assert.equal((await post(path, {}, F.staff)).status, 403);
+      const before = (await get(`/api/data/${F.boatId}/settings`, F.token)).value.managerUsers.length, { pin } = await post(path, {}, F.token);
+      assert.match(pin, /^\d{4}$/);
+      assert.equal((await get(`/api/fleet/${F.boatId}`, F.manager)).status, 401); // the old phone is out
+      const again = await post('/api/manager-login/' + F.boatId, { pin });
+      assert.equal(again.name, boss.name);
+      assert.equal((await get(`/api/data/${F.boatId}/settings`, F.token)).value.managerUsers.length, before);
+      assert.equal((await people()).filter(x => x.name === boss.name).length, 1);
+    });
     await t.test('a new PIN, only the boat they are on, and none without a boat', async () => {
       const F = await crew(await signUp({})), list = async () => (await get(`/api/staff/${F.boatId}`, F.token)).people, path = id => `/api/staff/${F.boatId}/people/${id}`;
       const who = (await list()).find(x => x.name === 'Ali');
