@@ -106,7 +106,7 @@ function createArea(o){
       }
     },
     async act(method, path, body, opt){ const r = await area.send(method, path, body, opt); area.draw(); return r; },
-    async ask(title, more, yes){ return askChoice(t(title), more || '', [{ label: t(yes || 'Yes'), value: true, main: true }]); },
+    async ask(title, more, yes, no){ return askChoice(t(title), more || '', [{ label: t(yes || 'Yes'), value: true, main: true }], no && t(no)); },
   };
   return area;
 }

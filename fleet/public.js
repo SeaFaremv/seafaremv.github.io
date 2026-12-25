@@ -101,7 +101,7 @@ const passenger = createArea({
     },
     sendslip: async (code, b) => { if(await passenger.send('POST', openPath(`/tickets/${code}/slip`), { photo: paying.photo }, { button: b, say: 'Sent', slow: true })){ noSlip(); passenger.clear(); } passenger.draw(); },
     signout: async () => { if(await passenger.ask('Log out?', '', 'Log out')){ api('/api/logout', { method: 'POST' }).catch(e => console.error('sign-out failed', e)); keepCustomer(null); passenger.forget(); location.hash = 'customer'; } },
-    cancel: async (code, b) => { if(await passenger.ask('Cancel this booking?', '', 'Cancel the booking')) passenger.act('POST', openPath(`/tickets/${code}/cancel`), {}, { button: b, say: 'Booking cancelled' }); },
+    cancel: async (code, b) => { if(await passenger.ask('Cancel this booking?', '', 'Yes, cancel the booking', 'No, keep the booking')) passenger.act('POST', openPath(`/tickets/${code}/cancel`), {}, { button: b, say: 'Booking cancelled' }); },
     share: code => shareText(`${t('Your ticket')}: ${pageLink('t/' + code)}`),
     copy: v => copyText(v),
     open: hash => { location.hash = hash || 'customer'; },

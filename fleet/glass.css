@@ -91,3 +91,5 @@ html[data-theme="dark"]{ --toast:rgba(28,78,82,.9); }
   html[data-theme="dark"]{ --glass:#153237;--glass-bar:#0E2428;--glass-pop:#142E33;--field:#081A1E;--toast:#1C4E52; }
 }
 @media print{ body,body.admin-mode{ background:#fff; } header.app-head,nav.tabs{ -webkit-backdrop-filter:none;backdrop-filter:none; } #panel{ padding:0; } }
+/* Yes to something that cannot be undone */
+.btn-stop{ background:#C62828;color:#fff;border-color:transparent; }

@@ -54,8 +54,8 @@ const booking = createArea({
     },
     time: id => { const trip = booking.get(tripPath(id)).trip; booking.openForm({ title: 'Change the time', sub: tripTitle(trip), fields: [{ id: 'leaves', label: 'Leaves at', type: 'time', value: trip.leaves, hint: 'Call the passengers. The app does not tell them.' }], check: v => v.leaves ? '' : 'Enter the time it leaves.', submit: v => sfSend('PUT', `${tripPath(id)}/time`, v) }); },
     canceltrip: async (id, b) => {
-      const x = booking.get(tripPath(id)), live = x.bookings.filter(y => y.status !== 'cancelled');
-      if(!(await booking.ask('Cancel this trip?', live.length ? countOf(live.length, '1 booking is cancelled too. The money to give back shows on the Booking page.', '{n} bookings are cancelled too. The money to give back shows on the Booking page.') : '', 'Cancel the trip'))) return;
+      const x = booking.get(tripPath(id)), live = x.bookings.filter(y => y.status !== 'cancelled'), way = `${sfWay(x.trip.stops)}\n${dayName(x.trip.day)}, ${x.trip.leaves}, ${x.trip.boatName}`;
+      if(!(await booking.ask('Cancel this trip?', `${way}\n\n${live.length ? countOf(live.length, '1 booking is cancelled too. The money to give back shows on the Booking page.', '{n} bookings are cancelled too. The money to give back shows on the Booking page.') : t('Nobody has booked it yet.')} ${t('This cannot be undone.')}`, 'Yes, cancel the trip', 'No, keep the trip'))) return;
       if(await booking.send('POST', `${tripPath(id)}/cancel`, {}, { button: b, say: 'Trip cancelled' })) booking.go('trip', id);
     },
     sell: id => { startSale(id); booking.go('sell', id); },
@@ -84,7 +84,7 @@ const booking = createArea({
     cancel: async id => {
       const x = openTicket().b;
       if(x.paidAt){ booking.openForm(refundForm(x)); return; }
-      if(await booking.ask('Cancel this booking?', x.people.map(p => p.name).join(', '), 'Cancel the booking')) booking.act('POST', speedPath(`/bookings/${id}/cancel`), {}, { say: 'Booking cancelled' });
+      if(await booking.ask('Cancel this booking?', x.people.map(p => p.name).join(', '), 'Yes, cancel the booking', 'No, keep the booking')) booking.act('POST', speedPath(`/bookings/${id}/cancel`), {}, { say: 'Booking cancelled' });
     },
     refunded: async (id, b) => { if(await booking.ask('Have you given the money back?')) booking.act('POST', speedPath(`/bookings/${id}/refunded`), {}, { button: b }); },
     move: () => { const { b, trip } = openTicket(); Object.assign(move, { booking: b, day: trip.day, tripId: trip.id, seats: [] }); booking.go('move'); },
@@ -272,7 +272,7 @@ function manageTrip(data, id){
   const x = data.trip, open = ['open', 'sea'].includes(x.status), waits = x.status === 'open';
   return `${sfBack(arDo('tofleet'), t(booking.fromList ? 'Fleet' : 'Back'))}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc(`${dayName(x.day)}, ${x.boatName}`)}</small></div>${tripPill(x)}</div>
-    ${sfGroup(t('Who sails'))}${crewLines(data.people, id) || sfEmpty(t(open ? 'Not entered' : 'This trip has ended.'))}
+    ${sfGroup(t('Who sails'))}${crewLines(data.people, id) || sfEmpty(t(open ? 'Not entered' : x.status === 'cancelled' ? 'This trip was cancelled.' : 'This trip has ended.'))}
     ${sfGroup(t('Departure'))}${sfList([
       waits ? sfLine(t('Departure time'), t('Tap to change it for this trip'), `<b>${esc(x.leaves)}</b>`, arDo('time', id)) : sfLine(t('Departure time'), '', `<b>${esc(x.leaves)}</b>`),
       waits && x.boards ? sfLine(t('Boarding starts'), '', `<b>${esc(boardingWord(x))}</b>`) : '',

@@ -1830,16 +1830,16 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=20">
-<link rel="stylesheet" href="/fleet/glass.css?v=20">
-<script src="/fleet/fleet.js?v=20"></script>
-<script src="/fleet/area.js?v=20"></script>
-<script src="/fleet/staff.js?v=20"></script>
-<script src="/fleet/crew.js?v=20"></script>
-<script src="/fleet/signin.js?v=20"></script>
-<script src="/fleet/booking.js?v=20"></script>
-<script src="/fleet/money.js?v=20"></script>
-<script src="/fleet/public.js?v=20"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=21">
+<link rel="stylesheet" href="/fleet/glass.css?v=21">
+<script src="/fleet/fleet.js?v=21"></script>
+<script src="/fleet/area.js?v=21"></script>
+<script src="/fleet/staff.js?v=21"></script>
+<script src="/fleet/crew.js?v=21"></script>
+<script src="/fleet/signin.js?v=21"></script>
+<script src="/fleet/booking.js?v=21"></script>
+<script src="/fleet/money.js?v=21"></script>
+<script src="/fleet/public.js?v=21"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -8238,7 +8238,9 @@ function isUnpaid(s){ return !!(s.invoiceId && !s.voided && !s.paid); }
 function isOnBoard(s){ return s.status === 'loaded' || s.status === 'in_transit'; }
 // A small themed dialog with a heading and any number of choices.
 // Resolves to the picked choice's value, or null when dismissed.
-function askChoice(title, message, choices){
+// `stop`: what is asked cannot be undone. The yes is red, the no says so, and a
+// quick second tap on what opened it answers nothing.
+function askChoice(title, message, choices, stop){
   return new Promise(resolve => {
     lockBodyScroll();
     const overlay = document.createElement('div');
@@ -8248,12 +8250,14 @@ function askChoice(title, message, choices){
         <h3 style="font-size:calc(18px * var(--en-scale));">${escapeHtml(title)}</h3>
         ${message ? `<p class="sub" style="white-space:pre-line;">${escapeHtml(message)}</p>` : ''}
         <div class="trip-main">
-          ${choices.map((c,i) => `<button type="button" class="btn ${c.main ? 'btn-primary' : 'btn-ghost'}" data-choice="${i}">${escapeHtml(c.label)}</button>`).join('')}
-          <button type="button" class="btn btn-ghost" data-choice="x">${t('Cancel')}</button>
+          ${choices.map((c,i) => `<button type="button" class="btn ${!c.main ? 'btn-ghost' : stop ? 'btn-stop' : 'btn-primary'}" data-choice="${i}">${escapeHtml(c.label)}</button>`).join('')}
+          <button type="button" class="btn btn-ghost" data-choice="x">${stop || t('Cancel')}</button>
         </div>
       </div>`;
+    const opened = Date.now();
     const done = v => { overlay.remove(); unlockBodyScroll(); resolve(v); };
     overlay.addEventListener('click', e => {
+      if(stop && Date.now() - opened < 500) return;
       if(e.target === overlay){ done(null); return; }
       const b = e.target.closest('[data-choice]');
       if(b) done(b.dataset.choice === 'x' ? null : choices[+b.dataset.choice].value);
@@ -12858,6 +12862,6 @@ applyStaticTranslations();
 
 init();
 </script>
-<script src="/fleet/motion.js?v=20"></script>
+<script src="/fleet/motion.js?v=21"></script>
 </body>
 </html>
