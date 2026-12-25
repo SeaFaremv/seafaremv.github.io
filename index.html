@@ -2321,6 +2321,7 @@ function openAppMenu(){
   const items = [];
   items.push(`<button type="button" class="custom-select-option" data-menu-action="preferences"><span>${t('Text size and dark mode')}</span></button>`);
   if(isInternal){
+    items.push(`<button type="button" class="custom-select-option" data-menu-action="tickets"><span>${t('Buy a speedboat ticket')}</span></button>`);
     items.push(`<button type="button" class="custom-select-option" data-menu-action="logout" style="color:var(--red);"><span>${t('Log out')}</span></button>`);
   }
   menu.innerHTML = nameHtml + items.join('');
@@ -2329,6 +2330,7 @@ function openAppMenu(){
     closeAppMenu();
     openPreferencesPopup();
   });
+  menu.querySelector('[data-menu-action="tickets"]')?.addEventListener('mousedown', (e) => { e.preventDefault(); closeAppMenu(); openTicketShop(); });
   menu.querySelector('[data-menu-action="logout"]')?.addEventListener('mousedown', (e) => {
     e.preventDefault();
     closeAppMenu();
@@ -8865,6 +8867,9 @@ function drawLoadItems(id){
 }
 
 /* ---------------- More (owner and manager) ---------------- */
+// Owners, managers and staff buy tickets like any customer. They stay signed
+// in to their boat: "Boat owner or staff?" there brings them back.
+function openTicketShop(){ location.href = siteLink('customer'); }
 function moreRow(icon, label, attr, end, cls){
   return `<button type="button" class="sf-row ${cls||''}" ${attr}>${uiIcon(icon)}<span class="grow">${t(label)}</span>${end ? `<span class="end">${end}</span>` : ''}${cls ? '' : uiIcon('chev','chev')}</button>`;
 }
@@ -8897,6 +8902,7 @@ function renderMore(){
     </div>
     <div class="sf-group">${t('App')}</div>
     <div class="sf-list">
+      ${moreRow('seat','Buy a speedboat ticket','data-act="tickets"')}
       ${moreRow('text','Text size and dark mode','data-act="prefs"')}
       ${owner && !isProAccount() ? moreRow('star','Upgrade to Pro','data-act="pro"') : ''}
     </div>
@@ -8906,7 +8912,7 @@ function renderMore(){
     </div>`;
   panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
   panel.querySelectorAll('[data-sub]').forEach(b => b.addEventListener('click', () => { document.getElementById('panel').scrollTop = 0; navigateToSettingsSubtab(b.dataset.sub); }));
-  const acts = { setup:() => { booking.show(owner ? 'setup' : 'times'); location.hash = 'booking'; }, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { setup:() => { booking.show(owner ? 'setup' : 'times'); location.hash = 'booking'; }, tickets:openTicketShop, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
   panel.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => acts[b.dataset.act]()));
 }
 function renderSettings(){

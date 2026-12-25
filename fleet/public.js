@@ -74,6 +74,7 @@ const passenger = createArea({
       trip4.from = x.stops[x.from]; trip4.to = x.stops[x.to];
       const pick = { from: x.from, to: x.to, seats: trip4.seats };
       passenger.openForm(passengersForm(x, pick, {
+        me: customerNow(), // signed in: their number, so it shows under My tickets
         note: x.holdHours === 1 ? t('We keep the seats for 1 hour. Pay by bank transfer and send a photo of the slip.') : tf('We keep the seats for {n} hours. Pay by bank transfer and send a photo of the slip.', { n: x.holdHours }),
         submit: body => sfSend('POST', openPath(`/trips/${x.id}/bookings`), body), taken: () => { trip4.seats = []; passenger.closeForm(); },
         done: answer => { trip4.seats = []; keepTicket({ code: answer.code, title: `${sfWay([x.stops[x.from], x.stops[x.to]])}, ${x.day}`, day: x.day }); location.hash = `t/${answer.code}`; },

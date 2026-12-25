@@ -198,13 +198,13 @@ function passengersForm(trip, pick, o){
   const idNo = i => `<label for="sf-id-${i}">${t('ID card or passport number (optional)')}</label><input type="text" id="sf-id-${i}" maxlength="40" autocomplete="off">`;
   // The person booking fills in their own details. The other seats stay closed
   // and go under that name, unless somebody opens one to write who sits there.
-  const first = `<div class="sf-person"><label for="sf-name-0">${t('Full name')}</label><input type="text" id="sf-name-0" maxlength="80" autocomplete="name">${kind(0)}${idNo(0)}</div>`;
+  const first = `<div class="sf-person"><label for="sf-name-0">${t('Full name')}</label><input type="text" id="sf-name-0" maxlength="80" autocomplete="name" value="${esc((o.me && o.me.name) || '')}">${kind(0)}${idNo(0)}</div>`;
   const other = (n, i) => `<details class="sf-seat"><summary><div><b>${esc(tf('Seat {n}', { n }))}</b><small id="sf-say-${i}"></small></div>${uiIcon('chev', 'chev')}</summary><label for="sf-name-${i}">${t('Full name (optional)')}</label><input type="text" id="sf-name-${i}" maxlength="80" autocomplete="off">${kind(i)}${idNo(i)}</details>`;
   const val = x => document.getElementById(`sf-${x}`).value.trim();
   return {
     title: seats.length > 1 ? 'Who is booking?' : 'Passenger', sub: `${sfWay([trip.stops[pick.from], trip.stops[pick.to]])}, ${dayName(trip.day)}, ${trip.leaves}. ${tf('Seat {n}', { n: seats.join(', ') })}`, save: 'Book these seats',
     fields: [
-      { id: 'mobile', label: 'Mobile number', type: 'tel' }, { id: 'people', type: 'html', html: first },
+      { id: 'mobile', label: 'Mobile number', type: 'tel', value: o.me && o.me.mobile }, { id: 'people', type: 'html', html: first },
       seats.length > 1 ? { id: 'others', type: 'html', html: `<b class="week-name">${t('Other seats')}</b><p class="fl-hint" style="margin:2px 0 10px;">${t('They are booked under the same name. Open a seat to add another passenger\u2019s details.')}</p>${seats.slice(1).map((n, i) => other(n, i + 1)).join('')}` } : null,
       o.method ? { id: 'method', label: 'Payment', type: 'select', value: '', options: [['', t('Not paid yet')], ['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')]], hint: 'If it is not paid yet, you can send the customer a payment link next.' } : null,
       { id: 'sum', type: 'html', html: `<div class="load-total"><span>${t('Total')}</span><b id="sf-total"></b></div>${o.note ? `<p class="fl-hint" style="margin-top:0;">${esc(o.note)}</p>` : ''}` },
