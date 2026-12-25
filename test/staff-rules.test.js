@@ -6,7 +6,7 @@ const { cargoMonth, cargoTrips, cleanCost } = require('../money-api');
 test('a payslip', () => {
   const terms = r.cleanTerms({ type: 'both', basic: '10400', rate: 100, local: true }).data, count = { overtime: 4, holiday: 2, absent: 3, unpaid: 0 };
   const p = r.payslip(terms, count, { trips: 5, allowance: 200, advance: 1000 });
-  assert.deepEqual([p.basic, p.tripPay, p.overtime, p.absence, p.pension, p.cost, p.net], [10400, 500, 400, 1040, 655.2, 10460, 8804.8]);
+  assert.deepEqual([p.basic, p.tripPay, p.overtime, p.absence, p.pension, p.cost, p.net], [10400, 500, 400, 1040, undefined, 10460, 9460]);
   assert.equal(r.payslip(terms, { overtime: 0, holiday: 0, absent: 31, unpaid: 0 }, { trips: 0, allowance: 0, advance: 0 }).net, 0);
   assert.ok(r.cleanTerms({ type: 'monthly' }).error && r.cleanTerms({ type: 'trip' }).error);
 });

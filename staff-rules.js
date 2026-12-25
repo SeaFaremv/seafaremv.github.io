@@ -8,9 +8,9 @@ const DAYS = ['work', 'off', 'sick', 'absent'];
 const LEAVE = ['annual', 'sick', 'unpaid', 'other'];
 const PAPERS = ['id', 'licence', 'medical', 'training', 'other'];
 const PAY_TYPES = ['monthly', 'trip', 'both'];
-// Overtime at 1.25, on Fridays and holidays 1.5; 208 hours and 30 days make a
-// month; 7% of the basic salary goes to the pension office for Maldivians.
-const PAY = { overtime: 1.25, holiday: 1.5, hours: 208, days: 30, pension: 7 };
+// Overtime at 1.25, on Fridays and holidays 1.5; 208 hours and
+// 30 days make a month.
+const PAY = { overtime: 1.25, holiday: 1.5, hours: 208, days: 30 };
 
 const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const month = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null;
@@ -31,7 +31,7 @@ function cleanTerms(raw){
   if(!PAY_TYPES.includes(v.type) || Number.isNaN(basic) || Number.isNaN(rate)) return { error: 'Check the numbers.' };
   if(v.type !== 'trip' && !basic) return { error: 'Enter the monthly salary.' };
   if(v.type !== 'monthly' && !rate) return { error: 'Enter the pay for each trip.' };
-  return { data: { type: v.type, basic: v.type === 'trip' ? 0 : basic, rate: v.type === 'monthly' ? 0 : rate, local: v.local === true } };
+  return { data: { type: v.type, basic: v.type === 'trip' ? 0 : basic, rate: v.type === 'monthly' ? 0 : rate } };
 }
 function cleanDay(raw){
   const v = raw || {}, overtime = number(v.overtime, 24, 1) || 0, holiday = number(v.holiday, 24, 1) || 0;
@@ -82,13 +82,12 @@ function countMonth(m, entries, leave){
   return out;
 }
 function payslip(terms, count, extra){
-  const t = terms || { type: 'monthly', basic: 0, rate: 0, local: false }, hour = t.basic / PAY.hours;
+  const t = terms || { type: 'monthly', basic: 0, rate: 0 }, hour = t.basic / PAY.hours;
   const basic = t.basic, tripPay = round(t.rate * extra.trips);
   const overtime = round(hour * (count.overtime * PAY.overtime + count.holiday * PAY.holiday));
   const absence = round(Math.min(basic, basic / PAY.days * (count.absent + count.unpaid)));
-  const pension = t.local ? round((basic - absence) * PAY.pension / 100) : 0;
   const cost = round(basic + tripPay + overtime + extra.allowance - absence);
-  return { basic, tripPay, overtime, allowance: extra.allowance, absence, pension, advance: extra.advance, cost, net: round(cost - pension - extra.advance) };
+  return { basic, tripPay, overtime, allowance: extra.allowance, absence, advance: extra.advance, cost, net: round(cost - extra.advance) };
 }
 
 const paperDays = (ends, today) => daysBetween(today, ends);

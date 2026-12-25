@@ -121,7 +121,6 @@ function formField(f){
     text: () => input('text', `maxlength="${f.max || 80}"`), num: () => input('text', 'inputmode="decimal"'), tel: () => input('tel'), date: () => input('date'), time: () => input('time'),
     select: () => `${label}<select id="${id}">${f.options.map(([v, words]) => `<option value="${esc(v)}" ${String(v) === String(f.value === null || f.value === undefined ? '' : f.value) ? 'selected' : ''}>${esc(words)}</option>`).join('')}</select>${hint}`,
     lines: () => `${label}<textarea id="${id}" rows="3">${esc(f.value)}</textarea>${hint}`,
-    tick: () => `<label class="fl-tick"><input type="checkbox" id="${id}" ${f.value ? 'checked' : ''}><span>${esc(t(f.label))}${f.more ? `<small>${esc(t(f.more))}</small>` : ''}</span></label>`,
     days: () => `${label}<div class="sf-days" id="${id}">${WEEK.map((d, i) => `<button type="button" data-day="${i}" aria-pressed="${(f.value || []).includes(i)}">${esc(t(d))}</button>`).join('')}</div>${hint}`,
     photo: () => `<div id="${id}-box"></div><input type="file" accept="image/*" id="${id}" style="display:none;"><button type="button" class="btn btn-ghost" id="${id}-add" style="width:100%;margin-bottom:12px;">${uiIcon('photo')}${esc(t(f.label))}</button>`,
     html: () => f.html,
@@ -138,7 +137,6 @@ function drawForm(area, root){
   const fail = words => { if(el('error')) el('error').textContent = words ? t(words) : ''; };
   const read = () => Object.fromEntries(form.fields.filter(f => f && f.type !== 'html').map(f => {
     const x = el(f.id);
-    if(f.type === 'tick') return [f.id, x.checked];
     if(f.type === 'days') return [f.id, [...x.querySelectorAll('[aria-pressed="true"]')].map(b => +b.dataset.day)];
     if(f.type === 'photo') return [f.id, photos[f.id]];
     return [f.id, f.type === 'num' ? x.value.replace(/[,\s]/g, '') : f.type === 'lines' ? x.value : x.value.trim()];

@@ -125,7 +125,7 @@ function slipRows(s, count, trips){
   return [
     [t('Monthly salary'), fmtMoney(s.basic)], s.tripPay ? [tf('Trips ({n})', { n: trips }), fmtMoney(s.tripPay)] : null,
     s.overtime ? [tf('Extra hours ({n})', { n: fleetNumber(count.overtime + count.holiday) }), fmtMoney(s.overtime)] : null, s.allowance ? [t('Allowance'), fmtMoney(s.allowance)] : null,
-    s.absence ? [tf('Days missed ({n})', { n: count.absent + count.unpaid }), `\u2212${fmtMoney(s.absence)}`] : null, s.pension ? [t('Pension, 7%'), `\u2212${fmtMoney(s.pension)}`] : null,
+    s.absence ? [tf('Days missed ({n})', { n: count.absent + count.unpaid }), `\u2212${fmtMoney(s.absence)}`] : null, /* only in months paid before the pension was removed */ s.pension ? [t('Pension, 7%'), `\u2212${fmtMoney(s.pension)}`] : null,
     s.advance ? [t('Paid in advance'), `\u2212${fmtMoney(s.advance)}`] : null, [t('To receive'), fmtMoney(s.net), 'sum'],
   ];
 }
@@ -137,7 +137,7 @@ function slipScreen(data, arg){
     ${sfSums(slipRows(p.slip, count, p.paidAt ? p.slip.trips : extra.trips))}
     ${extra.note ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc(extra.note)}</p>` : ''}
     <div class="fl-stack">${p.paidAt ? sfBtn(t('Mark as not paid'), arDo('unpaid', arg)) : sfBtn(t('Mark as paid'), arDo('paid', arg), 'btn-primary btn-lg') + sfBtn(t('Trips, allowance and advance'), arDo('extra', arg))}</div>
-    <p class="fl-hint" style="margin:0 2px;">${t('Extra hours count 1.25 times, on Fridays and holidays 1.5 times. A day missed takes off one thirtieth. Pension is taken off for Maldivians.')}</p>`;
+    <p class="fl-hint" style="margin:0 2px;">${t('Extra hours count 1.25 times, on Fridays and holidays 1.5 times. A day missed takes off one thirtieth.')}</p>`;
 }
 
 /* ---------------- Forms ---------------- */
@@ -159,14 +159,13 @@ function personForm(p){
 // Removing somebody also takes them off the boat's sign-in list.
 function refreshSettings(){ loadSettings().then(s => { state.settings = s; renderTabs(); }).catch(() => {}); }
 function termsForm(p){
-  const pay = p.pay || { type: 'monthly', local: true };
+  const pay = p.pay || { type: 'monthly' };
   const need = type => { const show = (id, on) => ['sf-' + id].forEach(x => { const e = document.getElementById(x); e.closest('div[data-part]').style.display = on ? '' : 'none'; }); show('basic', type !== 'trip'); show('rate', type !== 'monthly'); };
   return {
     title: 'Salary', sub: p.name,
     fields: [
       { id: 'type', label: 'How are they paid?', type: 'select', value: pay.type, options: [['monthly', t('By the month')], ['trip', t('By the trip')], ['both', t('By the month and by the trip')]] },
       { id: 'h1', type: 'html', html: `<div data-part><label for="sf-basic">${t('Monthly salary, MVR')}</label><input type="text" inputmode="decimal" id="sf-basic" value="${esc(pay.basic || '')}"></div><div data-part><label for="sf-rate">${t('Pay for each trip, MVR')}</label><input type="text" inputmode="decimal" id="sf-rate" value="${esc(pay.rate || '')}"></div>` },
-      { id: 'local', label: 'Maldivian', more: '7% of the monthly salary goes to the pension office.', type: 'tick', value: pay.local },
     ],
     wire: () => { const s = document.getElementById('sf-type'); s.addEventListener('change', () => need(s.value)); need(s.value); },
     submit: v => { const n = id => document.getElementById(`sf-${id}`).value.replace(/[,\s]/g, ''); return sfSend('PUT', staffPath(`/people/${p.id}/pay`), { ...v, basic: n('basic'), rate: n('rate') }); },

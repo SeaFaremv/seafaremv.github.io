@@ -212,7 +212,7 @@ The live map, which needs location from each boat, is considered after step 5.
 - A seat is sold once per part of the route, enforced by the database.
 - Changing seats, prices or times never changes tickets already sold.
 - Salaries: extra hours count 1.25 times, Fridays and holidays 1.5 times, a day
-  missed takes off one thirtieth, pension is 7% for Maldivians. A paid salary
+  missed takes off one thirtieth. The app takes off no pension. A paid salary
   is fixed. Only the owner sees salaries and money.
 - Money counts when it is paid.
 - An owner of both kinds has Fleet, Booking, Cargo and More; Trip and Cargo
