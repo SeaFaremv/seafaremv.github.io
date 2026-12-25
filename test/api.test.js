@@ -347,6 +347,56 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
   });
 
+  await t.test('people of a boat sign in as customers with the PIN they have', async t => {
+    const at = '/api/customer/', E = await signUp(), last = () => texts().pop().code, count = () => texts().length;
+    const ready = mobile => q("UPDATE customer_codes SET sent_at = now() - interval '61 seconds' WHERE mobile = $1", [mobile]);
+    const tickets = async r => (await get(at + 'tickets', r.token)).status;
+    await t.test('an owner confirms the number once, then number and password', async () => {
+      const me = { mobile: E.mobile, pin: E.passkey }, n = count(), start = await post(at + 'start', me);
+      assert.deepEqual([start.next, start.boat, count() - n], ['pin', true, 0]);
+      assert.equal((await post(at + 'pin', { ...me, pin: 'wrong-one' })).status, 401);
+      assert.equal(count(), n);
+      const ask = await post(at + 'pin', me);
+      assert.deepEqual([ask.next, ask.token, count() - n], ['confirm', undefined, 1]);
+      const code = last(), bad = code === '111112' ? '111113' : '111112';
+      assert.equal((await post(at + 'pin', { ...me, code: bad })).status, 400);
+      assert.equal((await post(at + 'pin', { ...me, pin: 'wrong-one', code })).status, 401);
+      const inside = await post(at + 'pin', { ...me, code });
+      assert.deepEqual([inside.status, inside.name, await tickets(inside)], [200, 'Owner', 200]);
+      const again = await post(at + 'pin', me);
+      assert.deepEqual([!!again.token, count() - n], [true, 1]);
+      // It opens tickets, not the boat; and the owner's own sign-in is as before.
+      assert.ok([401, 403].includes((await get('/api/org/me', again.token)).status));
+      assert.equal((await post('/api/org-login', { mobile: E.mobile, passkey: E.passkey })).status, 200);
+    });
+    await t.test('staff who registered with a code need no other one, until the PIN changes', async () => {
+      const mobile = '7806611', base = `/api/staff/${E.boatId}/people`, me = { mobile, pin: '582913' };
+      assert.equal((await post(base, { id: 'both-sides-1', name: 'Zed', mobile, job: 'crew', boatId: E.boatId }, E.token)).status, 200);
+      assert.equal((await post(at + 'pin', me)).status, 409); // on the list, but no PIN yet
+      await post('/api/staff-signin/start', { mobile });
+      assert.ok((await post('/api/staff-signin/code', { ...me, code: last() })).token);
+      const n = count(), r = await post(at + 'pin', me);
+      assert.deepEqual([r.name, await tickets(r), count() - n], ['Zed', 200, 0]);
+      const { pin } = await post(`${base}/both-sides-1/pin`, {}, E.token); // the owner knows this one
+      assert.equal((await post(at + 'pin', me)).status, 401);
+      assert.equal((await post(at + 'pin', { mobile, pin })).next, 'confirm');
+      await q("UPDATE staff_people SET left_at = now() WHERE id = 'both-sides-1'");
+      assert.equal((await post(at + 'pin', { mobile, pin })).status, 409);
+    });
+    await t.test('a manager too, and nobody gets in by typing a customer\u2019s number', async () => {
+      const mobile = '7806622';
+      await post(at + 'start', { mobile });
+      assert.equal((await post(at + 'code', { mobile, code: last(), pin: '482913', name: 'Sana' })).status, 200);
+      await setSettings(E, s => { s.managerUsers = [{ id: 'mona-9', name: 'Mona', mobile, pin: '5555', phone: true }]; });
+      await get(`/api/staff/${E.boatId}`, E.token);
+      await ready(mobile);
+      const r = await post(at + 'pin', { mobile, pin: '5555' });
+      assert.deepEqual([r.next, r.token], ['confirm', undefined]);
+      assert.equal((await post(at + 'pin', { mobile, pin: '482913' })).name, 'Sana');
+      assert.equal((await post(at + 'pin', { mobile, pin: '5555', code: last() })).name, 'Mona');
+      assert.ok((await post(at + 'pin', { mobile, pin: '5555' })).token);
+    });
+  });
   await t.test('staff sign in with their own mobile number', async t => {
     const E = await signUp(), at = '/api/staff-signin/';
     const second = 'second-' + E.boatId;

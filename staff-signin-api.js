@@ -10,6 +10,10 @@ const { answer, no } = require('./api-tools');
 const CODE_MINUTES = 10, CODE_TRIES = 5, WAIT_SECONDS = 60, CODES_AN_HOUR = 5;
 const EASY = /^(\d)\1+$|^(123456|654321|012345|123123)$/;
 
+// Which PIN was chosen or used by someone who also had the code sent to this
+// number. Names the stored hash, so a changed PIN has to be confirmed again.
+const pinMark = stored => crypto.createHash('sha256').update(stored).digest('hex');
+
 module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecret, verifySecret }){
   async function ensureSchema(){
     await sql`
@@ -21,7 +25,25 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
         first_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
         sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
       )`;
+    const [{ old }] = await sql`SELECT to_regclass('confirmed_pins') AS old`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS confirmed_pins (
+        mobile    TEXT NOT NULL,
+        pin_mark  TEXT NOT NULL,
+        PRIMARY KEY (mobile, pin_mark)
+      )`;
+    // Once: staff who registered with a code before this list existed.
+    if(!old) await sql`
+      INSERT INTO confirmed_pins (mobile, pin_mark)
+      SELECT right(regexp_replace(p.mobile, '\\D', '', 'g'), 7), encode(sha256(convert_to(u->>'pin', 'UTF8')), 'hex')
+      FROM staff_people p JOIN staff_codes c ON c.person_id = p.id AND c.code_hash = '' AND c.tries > 0
+        JOIN app_data d ON d.boat_id = p.login_boat AND d.key = 'settings',
+        jsonb_array_elements(CASE WHEN jsonb_typeof(d.value->'staffUsers') = 'array' THEN d.value->'staffUsers' ELSE '[]'::jsonb END) AS u
+      WHERE p.left_at IS NULL AND u->>'id' = p.login_key AND u->>'phone' = 'true' AND u->>'pin' <> ''
+      ON CONFLICT DO NOTHING`;
   }
+  const confirmPin = (mobile, stored) => sql`INSERT INTO confirmed_pins (mobile, pin_mark) VALUES (${mobile}, ${pinMark(stored)}) ON CONFLICT DO NOTHING`;
+  const isConfirmed = async (mobile, stored) => (await sql`SELECT 1 FROM confirmed_pins WHERE mobile = ${mobile} AND pin_mark = ${pinMark(stored)}`).length > 0;
 
   // The person behind a number, their boat, and their line in its list of
   // sign-ins. Answers the request itself and returns null when there is none.
@@ -113,7 +135,9 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
       if(!verifySecret(String(code || ''), c.code_hash)) return no(res, 400, 'That code is not right. Look at the message again.');
       const used = await sql`UPDATE staff_codes SET code_hash = '' WHERE person_id = ${w.p.id} AND code_hash = ${c.code_hash} RETURNING person_id`; // works once
       if(!used.length) return no(res, 400, 'This code no longer works. Ask for a new one.');
-      await enter(res, w, { pin: hashSecret(pin), phone: true, mobile: w.p.mobile });
+      const stored = hashSecret(pin);
+      await confirmPin(w.mobile, stored);
+      await enter(res, w, { pin: stored, phone: true, mobile: w.p.mobile });
     }));
 
     app.post('/api/staff-signin/pin', limit('staff-pin', 60, 60), answer(async (req, res) => {
@@ -127,5 +151,5 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
       await enter(res, w);
     }));
   }
-  return { ensureSchema, addRoutes };
+  return { ensureSchema, addRoutes, confirmPin, isConfirmed };
 };

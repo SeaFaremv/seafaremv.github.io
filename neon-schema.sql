@@ -393,6 +393,11 @@ CREATE TABLE IF NOT EXISTS staff_codes (
   first_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+CREATE TABLE IF NOT EXISTS confirmed_pins (
+  mobile    TEXT NOT NULL,
+  pin_mark  TEXT NOT NULL,
+  PRIMARY KEY (mobile, pin_mark)
+);
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS sells TEXT NOT NULL DEFAULT 'no';
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS hold_hours INTEGER NOT NULL DEFAULT 2;
 ALTER TABLE boats ADD COLUMN IF NOT EXISTS seats JSONB;
