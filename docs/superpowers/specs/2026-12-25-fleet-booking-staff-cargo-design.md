@@ -1,0 +1,178 @@
+# SeaFare: fleet, booking, staff and cargo in one app
+
+Status: waiting for owner approval.
+
+## Why
+
+Boat owners in the Maldives run boats, crew, passengers and cargo from separate
+tools. SeaFare already handles cargo and is live. ViyafaariGo is a finished
+design for running a speedboat fleet, but it keeps sample data on one phone.
+Joined, they give each owner one app that fits the kind of boat they own.
+
+## Goals
+
+- One website, one sign-in, one database, under the SeaFare name and colours.
+- Sign-up asks "What do you own?" and the answer decides which screens appear.
+- Fleet and staff tools are shared by speedboat and cargo owners.
+- Existing SeaFare owners keep their boats, staff, trips and cargo records.
+- Each person can only read or change what their role allows.
+
+## Not in this project
+
+- Card payment for passenger tickets. Tickets are paid by cash or transfer.
+- Agents, resort contracts and charters. ViyafaariGo has screens for these;
+  they stay hidden until asked for.
+- App store versions.
+
+## What would make this a failure
+
+- A cargo owner has to learn a new way to do today's cargo work.
+- Two people can be sold the same seat.
+- Cargo work stops while the change goes live.
+
+## What each owner sees
+
+| | Speedboats | Cargo boats | Both |
+|---|---|---|---|
+| Fleet | yes | yes | yes |
+| Staff | yes | yes | yes |
+| Booking | yes | no | speedboats only |
+| Cargo | small parcels | full | full on cargo boats, parcels on speedboats |
+
+Bottom bar for owners:
+
+    Speedboats:   Fleet | Booking | Staff | More
+    Cargo boats:  Fleet | Trip | Cargo | More      (Staff is inside More)
+    Both:         Fleet | Booking | Cargo | More   (Trip opens from Cargo)
+
+Until step 2 is live, cargo owners keep today's Trip | Cargo | More.
+
+### Sign-up
+
+    What do you own?
+    [ Speedboats  ]  Passengers, seats and tickets
+    [ Cargo boats ]  Cargo, loading and delivery
+    [ Both        ]
+
+- The question comes first, before name, mobile number, boat name and PIN.
+- It is asked once. Signing in later goes straight to the right screens.
+- For "Both", the first boat is marked as a speedboat or a cargo boat.
+- Every boat has a kind. An owner who later adds a boat of the other kind
+  becomes "Both" automatically. A boat's kind can't change once it has trips.
+- Existing accounts and boats are marked as cargo.
+- Speedboat sign-up opens with step 4. Until then the choice shows "Coming
+  soon" and takes a mobile number, so nobody lands in an empty app.
+- The Free and Pro plans stay as they are and count boats of either kind.
+
+## Approaches considered
+
+1. **Join the two apps (chosen by the owner).** SeaFare's cargo screens and
+   ViyafaariGo's booking, fleet and staff screens on one server and sign-in.
+   Reuses the most finished work; the two sets of screens need matching up.
+2. Rebuild ViyafaariGo's screens inside SeaFare's page. Most uniform, much
+   slower, and makes an already large page larger.
+3. Two apps with a link. Quick, but two sign-ins and separate records.
+
+## How it fits together
+
+- `index.html` stays the front door: sign-up, sign-in, customer links, cargo.
+- ViyafaariGo's screens go in `fleet/` on the same website. They share the
+  signed-in session and the bottom bar, so moving between them feels like
+  one app.
+- ViyafaariGo's rules file (seats, refunds, payslips, service and departure
+  checks) has no screen or storage code, so the server uses the same file.
+- Its storage file is replaced by one that talks to the SeaFare server.
+  Sample data, the sample sign-in and its separate admin side are removed.
+- Its dates are stored as "days from today". On the server they become real
+  dates in Maldives time.
+
+### Records
+
+- Cargo keeps its current storage, so existing data isn't moved.
+- New records (fuel, engine hours, faults, repairs, documents, costs,
+  attendance, leave, pay) are saved one by one rather than as one large list,
+  so two people saving at once don't overwrite each other.
+- Bookings get their own tables. The database itself refuses a second booking
+  for the same seat on an overlapping part of the same trip.
+- Staff become one list per owner, linked to boats. Today's per-boat staff and
+  manager lists are copied in and their PINs keep working.
+
+## Step 1: sign-in, private data and owner type
+
+This step is fully designed here. Steps 2 to 5 each get a short design of
+their own, approved before that step is built.
+
+### Sign-in
+
+- Signing in gives the phone a session that the server checks on every request.
+- Sessions last 60 days from last use. Signing out, changing a PIN or password,
+  or removing a person ends their sessions.
+- Repeated wrong PINs or passwords cause a growing wait.
+- When this goes live, everyone signs in once more. PINs stay the same.
+
+### Who can do what
+
+| | Owner | Manager | Staff | Customer |
+|---|---|---|---|---|
+| Trips and cargo | all | all | load, deliver, collect | send, track own |
+| Prices, bank details, boat account | yes | view what invoices need | view what invoices need | bank details on own invoice |
+| Staff list | yes | staff only | no | no |
+| Delete a boat | with account password | no | no | no |
+
+The server enforces this; hiding a button is never the only protection.
+Everything is limited to the owner's own boats.
+
+### Customers
+
+Customer links and printed QR codes keep working, without an account.
+
+- The customer page receives the boat name, contacts and the open trip.
+- Sending cargo adds one record. The server sets its code, status and price.
+- Tracking needs the full tracking code or a full mobile number, and returns
+  only matching cargo.
+- The receiver suggestions on the customer form come from that customer's own
+  phone. Staff keep today's suggestions from the boat's records.
+
+### Going live
+
+1. The database gains the new tables and columns. Nothing existing is removed.
+2. The new server and website are released together at a quiet time.
+3. An old page still open on a phone is asked to refresh, and loses nothing
+   that was already saved.
+4. To go back, the previous server and page are restored; the added tables
+   don't affect them.
+
+`neon-schema.sql` is also brought up to date so a new database works.
+
+### Done when
+
+- Each role is tested against every server address, including another owner's
+  boat and no sign-in at all, and gets only what the table above allows.
+- The full cargo trip, staff, manager, customer and admin checks pass on a
+  phone-sized screen, in English and Dhivehi.
+- A copy of old-style data opens unchanged after the database update.
+- An old customer link and an old staff link still work.
+
+## Steps 2 to 5 in outline
+
+2. **Fleet.** Boat list with status, "Needs attention", fuel, engine hours,
+   faults, repairs, documents. A boat in maintenance can't start a trip.
+   Staff can log fuel and hours and report a fault.
+3. **Staff.** One list across boats, roster, attendance, leave and salary.
+   Only the owner sees everyone's pay; each person sees their own payslip.
+4. **Speedboat booking.** Seat layouts, routes, schedules, counter sales,
+   passengers booking for themselves, QR tickets, boarding, passenger lists
+   and parcels. New speedboat owners need Super Admin approval before they
+   can sell to the public, as in ViyafaariGo.
+5. **Money.** Cargo and ticket income minus fuel, repairs, pay and other costs,
+   per boat and per trip.
+
+The live map, which needs location from each boat, is considered after step 5.
+
+## Calls made by the builder, open to correction
+
+- Speedboat sign-up waits for step 4 instead of opening empty.
+- Passengers can book for themselves, not only through staff.
+- Agents, contracts and charters stay hidden.
+- Everyone signs in once more when step 1 goes live.
+- The customer form no longer suggests receivers from the boat's records.
