@@ -31,7 +31,8 @@ function customerSignedOut(){ keepCustomer(null); passenger.forget(); passenger.
    Before a slip can be sent, the amount and the account number are read from
    the picture on the phone. The boat still looks at the slip and at its bank. */
 const slipWants = data => [[data.ticket.total, data.bank.number, fmtMoney], [data.ticket.totalUsd, data.bank.usd, usdWord]].filter(x => x[0] && x[1]).map(([amount, account, word]) => ({ amount, account: String(account), word: word(amount), usd: word === usdWord }));
-// '' when the words on the slip fit one of the payments, or what is wrong.
+// '' when the words on the slip fit one of the payments, or what is wrong: a
+// sentence, or the amount and the account one by one: { name, ok, must, seen }.
 function slipSays(words, wants){
   const text = words.split('\n').filter(l => !/^\W*from\b/i.test(l)).join('\n'), digits = text.replace(/(\d)[ -]+(?=\d)/g, '$1');
   const amounts = [...text.matchAll(/(?<![\d.,])(\d[\d,]*)[.,](\d{2})(?![\d.,]*\d)/g)].map(m => Number(`${m[1].replace(/,/g, '')}.${m[2]}`)).concat([...text.matchAll(/(?:MVR|USD|\$)\s*(\d[\d,]*)(?![\d.,])/gi)].map(m => Number(m[1].replace(/,/g, ''))));
@@ -39,7 +40,10 @@ function slipSays(words, wants){
   if(!wants.length || seen.some(x => x.amount && x.account)) return '';
   if(!amounts.length && !/\d{7}/.test(digits)) return t('We can\u2019t read this slip. Add a clear screenshot of the bank transfer.');
   const { w, amount, account } = seen.find(x => x.account) || seen.find(x => x.amount) || seen[0];
-  return [amount ? '' : tf('The amount on the slip must be {n}.', { n: w.word }), account ? '' : tf('The money must go to account {n}.', { n: w.account })].filter(Boolean).join(' ');
+  // What the slip shows instead, when there is only one thing it can be.
+  const only = list => { const all = [...new Set(list)]; return all.length === 1 ? all[0] : ''; };
+  const paid = only(amounts), to = only([...digits.matchAll(/(?<![\dA-Za-z])\d{12,17}(?!\d)/g)].map(m => m[0]));
+  return [{ name: 'Amount', ok: amount, must: w.word, seen: paid && (/USD|\$/i.test(text) ? usdWord : fmtMoney)(paid) }, { name: 'Account number', ok: account, must: w.account, seen: to }];
 }
 async function slipWrong(file, wants){
   if(!wants.length) return ''; // no account to compare with: the customer called the boat
@@ -92,7 +96,7 @@ const passenger = createArea({
       try{ photo = await compressImageToDataUrl(file, 1400, 0.6); wrong = await slipWrong(file, slipWants(b)); }
       catch(e){ console.error('slip not checked', e); wrong = t(photo ? 'The slip could not be checked. Check your connection and try again.' : 'That photo can\u2019t be used. Try another one.'); }
       if(paying.run !== mine) return;
-      Object.assign(paying, { photo, busy: false, wrong });
+      Object.assign(paying, { photo: wrong ? '' : photo, busy: false, wrong }); // a slip that is not right is not kept
       passenger.draw();
     },
     sendslip: async (code, b) => { if(await passenger.send('POST', openPath(`/tickets/${code}/slip`), { photo: paying.photo }, { button: b, say: 'Sent', slow: true })){ noSlip(); passenger.clear(); } passenger.draw(); },
@@ -189,6 +193,12 @@ function publicTicket(data, code){
     ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + sfList(b.people.map(p => sfLine(p.name, `${tf('Seat {n}', { n: p.seat })}, ${priceWord(p.fare, p.usd)}`, p.boarded ? fleetPill('in_transit', t('On board')) : '')))}
     ${contact}<div class="fl-stack">${live && b.paid ? sfBtn(t('Send the ticket'), arDo('share', b.code)) : ''}${live && !b.paid && !b.hasSlip && !data.signIn ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}</div>`;
 }
+// Why a slip was not taken. Nothing of it was uploaded.
+function slipRefusal(wrong){
+  const title = `<b>${t('This slip was not accepted')}</b>`;
+  if(typeof wrong === 'string') return `<div class="slip-no" role="alert">${title}<p>${esc(wrong)}</p></div>`;
+  return `<div class="slip-no" role="alert">${title}<p>${t('It was not uploaded, because it does not match this booking.')}</p>${wrong.map(x => `<div class="slip-row${x.ok ? ' ok' : ''}"><i aria-hidden="true">${x.ok ? '\u2713' : '\u2715'}</i><div><b>${esc(t(x.name))}</b>${x.ok ? `<span>${t('Matches')}</span>` : `${x.seen ? `<span>${esc(tf('On your slip: {n}', { n: x.seen }))}</span>` : `<span>${t('Not found on your slip')}</span>`}<span>${esc(tf('It must be: {n}', { n: x.must }))}</span>`}</div></div>`).join('')}</div>`;
+}
 // Not paid yet: the total and a button; then the account and the slip; then waiting for the boat.
 function toPay(b, { data, seats, many, known, ask, copyRow }){
   const total = `<div class="fl-card pay-total"><span>${t('To pay')}</span><b>${esc(bothWord(b.total, b.totalUsd))}</b><span>${esc(`${many}: ${seats}`)}</span></div>`;
@@ -201,8 +211,9 @@ function toPay(b, { data, seats, many, known, ask, copyRow }){
     ${ask ? `<p class="sub">${esc(`${tf('To pay: {n}.', { n: ask })} ${t('Call the boat to ask where to pay.')}`)}</p>` : ''}
     ${sfGroup(t('Payment slip'))}<div class="fl-card"><input type="file" accept="image/*" id="slip-file" ${arDo('slipfile')} style="display:none;">
       ${paying.busy ? `<p class="sub" role="status" style="margin:0;">${t('Checking the amount and account number\u2026')}</p>`
-        : paying.photo ? `<img class="fl-photo" src="${paying.photo}" alt="${t('Payment slip')}">${paying.wrong ? `<div class="fl-stop" role="alert"><b>${t('This slip does not match')}</b>${esc(paying.wrong)}</div>` : known.length ? `<p class="slip-ok">${fleetPill('delivered', t('Amount and account match'))}</p>` : ''}<div class="fl-stack">${paying.wrong ? '' : sfBtn(t('Send the slip'), arDo('sendslip', b.code), 'btn-primary btn-lg')}${sfBtn(t('Choose another photo'), arDo('pickslip'), paying.wrong ? 'btn-primary btn-lg' : '')}</div>`
-        : `${paying.wrong ? `<div class="fl-stop" role="alert">${esc(paying.wrong)}</div>` : ''}<p class="sub" style="margin:0 0 12px;">${t('After you have paid, add a photo or screenshot of the bank transfer. The amount and account number must match.')}</p>${sfBtn(t('Add the payment slip'), `${arDo('pickslip')} style="width:100%;"`, 'btn-primary btn-lg')}`}</div>`;
+        : paying.photo ? `<img class="fl-photo" src="${paying.photo}" alt="${t('Payment slip')}">${known.length ? `<p class="slip-ok">${fleetPill('delivered', t('Amount and account match'))}</p>` : ''}<div class="fl-stack">${sfBtn(t('Send the slip'), arDo('sendslip', b.code), 'btn-primary btn-lg')}${sfBtn(t('Choose another photo'), arDo('pickslip'))}</div>`
+        : paying.wrong ? `${slipRefusal(paying.wrong)}${sfBtn(t('Choose another photo'), `${arDo('pickslip')} style="width:100%;"`, 'btn-primary btn-lg')}`
+        : `<p class="sub" style="margin:0 0 12px;">${t('After you have paid, add a photo or screenshot of the bank transfer. The amount and account number must match.')}</p>${sfBtn(t('Add the payment slip'), `${arDo('pickslip')} style="width:100%;"`, 'btn-primary btn-lg')}`}</div>`;
 }
 // While the boat checks the payment, the ticket comes by itself.
 setInterval(async () => {

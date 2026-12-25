@@ -162,3 +162,11 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .pay-total span{ display:block;color:var(--ink-soft);font-size:calc(14px * var(--en-scale)); }
 .pay-total b{ display:block;font-size:calc(26px * var(--en-scale));font-weight:500;margin:4px 0;overflow-wrap:anywhere; }
 .slip-ok{ margin:0 0 12px; }
+.slip-no{ background:var(--bad-bg);color:var(--bad-ink);border-radius:14px;padding:14px;margin-bottom:14px;font-size:calc(14px * var(--en-scale));line-height:1.45; }
+.slip-no > b{ display:block;font-size:calc(16px * var(--en-scale)); }
+.slip-no p{ margin:2px 0 0; }
+.slip-row{ display:flex;gap:10px;border-top:1px solid currentColor;margin-top:12px;padding-top:10px;overflow-wrap:anywhere; }
+.slip-row i{ font-style:normal;flex:none;width:18px; }
+.slip-row > div{ min-width:0; }
+.slip-row b,.slip-row span{ display:block; }
+.slip-row.ok{ color:var(--ok-ink); }
