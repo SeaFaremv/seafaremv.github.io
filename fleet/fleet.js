@@ -545,7 +545,10 @@ function renderFleetForm(panel){
     button.disabled = true;
     try{
       let result = 'saved';
-      if(kind === 'details') await withRetries(signal => api(`/api/fleet/${CURRENT_BOAT_ID}/details`, { method: 'PUT', signal, body: v }), { retries: 1 });
+      if(kind === 'details'){
+        await withRetries(signal => api(`/api/fleet/${CURRENT_BOAT_ID}/details`, { method: 'PUT', signal, body: v }), { retries: 1 });
+        await loadFleetBoat(); // the next form asks for the hours of each engine
+      }
       else if(kind === 'boat') await withRetries(signal => api('/api/boat-requests', { method: 'POST', signal, body: v }), { retries: 0, timeoutMs: 60000 });
       else result = entry ? await changeEntry(entry, v, photo) : await saveEntry(kind, v, photo);
       if(fleet.form !== form) return; // left the form meanwhile
