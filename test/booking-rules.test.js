@@ -36,6 +36,32 @@ test('a booking has a name, a number and a free seat for everyone', () => {
   assert.equal(r.cleanBooking({ ...ok, people: [{ name: 'A', seat: '7' }] }, route, free, true).taken, true);
   assert.equal(r.cleanBooking({ ...ok, mobile: '+44 7700 900123' }, route, free, true).error, undefined);
 });
+test('children and infants have their own prices, and the owner sets the ages', () => {
+  const f = (local, usd, child, infant) => ({ local, usd, child, infant });
+  const given = { stops: ['A', 'B'], ages: { infant: '2', child: '12' }, fares: { '0-1': f('100', '20', { local: '60', usd: '' }, { local: '', usd: '5' }) } }, { data } = r.cleanRoute(given);
+  assert.deepEqual([data.ages, data.fares['0-1']], [{ infant: 2, child: 12 }, { local: 100, usd: 20, child: { local: 60, usd: null }, infant: { local: null, usd: 5 } }]);
+  const back = r.direction(data, true), price = p => r.fare(back, 0, 1, p);
+  assert.deepEqual(back.ages, data.ages);
+  assert.deepEqual([price({}), price({ child: true }), price({ infant: true }), price({ visitor: true, child: true }), price({ visitor: true, infant: true })], [100, 60, 0, 20, 5]);
+  const zero = r.cleanRoute({ ...given, fares: { '0-1': f(100, '', { local: 0, usd: 9 }, {}) } }).data;
+  assert.equal(r.fare(zero, 0, 1, { child: true }), 0); // zero is a price, empty is not
+  assert.equal(zero.fares['0-1'].child.usd, null); // no tourist tickets at all
+  // Turned off: not sold, but the age and prices are kept.
+  const some = off => r.cleanRoute({ ...given, off }).data, no = some(['child', 'infant', 'x']);
+  assert.deepEqual([no.off, no.ages, no.fares['0-1'].child, r.direction(no, true).off], [['child', 'infant'], data.ages, data.fares['0-1'].child, ['child', 'infant']]);
+  assert.deepEqual(r.cleanRoute({ ...given, off: ['infant'], ages: { infant: '', child: 1 } }).data.ages, { infant: 2, child: 1 });
+  assert.ok(r.cleanRoute({ ...given, off: ['infant'], ages: { infant: 2, child: '' } }).error);
+  for(const ages of [{}, null, { infant: 2, child: 2 }, { infant: 0, child: 12 }, { infant: 2, child: 19 }, { infant: 1.5, child: 12 }, { infant: 'x', child: 12 }]) assert.match(r.cleanRoute({ ...given, ages }).error || '', /ages/, JSON.stringify(ages));
+  assert.ok(r.cleanRoute({ ...given, fares: { '0-1': f(100, 20, { local: '-5' }, {}) } }).error);
+  const free = new Set(['1', '2']), sell = (people, isPublic, run = data) => r.cleanBooking({ from: 0, to: 1, name: 'Ali', mobile: '7771234', people: people.map((p, i) => ({ name: 'P', seat: String(i + 1), ...p })) }, run, free, isPublic);
+  assert.deepEqual([sell([{}, { infant: true, child: true }], true).data.total, sell([{}, { infant: true, child: true }], true).data.people[1].child], [100, false]);
+  assert.match(sell([{ infant: true }], true).error, /adult/);
+  assert.equal(sell([{ infant: true }], false).data.total, 0); // the ticket office may
+  assert.match(sell([{ infant: true }], true, route).error, /infant/);
+  assert.match(sell([{}, { infant: true }], false, some(['infant'])).error, /infant/);
+  assert.match(sell([{}, { child: true }], false, some(['child'])).error, /child/);
+  assert.equal(sell([{}, { child: true }], false, some(['infant'])).data.total, 160);
+});
 test('when a seat can still be sold', () => {
   const t = { day: '2027-01-10', leaves: '14:00', stops: route.stops, status: 'open', step: 0 }, at = r.leavesAt(t);
   assert.equal(new Date(at).toISOString(), '2027-01-10T09:00:00.000Z');

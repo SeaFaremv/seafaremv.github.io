@@ -485,6 +485,7 @@ CREATE TABLE IF NOT EXISTS speed_passengers (
   boarded_at  TIMESTAMPTZ
 );
 ALTER TABLE speed_passengers ADD COLUMN IF NOT EXISTS usd BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE speed_passengers ADD COLUMN IF NOT EXISTS infant BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS speed_passengers_booking_idx ON speed_passengers (booking_id);
 CREATE TABLE IF NOT EXISTS speed_seats (
   trip_id     TEXT NOT NULL REFERENCES speed_trips(id) ON DELETE CASCADE,

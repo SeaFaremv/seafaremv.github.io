@@ -118,6 +118,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         boarded_at  TIMESTAMPTZ
       )`;
     await sql`ALTER TABLE speed_passengers ADD COLUMN IF NOT EXISTS usd BOOLEAN NOT NULL DEFAULT false`;
+    await sql`ALTER TABLE speed_passengers ADD COLUMN IF NOT EXISTS infant BOOLEAN NOT NULL DEFAULT false`;
     await sql`CREATE INDEX IF NOT EXISTS speed_passengers_booking_idx ON speed_passengers (booking_id)`;
     await sql`
       CREATE TABLE IF NOT EXISTS speed_seats (
@@ -232,7 +233,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   const showBooking = (b, people, organizationId) => ({
     id: b.id, code: b.code, tripId: b.trip_id, from: b.from_stop, to: b.to_stop, name: b.name, mobile: b.mobile, total: Number(b.total), totalUsd: Number(b.total_usd), status: b.status,
     keepUntil: b.keep_until, hasSlip: b.has_slip, slipRefused: b.slip_refused, method: b.method, paidAt: b.paid_at, refund: Number(b.refund), refundUsd: Number(b.refund_usd), refundedAt: b.refunded_at, ended: b.ended, by: b.made_by, isPublic: b.public,
-    people: people.filter(p => p.booking_id === b.id).map(p => ({ id: p.id, seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, fare: Number(p.fare), usd: p.usd, boardedAt: p.boarded_at, ...(organizationId && { idNo: p.id_no ? decryptField(p.id_no, organizationId) : '' }) })),
+    people: people.filter(p => p.booking_id === b.id).map(p => ({ id: p.id, seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, infant: p.infant, fare: Number(p.fare), usd: p.usd, boardedAt: p.boarded_at, ...(organizationId && { idNo: p.id_no ? decryptField(p.id_no, organizationId) : '' }) })),
   });
   async function bookingsWhere(rows, organizationId){
     const people = await sql`SELECT * FROM speed_passengers WHERE booking_id = ANY(${rows.map(b => b.id)}::text[]) ORDER BY length(seat), seat`;
@@ -265,7 +266,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
             FROM speed_trips WHERE id = ${t.id} AND status IN ('open', 'sea') AND step <= ${2 * data.from}::int`,
         // In one order, so two groups wanting the same seats don't wait for each other.
         ...[...data.people].sort((a, b) => a.seat - b.seat).flatMap((p, i) => [
-          sql`INSERT INTO speed_passengers (id, booking_id, seat, name, visitor, child, id_no, fare, usd) VALUES (${`${id}:${i}`}, ${id}, ${p.seat}, ${p.name}, ${p.visitor}, ${p.child}, ${p.idNo ? encryptField(p.idNo, t.organization_id) : null}, ${p.fare}, ${p.usd})`,
+          sql`INSERT INTO speed_passengers (id, booking_id, seat, name, visitor, child, infant, id_no, fare, usd) VALUES (${`${id}:${i}`}, ${id}, ${p.seat}, ${p.name}, ${p.visitor}, ${p.child}, ${p.infant}, ${p.idNo ? encryptField(p.idNo, t.organization_id) : null}, ${p.fare}, ${p.usd})`,
           sql`INSERT INTO speed_seats (trip_id, seat, leg, booking_id) SELECT ${t.id}, ${p.seat}, leg, ${id} FROM generate_series(${data.from}::int, ${data.to - 1}::int) AS leg`,
         ]),
       ]);
@@ -355,6 +356,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const old = (await sql`SELECT organization_id, data FROM speed_routes WHERE id = ${id}`)[0];
       if(old && old.organization_id !== org) return no(res, 409, 'Something went wrong. Try again.');
       if(old && JSON.stringify(old.data.stops) !== JSON.stringify(data.stops)) return no(res, 400, 'The stops can\u2019t change. Add a new route instead.');
+      // A page opened before children had prices of their own would wipe them.
+      if(old && old.data.ages && !data.ages) return no(res, 409, 'The app was updated. Close it, open it again and change the prices.');
       const ahead = JSON.stringify(rules.direction(data, false)), back = JSON.stringify(rules.direction(data, true));
       await sql`
         INSERT INTO speed_routes (id, organization_id, data, ahead, back) VALUES (${id}, ${org}, ${JSON.stringify(data)}::jsonb, ${ahead}::jsonb, ${back}::jsonb)
@@ -688,7 +691,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const t = await tripRow(req.params.tripId), from = Number(req.query.from), to = Number(req.query.to);
       if(!isPublicTrip(t) || !(from >= 0 && from < to && to < t.run.stops.length)) return no(res, 404, 'This trip is no longer here.');
       if(!rules.selling(stepOf(t), from, true, Date.now())) return no(res, 409, CLOSED);
-      res.json({ ok:true, trip: { id: t.id, boatName: t.boat_name, day: t.day, leaves: t.leaves, stops: t.run.stops, from, to, fare: t.run.fares[`${from}-${to}`], childPct: t.run.childPct, layout: layoutOf(t), taken: [...await takenSeats(t.id, from, to)], holdHours: t.hold_hours, most: rules.PUBLIC_MAX } });
+      res.json({ ok:true, trip: { id: t.id, boatName: t.boat_name, day: t.day, leaves: t.leaves, stops: t.run.stops, from, to, fare: t.run.fares[`${from}-${to}`], childPct: t.run.childPct, ages: t.run.ages, off: t.run.off, layout: layoutOf(t), taken: [...await takenSeats(t.id, from, to)], holdHours: t.hold_hours, most: rules.PUBLIC_MAX } });
     }));
     app.post(`${open}/trips/:tripId/bookings`, limit('book', 20, 60), answer(async (req, res) => {
       const t = await tripRow(req.params.tripId);
@@ -711,7 +714,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const signIn = !row.paid_at && row.status !== 'cancelled' && await asksSignIn(req, row);
       const bank = v => typeof v === 'string' && v ? decryptField(v, t.boat_id) : '';
       res.json({ ok:true, trip, contact: set.c || t.contact_number || '', signIn, bank: signIn ? {} : { name: bank(set.a), number: bank(set.n), usd: bank(set.u) },
-        ticket: { code: b.code, from: b.from, to: b.to, name: signIn ? '' : b.name, total: b.total, totalUsd: b.totalUsd, status: b.status, keepUntil: b.keepUntil, hasSlip: b.hasSlip, slipRefused: b.slipRefused, byBoat: !b.isPublic, paid: !!b.paidAt, refund: b.refund, refundUsd: b.refundUsd, refunded: !!b.refundedAt, ended: b.ended, people: b.people.map(p => ({ seat: p.seat, name: signIn ? '' : p.name, visitor: p.visitor, child: p.child, fare: p.fare, usd: p.usd, boarded: !!p.boardedAt })) } });
+        ticket: { code: b.code, from: b.from, to: b.to, name: signIn ? '' : b.name, total: b.total, totalUsd: b.totalUsd, status: b.status, keepUntil: b.keepUntil, hasSlip: b.hasSlip, slipRefused: b.slipRefused, byBoat: !b.isPublic, paid: !!b.paidAt, refund: b.refund, refundUsd: b.refundUsd, refunded: !!b.refundedAt, ended: b.ended, people: b.people.map(p => ({ seat: p.seat, name: signIn ? '' : p.name, visitor: p.visitor, child: p.child, infant: p.infant, fare: p.fare, usd: p.usd, boarded: !!p.boardedAt })) } });
     }));
     app.post(`${open}/tickets/:code/slip`, limit('slip', 20, 60), answer(async (req, res) => {
       const b = await byCode(req.params.code), photo = photoOf(req.body && req.body.photo);

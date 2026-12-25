@@ -43,32 +43,55 @@ function cleanSeats(raw, passengers){
 
 /* Routes: stops in order, and a fare for each pair of them: { local, usd }.
    Locals pay in MVR and tourists in USD. No usd price: no tourist tickets.
-   Amounts in the two currencies are never added together. */
+   Amounts in the two currencies are never added together.
+   Children and infants have their own prices, in the same two currencies:
+   { child: { local, usd }, infant: { local, usd } }. No child price: as an
+   adult. No infant price: free. `ages` are the owner's: { infant: 2, child: 12 }
+   means under 2, and 2 to 11. `off` are the ones the owner doesn't sell; their
+   age and prices are kept for when they are turned on again.
+   Routes saved before that have only childPct. */
+const LITTLE = ['child', 'infant'];
+function cleanAges(raw, off){
+  const v = raw || {}, age = (who, usual) => { const n = number(v[who], 18, 2); return Number.isInteger(n) && n >= 1 ? n : off.includes(who) ? usual : NaN; };
+  const infant = age('infant', 2), child = age('child', 12);
+  return infant && child && (off.length || child > infant) ? { infant, child } : null;
+}
+const sells = (run, who) => !!run.ages && !(run.off || []).includes(who);
 function cleanRoute(raw){
   const v = raw || {}, stops = (Array.isArray(v.stops) ? v.stops : []).map(s => text(s, 60)).filter(Boolean);
   if(stops.length < 2) return { error: 'Enter where the route starts and ends.' };
   if(stops.length > MAX_STOPS) return { error: 'A route can have up to 6 stops.' };
   if(new Set(stops.map(plain)).size !== stops.length) return { error: 'The same stop is there twice.' };
-  const fares = {}, given = v.fares || {};
+  const fares = {}, given = v.fares || {}, off = LITTLE.filter(who => Array.isArray(v.off) && v.off.includes(who)), ages = v.ages === undefined ? null : cleanAges(v.ages, off);
+  if(v.ages !== undefined && !ages) return { error: 'Check the ages. A child is older than an infant.' };
   for(let a = 0; a < stops.length; a++) for(let b = a + 1; b < stops.length; b++){
     const f = given[`${a}-${b}`] || {}, local = number(f.local, 1000000, 2), usd = number(f.usd, 100000, 2);
     if(!local || Number.isNaN(local) || Number.isNaN(usd)) return { error: 'Enter every ticket price.' };
-    fares[`${a}-${b}`] = { local, usd: usd || null };
+    const one = { local, usd: usd || null };
+    if(ages) for(const who of LITTLE){
+      const p = f[who] || {}, mvr = number(p.local, 1000000, 2), dollars = number(p.usd, 100000, 2);
+      if(Number.isNaN(mvr) || Number.isNaN(dollars)) return { error: 'Check the numbers.' };
+      one[who] = { local: mvr, usd: one.usd ? dollars : null };
+    }
+    fares[`${a}-${b}`] = one;
   }
   const childPct = number(v.childPct, 100, 0), parcel = number(v.parcel, 1000000, 2);
   if(Number.isNaN(childPct) || Number.isNaN(parcel)) return { error: 'Check the numbers.' };
-  return { data: { stops, fares, childPct: childPct === null ? 100 : childPct, parcel: parcel || 0 } };
+  return { data: { stops, fares, childPct: ages || childPct === null ? 100 : childPct, parcel: parcel || 0, ...(ages && { ages, off }) } };
 }
 // The route as it is travelled: the other way round, the fares stay the same.
 function direction(route, back){
-  if(!back) return { stops: route.stops, fares: route.fares, childPct: route.childPct, parcel: route.parcel };
+  const same = { childPct: route.childPct, parcel: route.parcel, ...(route.ages && { ages: route.ages, off: route.off }) };
+  if(!back) return { stops: route.stops, fares: route.fares, ...same };
   const last = route.stops.length - 1, fares = {};
   for(const [k, f] of Object.entries(route.fares)){ const [a, b] = k.split('-').map(Number); fares[`${last - b}-${last - a}`] = f; }
-  return { stops: [...route.stops].reverse(), fares, childPct: route.childPct, parcel: route.parcel };
+  return { stops: [...route.stops].reverse(), fares, ...same };
 }
 const fare = (run, from, to, p) => {
-  const f = run.fares[`${from}-${to}`];
-  return round((p.visitor ? f.usd : f.local) * (p.child ? run.childPct / 100 : 1));
+  const f = run.fares[`${from}-${to}`], money = p.visitor ? 'usd' : 'local', set = who => f[who] ? f[who][money] : null;
+  if(p.infant) return set('infant') || 0;
+  if(p.child && run.ages) return set('child') === null ? f[money] : set('child');
+  return round(f[money] * (p.child ? run.childPct / 100 : 1));
 };
 
 const clock = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null;
@@ -108,10 +131,14 @@ function cleanBooking(raw, run, free, isPublic){
     if(!p || !text(p.name, 80)) return { error: 'Enter the name of every passenger.' };
     if(typeof p.seat !== 'string' || out.some(o => o.seat === p.seat)) return { error: 'Choose a seat for every passenger.' };
     if(!free.has(p.seat)) return { taken: true, error: 'One of these seats was just taken. Choose again.' };
-    const one = { name: text(p.name, 80), seat: p.seat, visitor: p.visitor === true, child: p.child === true, idNo: text(p.idNo, 40) };
+    const one = { name: text(p.name, 80), seat: p.seat, visitor: p.visitor === true, child: p.child === true && p.infant !== true, infant: p.infant === true, idNo: text(p.idNo, 40) };
     if(one.visitor && !run.fares[`${v.from}-${v.to}`].usd) return { error: 'There is no tourist price for this trip yet.' };
+    if(one.child && run.ages && !sells(run, 'child')) return { error: 'There is no child price for this trip.' };
+    if(one.infant && !sells(run, 'infant')) return { error: 'There is no infant price for this trip.' };
     out.push({ ...one, usd: one.visitor, fare: fare(run, v.from, v.to, one) });
   }
+  // Nobody at the boat sees a free booking first, so little ones come with an adult.
+  if(isPublic && !out.some(p => p.fare)) return { error: 'An infant travels with an adult. Add a seat for the adult.' };
   return { data: { from: v.from, to: v.to, name, mobile, people: out, total: sumOf(out, false), totalUsd: sumOf(out, true) } };
 }
 

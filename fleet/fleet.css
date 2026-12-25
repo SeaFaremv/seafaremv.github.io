@@ -181,3 +181,12 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .deck-top{ display:flex;align-items:flex-start;justify-content:space-between;gap:12px; }
 .deck-top .btn{ width:46px;min-height:46px;padding:0;flex:none; }
 .fl-trip .fl-sails{ font-size:calc(12.5px * var(--en-scale));overflow-wrap:anywhere; }
+.fare-grid{ display:grid;grid-template-columns:minmax(62px,auto) 1fr 1fr;gap:8px 10px;align-items:center;margin-bottom:16px; }
+.fare-grid > *,.fare-row > *{ min-width:0; }
+.fare-row{ display:contents; }
+.fare-row[hidden],.fare-age[hidden]{ display:none; }
+.sf-person .fare-switch{ padding:4px 0;margin:0 0 12px;border:0;background:none; }
+.fare-grid > span{ font-size:calc(13.5px * var(--en-scale)); }
+.fare-grid input{ margin:0; }
+.fare-who{ font-size:calc(14.5px * var(--en-scale));line-height:1.25; }
+.fare-who small{ display:block;color:var(--ink-soft);font-size:calc(12px * var(--en-scale)); }

@@ -894,6 +894,33 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal(staffSees.status, 200);
       assert.equal('people' in staffSees, false);
     });
+    await t.test('child and infant tickets, at the owner\u2019s ages and prices', async () => {
+      const little = { child: { local: 70, usd: 12 }, infant: { local: '', usd: '' } }, priced = { ...route, childPct: undefined, ages: { infant: 3, child: 10 }, fares: Object.fromEntries(Object.entries(route.fares).map(([k, f]) => [k, { ...f, ...little }])) };
+      assert.equal((await send('PUT', '/routes/route-one', priced, S1.manager)).status, 403);
+      assert.equal((await send('PUT', '/routes/route-one', { ...priced, ages: { infant: 5, child: 4 } })).status, 400);
+      const T = (await trips(day(12)))[0], before = (await q("SELECT data, ahead, back FROM speed_routes WHERE id = 'route-one'"))[0];
+      // A route from before has no infants.
+      const infants = () => booking([3, 4], { people: [{ name: 'Mum', seat: '3' }, { name: 'Baby', seat: '4', infant: true }] });
+      assert.equal((await send('POST', `/trips/${T.id}/bookings`, infants())).status, 400);
+      assert.equal((await send('PUT', '/routes/route-one', priced)).status, 200);
+      const sold = await send('POST', `/trips/${T.id}/bookings`, { ...infants(), people: [...infants().people, { name: 'Kid', seat: '5', child: true }, { name: 'Tot', seat: '6', child: true, visitor: true }] });
+      assert.equal(sold.status, 200, sold.message);
+      const seen = await open(T.id), b = seen.bookings.find(x => x.people.length === 4);
+      assert.deepEqual([seen.trip.ages, b.total, b.totalUsd, b.people.map(p => [p.fare, p.child, p.infant])], [{ infant: 3, child: 10 }, 200, 12, [[130, false, false], [0, false, true], [70, true, false], [12, true, false]]]);
+      const sells = to => q('UPDATE organizations SET sells = $2 WHERE id = $1', [S1.organizationId, to]), was = (await q('SELECT sells FROM organizations WHERE id = $1', [S1.organizationId]))[0].sells;
+      await sells('yes');
+      assert.deepEqual((await get(`${pub}/trips/${T.id}?from=0&to=2`)).trip.ages, { infant: 3, child: 10 });
+      const alone = { ...booking([1]), people: [{ name: 'Baby', seat: '1', infant: true }] };
+      assert.equal((await post(`${pub}/trips/${T.id}/bookings`, alone)).status, 400);
+      await sells(was);
+      // An old page can't wipe the prices; sold tickets keep theirs.
+      assert.equal((await send('PUT', '/routes/route-one', route)).status, 409);
+      await send('PUT', '/routes/route-one', { ...priced, fares: { ...priced.fares, '0-2': { ...priced.fares['0-2'], infant: { local: 15 } } } });
+      assert.equal((await open(T.id)).bookings.find(x => x.id === b.id).total, 200);
+      // As it was, for the tests below.
+      await q("UPDATE speed_routes SET data = $1, ahead = $2, back = $3 WHERE id = 'route-one'", [before.data, before.ahead, before.back]);
+      await q("UPDATE speed_trips SET run = CASE WHEN back THEN $2::jsonb ELSE $1::jsonb END WHERE route_id = 'route-one'", [before.ahead, before.back]);
+    });
     await t.test('the fleet card names who sails each trip', async () => {
       const boat = (await get('/api/fleet', S1.token)).boats.find(b => b.id === S1.boatId);
       assert.ok(boat.trips.length > 0);

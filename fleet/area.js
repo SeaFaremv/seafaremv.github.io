@@ -280,3 +280,27 @@ function qrPicture(text){
   return `<svg class="sf-qr" viewBox="0 0 33 33" role="img" aria-label="QR"><rect width="33" height="33" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
 const spaced = code => code.replace(/(.{5})(?=.)/, '$1 ');
+// Children and infants. `x` is the trip or route: the owner's ages are on it.
+// Who somebody is, as letters: v for a tourist, c for a child, i for an infant.
+const agesWord = (from, to) => to - from > 1 ? tf('{a} to {b}', { a: from, b: to - 1 }) : String(from);
+const sellsTo = (x, l) => x.ages ? !(x.off || []).includes(l === 'c' ? 'child' : 'infant') : l === 'c' && x.childPct < 100;
+const childAges = (ages, infants) => infants ? agesWord(ages.infant, ages.child) : tf('under {n}', { n: ages.child });
+const littleWord = (x, k) => k.includes('i') ? tf('infant, under {n}', { n: x.ages.infant }) : x.ages ? tf('child, {n}', { n: childAges(x.ages, sellsTo(x, 'i')) }) : t('child');
+const upper = s => s[0].toUpperCase() + s.slice(1);
+function kindPrice(x, f, k){
+  const money = k.includes('v') ? 'usd' : 'local', set = who => f[who] ? f[who][money] : null;
+  if(k.includes('i')) return set('infant') || 0;
+  if(k.includes('c') && x.ages) return set('child') === null ? f[money] : set('child');
+  return Math.round(f[money] * (k.includes('c') ? x.childPct / 100 : 1) * 100) / 100;
+}
+const kindCost = (x, f, k) => { const n = kindPrice(x, f, k); return n ? priceWord(n, k.includes('v')) : t('free'); };
+// Who can be sold a ticket: [letters, words].
+function kindsOf(x, f){
+  const people = [['', t('Local')], ...(f.usd ? [['v', t('Tourist')]] : [])], little = ['c', 'i'].filter(l => sellsTo(x, l));
+  return [...people, ...little.flatMap(l => people.map(([k, w]) => [k + l, `${w} ${littleWord(x, l)}`]))];
+}
+// "Child, 2 to 11: MVR 50.00, tourist USD 8.00"
+const littleFares = (x, f) => ['c', 'i'].filter(l => sellsTo(x, l)).map(l => {
+  const local = kindCost(x, f, l), tourist = f.usd ? kindCost(x, f, 'v' + l) : '';
+  return `${upper(littleWord(x, l))}: ${tourist && tourist !== local ? tf('{a}, tourist {b}', { a: local, b: tourist }) : local}`;
+});

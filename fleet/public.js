@@ -163,7 +163,7 @@ function foundTrips(data){
 function publicSeats(data){
   const x = data.trip, taken = new Set(x.taken);
   trip4.seats = trip4.seats.filter(n => !taken.has(n));
-  return `${sfBack(arGo('trips'), t('Back'))}<h2>${t('Pick your seats')}</h2><p>${esc(`${sfWay([x.stops[x.from], x.stops[x.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p>
+  return `${sfBack(arGo('trips'), t('Back'))}<h2>${t('Pick your seats')}</h2><p>${esc(`${sfWay([x.stops[x.from], x.stops[x.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p><p class="sub">${[fareWord(x.fare), ...littleFares(x, x.fare)].map(esc).join('<br>')}</p>
     <div class="fl-card">${pickMap(x.layout, taken, trip4.seats, 'pick')}${seatWords('Yours')}</div>
     <p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Up to {n} seats in one booking.', { n: x.most }))}</p>
     ${sfBtn(trip4.seats.length ? countOf(trip4.seats.length, 'Continue with 1 seat', 'Continue with {n} seats') : t('Tap the seats'), `${arDo('names')} ${trip4.seats.length ? '' : 'disabled'}`, 'btn-primary btn-lg')}`;
@@ -190,7 +190,7 @@ function publicTicket(data, code){
     ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${b.ended === 'late' ? t('It was not paid in time.') : b.refund + b.refundUsd ? esc(tf(b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>` : ''}
     ${live && b.paid ? `<div class="fl-card ticket-qr">${qrPicture('SEAFARE:' + b.code)}<b>${spaced(b.code)}</b><small>${t('Show this when you board.')}</small></div>${sfSums([x.boards && x.status === 'open' && b.from === 0 ? [t('Boarding starts'), `${x.boards.day === x.day ? '' : `${dayName(x.boards.day)}, `}${x.boards.time}`] : null, [t('Seats'), seats], [t('Total seats'), b.people.length], [t('Paid'), bothWord(b.total, b.totalUsd)]])}` : ''}
     ${live && !b.paid ? toPay(b, { data, seats, many, known, ask, copyRow }) : ''}
-    ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + sfList(b.people.map(p => sfLine(p.name, `${tf('Seat {n}', { n: p.seat })}, ${priceWord(p.fare, p.usd)}`, p.boarded ? fleetPill('in_transit', t('On board')) : '')))}
+    ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), p.infant ? t('infant') : p.child ? t('child') : '', p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(', '), p.boarded ? fleetPill('in_transit', t('On board')) : '')))}
     ${contact}<div class="fl-stack">${live && b.paid ? sfBtn(t('Send the ticket'), arDo('share', b.code)) : ''}${live && !b.paid && !b.hasSlip && !data.signIn ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}</div>`;
 }
 // Why a slip was not taken. Nothing of it was uploaded.
