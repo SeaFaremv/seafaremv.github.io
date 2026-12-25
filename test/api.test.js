@@ -420,6 +420,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     await t.test('the same request sent twice sells once', async () => {
       const b = booking([2]), both = await Promise.all([send('POST', `/trips/${T2.id}/bookings`, b), send('POST', `/trips/${T2.id}/bookings`, b)]);
       assert.deepEqual([both[0].status, both[1].status, both[0].code === both[1].code], [200, 200, true]);
+      // Copies that arrive while the first is being saved never hear that their own seat is taken.
+      const T8 = (await trips(day(8)))[0];
+      for(let i = 1; i <= 4; i++){
+        const one = booking([i]), all = await Promise.all([0, 1, 2, 3, 4, 5].map(async n => { await new Promise(r => setTimeout(r, n * 2)); return send('POST', `/trips/${T8.id}/bookings`, one); }));
+        assert.deepEqual([...new Set(all.map(x => `${x.status} ${x.code}`))], [`200 ${all[0].code}`]);
+        await send('POST', `/bookings/${one.id}/cancel`, {});
+      }
     });
     await t.test('new seats wait until the trip has no old tickets', async () => {
       assert.equal((await send('PUT', '/seats', { ...seats, off: ['p-0-0'] })).seats, 5);

@@ -262,16 +262,21 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     }
   }
   async function sellRequest(res, t, body, isPublic, more){
-    const b = body || {}, found = goodId(b.id) && (await sql`SELECT code, trip_id FROM speed_bookings WHERE id = ${b.id}`)[0];
+    const b = body || {}, sent = async () => (await sql`SELECT code, trip_id FROM speed_bookings WHERE id = ${b.id}`)[0];
     if(!goodId(b.id)) return no(res, 400, 'Something went wrong. Try again.');
-    if(found) return found.trip_id === t.id ? res.json({ ok:true, code: found.code }) : no(res, 409, 'Something went wrong. Try again.');
+    // The same request sent again, also when the first one was saved while this one was being checked.
+    const again = found => found.trip_id === t.id ? res.json({ ok:true, code: found.code }) : no(res, 409, 'Something went wrong. Try again.');
+    let found = await sent();
+    if(found) return again(found);
     await release(t.id);
     if(Number.isInteger(b.from) && !rules.selling(stepOf(t), b.from, isPublic, Date.now())) return no(res, 409, CLOSED);
     const free = Number.isInteger(b.from) && Number.isInteger(b.to) ? await freeSeats(t, b.from, b.to) : new Set();
     const { data, error, taken } = rules.cleanBooking(b, t.run, free, isPublic);
+    if(taken && (found = await sent())) return again(found);
     if(error) return res.status(taken ? 409 : 400).json({ ok:false, taken: !!taken, error });
     if(isPublic){
       const open = await sql`SELECT count(*)::int AS n FROM speed_bookings WHERE mobile = ${data.mobile} AND status = 'held'`;
+      if(open[0].n >= 3 && (found = await sent())) return again(found);
       if(open[0].n >= 3) return no(res, 429, 'Pay for the seats you already keep first, or cancel them.');
     }
     const done = await sell(t, b.id, data, { isPublic, ...more });

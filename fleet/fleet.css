@@ -106,3 +106,13 @@ button.fl-line{ cursor:pointer; }
   body.printing-list .no-print{ display:none; }
   body.printing-list #panel{ position:absolute;inset:0 0 auto 0;overflow:visible;height:auto; }
 }
+
+/* A seat in the booking form that stays closed until it is needed */
+.sf-seat{ border:1.5px solid var(--line);border-radius:12px;margin-bottom:10px;padding:0 14px; }
+.sf-seat summary{ display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:56px;padding:8px 0;cursor:pointer;list-style:none; }
+.sf-seat summary::-webkit-details-marker{ display:none; }
+.sf-seat summary > div{ min-width:0; }
+.sf-seat summary b{ display:block;color:var(--brand);font-size:calc(14.5px * var(--en-scale)); }
+.sf-seat summary small{ color:var(--ink-soft);font-size:calc(13px * var(--en-scale));overflow-wrap:anywhere; }
+.sf-seat summary svg{ width:18px;height:18px;flex:none;color:var(--ink-soft);transform:rotate(90deg); }
+.sf-seat[open] summary svg{ transform:rotate(-90deg); }

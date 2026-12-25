@@ -185,20 +185,40 @@ function passengersForm(trip, pick, o){
   const id = newEntryId(), fare = trip.fare || trip.fares[`${pick.from}-${pick.to}`], seats = [...pick.seats].sort((a, b) => a - b);
   const KINDS = [['', 'Local'], ...(fare.usd ? [['v', 'Tourist']] : []), ...(trip.childPct < 100 ? [['c', 'Local child'], ...(fare.usd ? [['vc', 'Tourist child']] : [])] : [])];
   const price = kind => Math.round((kind.includes('v') ? fare.usd : fare.local) * (kind.includes('c') ? trip.childPct / 100 : 1) * 100) / 100;
-  const box = (n, i) => `<div class="sf-person"><b>${esc(tf('Seat {n}', { n }))}</b><label for="sf-name-${i}">${t('Full name')}</label><input type="text" id="sf-name-${i}" maxlength="80" autocomplete="${i ? 'off' : 'name'}">
-    <label for="sf-kind-${i}">${t('Who is it?')}</label><select id="sf-kind-${i}">${KINDS.map(([k, w]) => `<option value="${k}">${esc(`${t(w)}, ${priceWord(price(k), k.includes('v'))}`)}</option>`).join('')}</select>
-    <label for="sf-id-${i}">${t('ID card or passport number (optional)')}</label><input type="text" id="sf-id-${i}" maxlength="40" autocomplete="off"></div>`;
+  const kind = i => `<label for="sf-kind-${i}">${t('Who is it?')}</label><select id="sf-kind-${i}">${KINDS.map(([k, w]) => `<option value="${k}">${esc(`${t(w)}, ${priceWord(price(k), k.includes('v'))}`)}</option>`).join('')}</select>`;
+  const idNo = i => `<label for="sf-id-${i}">${t('ID card or passport number (optional)')}</label><input type="text" id="sf-id-${i}" maxlength="40" autocomplete="off">`;
+  // The person booking fills in their own details. The other seats stay closed
+  // and go under that name, unless somebody opens one to write who sits there.
+  const first = `<div class="sf-person"><label for="sf-name-0">${t('Full name')}</label><input type="text" id="sf-name-0" maxlength="80" autocomplete="name">${kind(0)}${idNo(0)}</div>`;
+  const other = (n, i) => `<details class="sf-seat"><summary><div><b>${esc(tf('Seat {n}', { n }))}</b><small id="sf-say-${i}"></small></div>${uiIcon('chev', 'chev')}</summary><label for="sf-name-${i}">${t('Full name (optional)')}</label><input type="text" id="sf-name-${i}" maxlength="80" autocomplete="off">${kind(i)}${idNo(i)}</details>`;
   const val = x => document.getElementById(`sf-${x}`).value.trim();
   return {
-    title: 'Passengers', sub: `${sfWay([trip.stops[pick.from], trip.stops[pick.to]])}, ${dayName(trip.day)}, ${trip.leaves}`, save: o.method ? 'Sell' : 'Book these seats',
+    title: seats.length > 1 ? 'Who is booking?' : 'Passenger', sub: `${sfWay([trip.stops[pick.from], trip.stops[pick.to]])}, ${dayName(trip.day)}, ${trip.leaves}. ${tf('Seat {n}', { n: seats.join(', ') })}`, save: o.method ? 'Sell' : 'Book these seats',
     fields: [
-      { id: 'mobile', label: 'Mobile number', type: 'tel' }, { id: 'people', type: 'html', html: seats.map(box).join('') },
+      { id: 'mobile', label: 'Mobile number', type: 'tel' }, { id: 'people', type: 'html', html: first },
+      seats.length > 1 ? { id: 'others', type: 'html', html: `<b class="week-name">${t('Other seats')}</b><p class="fl-hint" style="margin:2px 0 10px;">${t('They are booked under the same name. Open a seat to add another passenger\u2019s details.')}</p>${seats.slice(1).map((n, i) => other(n, i + 1)).join('')}` } : null,
       o.method ? { id: 'method', label: 'Payment', type: 'select', value: 'cash', options: [['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')], ['', t('Not paid yet')]] } : null,
       { id: 'sum', type: 'html', html: `<div class="load-total"><span>${t('Total')}</span><b id="sf-total"></b></div>${o.note ? `<p class="fl-hint" style="margin-top:0;">${esc(o.note)}</p>` : ''}` },
     ],
-    wire: root => { const total = () => { document.getElementById('sf-total').textContent = bothWord(...[false, true].map(usd => seats.reduce((n, _, i) => { const k = val(`kind-${i}`); return k.includes('v') === usd ? n + price(k) : n; }, 0))); }; root.querySelectorAll('.sf-person select').forEach(s => s.addEventListener('change', total)); total(); },
-    check: v => seats.some((_, i) => !val(`name-${i}`)) ? 'Enter the name of every passenger.' : v.mobile.replace(/\D/g, '').length < 7 ? 'Check the mobile number.' : '',
-    submit: v => o.submit({ id, from: pick.from, to: pick.to, mobile: v.mobile, name: val('name-0'), method: v.method || undefined, people: seats.map((seat, i) => ({ seat, name: val(`name-${i}`), idNo: val(`id-${i}`), visitor: val(`kind-${i}`).includes('v'), child: val(`kind-${i}`).includes('c') })) }),
+    wire: root => {
+      const chosen = new Set(); // seats whose kind was picked by hand; the others follow the person booking
+      const update = () => {
+        seats.forEach((_, i) => {
+          if(!i) return;
+          if(!chosen.has(i)) document.getElementById(`sf-kind-${i}`).value = val('kind-0').replace('c', '');
+          const k = val(`kind-${i}`);
+          document.getElementById(`sf-say-${i}`).textContent = [val(`name-${i}`) || val('name-0'), t(KINDS.find(x => x[0] === k)[1]), priceWord(price(k), k.includes('v'))].filter(Boolean).join(', ');
+        });
+        document.getElementById('sf-total').textContent = bothWord(...[false, true].map(usd => seats.reduce((n, _, i) => { const k = val(`kind-${i}`); return k.includes('v') === usd ? n + price(k) : n; }, 0)));
+      };
+      seats.forEach((_, i) => {
+        document.getElementById(`sf-kind-${i}`).addEventListener('change', () => { chosen.add(i); update(); });
+        document.getElementById(`sf-name-${i}`).addEventListener('input', update);
+      });
+      update();
+    },
+    check: v => !val('name-0') ? 'Enter the name.' : v.mobile.replace(/\D/g, '').length < 7 ? 'Check the mobile number.' : '',
+    submit: v => o.submit({ id, from: pick.from, to: pick.to, mobile: v.mobile, name: val('name-0'), method: v.method || undefined, people: seats.map((seat, i) => ({ seat, name: val(`name-${i}`) || val('name-0'), idNo: val(`id-${i}`), visitor: val(`kind-${i}`).includes('v'), child: val(`kind-${i}`).includes('c') })) }),
     done: (answer, v) => { pick.seats = []; o.done(answer, v); },
     failed: e => { if(e.data && e.data.taken){ alert(t(e.message)); pick.seats = []; o.taken(); } },
   };

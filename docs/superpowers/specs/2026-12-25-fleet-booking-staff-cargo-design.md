@@ -221,3 +221,5 @@ The live map, which needs location from each boat, is considered after step 5.
 - Each part of a route has two separate prices: locals in MVR, tourists in USD.
   The two are never converted or added together, on tickets, refunds or the
   Money page. Without a tourist price, no tourist tickets are sold.
+- One person can book several seats under one name. The other seats stay closed
+  in the form; opening one adds that passenger's own details.
