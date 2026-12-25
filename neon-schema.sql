@@ -323,3 +323,180 @@ CREATE TABLE IF NOT EXISTS external_swipe_references (
 -- app_data.save_id, and
 -- the tables sessions, sign_in_attempts and speedboat_interest.
 -- Fleet adds boats.fleet and the table fleet_entries (see fleet-api.js).
+
+-- ---------------------------------------------------------------------------
+-- Staff, booking and money. The server adds these at start-up too, when they
+-- are missing (see staff-api.js, booking-api.js and money-api.js).
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS staff_people (
+  id               TEXT PRIMARY KEY,
+  organization_id  TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  boat_id          TEXT REFERENCES boats(id) ON DELETE SET NULL,
+  name             TEXT NOT NULL,
+  mobile           TEXT NOT NULL DEFAULT '',
+  job              TEXT NOT NULL,
+  login_boat       TEXT,
+  login_role       TEXT,
+  login_key        TEXT,
+  pay              JSONB,
+  left_at          TIMESTAMPTZ,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS staff_people_organization_idx ON staff_people (organization_id);
+CREATE UNIQUE INDEX IF NOT EXISTS staff_people_login_idx ON staff_people (login_boat, login_role, login_key);
+CREATE TABLE IF NOT EXISTS staff_days (
+  person_id  TEXT NOT NULL REFERENCES staff_people(id) ON DELETE CASCADE,
+  day        TEXT NOT NULL,
+  status     TEXT NOT NULL,
+  overtime   REAL NOT NULL DEFAULT 0,
+  holiday    REAL NOT NULL DEFAULT 0,
+  made_by    TEXT NOT NULL,
+  PRIMARY KEY (person_id, day)
+);
+CREATE TABLE IF NOT EXISTS staff_leave (
+  id          TEXT PRIMARY KEY,
+  person_id   TEXT NOT NULL REFERENCES staff_people(id) ON DELETE CASCADE,
+  kind        TEXT NOT NULL,
+  from_day    TEXT NOT NULL,
+  to_day      TEXT NOT NULL,
+  note        TEXT NOT NULL DEFAULT '',
+  status      TEXT NOT NULL,
+  decided_by  TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS staff_leave_person_idx ON staff_leave (person_id);
+CREATE TABLE IF NOT EXISTS staff_papers (
+  id          TEXT PRIMARY KEY,
+  person_id   TEXT NOT NULL REFERENCES staff_people(id) ON DELETE CASCADE,
+  type        TEXT NOT NULL,
+  name        TEXT NOT NULL DEFAULT '',
+  ends        TEXT NOT NULL,
+  photo       TEXT,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS staff_papers_person_idx ON staff_papers (person_id);
+CREATE TABLE IF NOT EXISTS staff_pay (
+  person_id  TEXT NOT NULL REFERENCES staff_people(id) ON DELETE CASCADE,
+  month      TEXT NOT NULL,
+  boat_id    TEXT,
+  extra      JSONB NOT NULL,
+  slip       JSONB,
+  paid_at    TIMESTAMPTZ,
+  PRIMARY KEY (person_id, month)
+);
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS sells TEXT NOT NULL DEFAULT 'no';
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS hold_hours INTEGER NOT NULL DEFAULT 2;
+ALTER TABLE boats ADD COLUMN IF NOT EXISTS seats JSONB;
+ALTER TABLE boat_requests ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'cargo';
+CREATE TABLE IF NOT EXISTS speed_routes (
+  id               TEXT PRIMARY KEY,
+  organization_id  TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  data             JSONB NOT NULL,
+  ahead            JSONB NOT NULL,
+  back             JSONB NOT NULL,
+  gone             BOOLEAN NOT NULL DEFAULT false,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS speed_routes_organization_idx ON speed_routes (organization_id);
+CREATE TABLE IF NOT EXISTS speed_schedules (
+  id               TEXT PRIMARY KEY,
+  organization_id  TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  boat_id          TEXT NOT NULL REFERENCES boats(id) ON DELETE CASCADE,
+  route_id         TEXT NOT NULL REFERENCES speed_routes(id) ON DELETE CASCADE,
+  back             BOOLEAN NOT NULL,
+  days             JSONB NOT NULL,
+  leaves           TEXT NOT NULL,
+  from_day         TEXT NOT NULL,
+  to_day           TEXT,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS speed_schedules_organization_idx ON speed_schedules (organization_id);
+CREATE TABLE IF NOT EXISTS speed_trips (
+  id               TEXT PRIMARY KEY,
+  organization_id  TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  boat_id          TEXT NOT NULL REFERENCES boats(id) ON DELETE CASCADE,
+  route_id         TEXT NOT NULL REFERENCES speed_routes(id) ON DELETE CASCADE,
+  schedule_id      TEXT,
+  back             BOOLEAN NOT NULL,
+  run              JSONB NOT NULL,
+  day              TEXT NOT NULL,
+  leaves           TEXT NOT NULL,
+  status           TEXT NOT NULL DEFAULT 'open',
+  step             INTEGER NOT NULL DEFAULT 0,
+  layout           JSONB,
+  left_at          TIMESTAMPTZ,
+  done_at          TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS speed_trips_organization_idx ON speed_trips (organization_id, day);
+CREATE INDEX IF NOT EXISTS speed_trips_day_idx ON speed_trips (day);
+CREATE INDEX IF NOT EXISTS speed_trips_boat_idx ON speed_trips (boat_id, day);
+CREATE TABLE IF NOT EXISTS speed_bookings (
+  id           TEXT PRIMARY KEY,
+  code         TEXT NOT NULL UNIQUE,
+  trip_id      TEXT NOT NULL REFERENCES speed_trips(id) ON DELETE CASCADE,
+  from_stop    INTEGER NOT NULL,
+  to_stop      INTEGER NOT NULL,
+  name         TEXT NOT NULL,
+  mobile       TEXT NOT NULL,
+  total        NUMERIC NOT NULL,
+  status       TEXT NOT NULL,
+  keep_until   TIMESTAMPTZ,
+  slip         TEXT,
+  method       TEXT,
+  paid_at      TIMESTAMPTZ,
+  paid_by      TEXT,
+  refund       NUMERIC NOT NULL DEFAULT 0,
+  refunded_at  TIMESTAMPTZ,
+  ended        TEXT,
+  made_by      TEXT NOT NULL,
+  public       BOOLEAN NOT NULL,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS speed_bookings_trip_idx ON speed_bookings (trip_id);
+CREATE INDEX IF NOT EXISTS speed_bookings_mobile_idx ON speed_bookings (mobile);
+CREATE TABLE IF NOT EXISTS speed_passengers (
+  id          TEXT PRIMARY KEY,
+  booking_id  TEXT NOT NULL REFERENCES speed_bookings(id) ON DELETE CASCADE,
+  seat        TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  visitor     BOOLEAN NOT NULL,
+  child       BOOLEAN NOT NULL,
+  id_no       TEXT,
+  fare        NUMERIC NOT NULL,
+  boarded_at  TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS speed_passengers_booking_idx ON speed_passengers (booking_id);
+CREATE TABLE IF NOT EXISTS speed_seats (
+  trip_id     TEXT NOT NULL REFERENCES speed_trips(id) ON DELETE CASCADE,
+  seat        TEXT NOT NULL,
+  leg         INTEGER NOT NULL,
+  booking_id  TEXT NOT NULL REFERENCES speed_bookings(id) ON DELETE CASCADE,
+  PRIMARY KEY (trip_id, seat, leg)
+);
+CREATE INDEX IF NOT EXISTS speed_seats_booking_idx ON speed_seats (booking_id);
+CREATE TABLE IF NOT EXISTS speed_parcels (
+  id          TEXT PRIMARY KEY,
+  code        TEXT NOT NULL UNIQUE,
+  trip_id     TEXT NOT NULL REFERENCES speed_trips(id) ON DELETE CASCADE,
+  data        JSONB NOT NULL,
+  price       NUMERIC NOT NULL,
+  status      TEXT NOT NULL DEFAULT 'waiting',
+  method      TEXT,
+  paid_at     TIMESTAMPTZ,
+  made_by     TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS speed_parcels_trip_idx ON speed_parcels (trip_id);
+CREATE TABLE IF NOT EXISTS costs (
+  id               TEXT PRIMARY KEY,
+  organization_id  TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  boat_id          TEXT REFERENCES boats(id) ON DELETE CASCADE,
+  trip_id          TEXT,
+  day              TEXT NOT NULL,
+  kind             TEXT NOT NULL,
+  what             TEXT NOT NULL DEFAULT '',
+  amount           NUMERIC NOT NULL,
+  made_by          TEXT NOT NULL,
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS costs_organization_idx ON costs (organization_id, day);

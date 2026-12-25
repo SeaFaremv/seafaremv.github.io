@@ -70,9 +70,9 @@ function cleanEntry(kind, raw){
 function cleanDetails(raw){
   const v = raw && typeof raw === 'object' ? raw : {};
   const length = number(v.length, 1000, 1), engines = number(v.engines, 4, 0), every = number(v.every, 100000, 0),
-    serviceAt = number(v.serviceAt, 999999, 1), serviceOn = day(v.serviceOn);
-  if([length, every, serviceAt, serviceOn].some(Number.isNaN) || engines === 0 || Number.isNaN(engines)) return { error: 'Check the numbers.' };
-  return { data: { registration: text(v.registration, 40), length, engines: engines || 1, every: every || null, serviceAt, serviceOn } };
+    serviceAt = number(v.serviceAt, 999999, 1), serviceOn = day(v.serviceOn), passengers = number(v.passengers, 500, 0);
+  if([passengers, length, every, serviceAt, serviceOn].some(Number.isNaN) || engines === 0 || Number.isNaN(engines)) return { error: 'Check the numbers.' };
+  return { data: { registration: text(v.registration, 40), length, engines: engines || 1, every: every || null, serviceAt, serviceOn, ...(passengers && { passengers }) } };
 }
 
 // A new reading against the last one. 'lower', 'high' (more than 24 hours a
@@ -153,6 +153,7 @@ function tripStatus(trips){
 }
 
 module.exports = {
+  text, number, day, daysBetween, PAPER_WARN_DAYS,
   KINDS, maldivesDay, cleanEntry, cleanDetails, checkHours, checkFuel, nextService, afterService, afterNewMeter,
   needsAttention, stoppedBy, departing, tripStatus,
 };

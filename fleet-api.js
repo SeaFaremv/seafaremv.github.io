@@ -5,14 +5,11 @@
 // One row per entry, so two people saving at once both keep theirs. The
 // phone chooses the entry's id: if it loses the answer and sends the same
 // entry again, it is still saved once.
-const access = require('./access');
 const rules = require('./fleet-rules');
+const { seatList } = require('./booking-rules');
+const { LEADS, EVERYONE, answer, no, madeByKey, isLead, goodId, photoOf, createNames } = require('./api-tools');
 
-const PHOTO = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
-const PHOTO_MAX = 3000000;
-const LEADS = ['owner', 'manager'], EVERYONE = ['owner', 'manager', 'staff'];
-
-module.exports = function createFleet({ sql, auth, encryptField, decryptField }){
+module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus }){
   const { requireBoat, requireOwner } = auth;
 
   // Adds what this version needs and changes nothing that already exists.
@@ -35,26 +32,8 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField })
     await sql`CREATE INDEX IF NOT EXISTS fleet_entries_boat_idx ON fleet_entries (boat_id, kind, at DESC)`;
   }
 
-  const answer = work => async (req, res) => {
-    try{ await work(req, res); }
-    catch(e){ console.error(e); res.status(500).json({ ok:false, error:'Something went wrong. Try again.' }); }
-  };
-  const no = (res, status, error) => res.status(status).json({ ok:false, error });
   const today = () => rules.maldivesDay(Date.now());
-  const madeByKey = s => `${s.role}:${s.userKey || ''}`;
-  const isLead = s => LEADS.includes(s.role);
-
-  // The name to show beside an entry, as the boat knows this person now.
-  async function nameOf(s, boatId){
-    if(s.role === 'owner'){
-      const rows = await sql`SELECT owner_name FROM organizations WHERE id = ${s.organizationId}`;
-      return (rows[0] && rows[0].owner_name) || 'Owner';
-    }
-    const rows = await sql`SELECT value->${access.PEOPLE_KEYS[s.role]}::text AS people FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
-    const people = rows[0] && Array.isArray(rows[0].people) ? rows[0].people : [];
-    const me = people.find(p => access.userKey(p) === s.userKey);
-    return (me && me.name) || (s.role === 'manager' ? 'Manager' : 'Staff');
-  }
+  const nameOf = createNames(sql);
 
   // The last reading before `at`, leaving one entry out when it is being corrected.
   async function readingBefore(boatId, at, exceptId){
@@ -113,12 +92,14 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField })
   // Everything the list shows for each of these boats.
   async function overview(boats){
     const ids = boats.map(b => b.id), day = today(), monthStart = `${day.slice(0, 7)}-01T00:00:00+05:00`;
-    const [docs, open, fuel, hours, month] = await Promise.all([
+    const speed = boats.filter(b => b.kind === 'speedboat').map(b => b.id);
+    const [docs, open, fuel, hours, month, trips] = await Promise.all([
       sql`SELECT boat_id, key, CASE WHEN key = 'settings' THEN value->'pendingStaff' ELSE value END AS value FROM app_data WHERE boat_id = ANY(${ids}::text[]) AND key IN ('trips', 'settings')`,
       sql`SELECT boat_id, kind, data FROM fleet_entries WHERE boat_id = ANY(${ids}::text[]) AND (kind = 'paper' OR (kind IN ('fault', 'repair') AND closed_at IS NULL)) ORDER BY at`,
       sql`SELECT DISTINCT ON (boat_id) boat_id, at, data->'litres' AS litres FROM fleet_entries WHERE boat_id = ANY(${ids}::text[]) AND kind = 'fuel' ORDER BY boat_id, at DESC, created_at DESC`,
       sql`SELECT DISTINCT ON (boat_id) boat_id, at, data->'hours' AS hours FROM fleet_entries WHERE boat_id = ANY(${ids}::text[]) AND kind IN ('fuel', 'hours') AND data ? 'hours' ORDER BY boat_id, at DESC, created_at DESC`,
       sql`SELECT boat_id, sum((data->>'litres')::numeric)::float8 AS litres, sum((data->>'total')::numeric)::float8 AS total FROM fleet_entries WHERE boat_id = ANY(${ids}::text[]) AND kind = 'fuel' AND at >= ${monthStart}::timestamptz GROUP BY boat_id`,
+      speed.length ? speedStatus(speed) : {},
     ]);
     return boats.map(b => {
       const mine = rows => rows.filter(r => r.boat_id === b.id);
@@ -128,7 +109,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField })
       const now = reading ? reading.hours : null, faults = of('fault'), repairs = of('repair');
       const service = rules.nextService(b.fleet, now, day), stop = rules.stoppedBy(faults, repairs);
       return {
-        id: b.id, name: b.name, kind: b.kind, details: b.fleet || {}, ...rules.tripStatus(doc('trips')),
+        id: b.id, name: b.name, kind: b.kind, details: b.fleet || {}, ...(b.kind === 'speedboat' ? trips[b.id] || { status: 'free', trip: null } : rules.tripStatus(doc('trips'))), seats: seatList(b.seats).length,
         stopped: stop && stop.what, openFaults: faults.length, repairs: repairs.length,
         lastFuel: lastFuel ? { litres: lastFuel.litres, at: lastFuel.at } : null, hours: now, hoursAt: reading ? reading.at : null,
         month: { litres: sum ? sum.litres : 0, total: sum ? sum.total : 0 }, service,
@@ -139,7 +120,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField })
 
   function addRoutes(app){
     app.get('/api/fleet', requireOwner, answer(async (req, res) => {
-      const boats = await sql`SELECT id, name, kind, fleet FROM boats WHERE organization_id = ${req.session.organizationId} AND status <> 'suspended' ORDER BY created_at`;
+      const boats = await sql`SELECT id, name, kind, fleet, seats FROM boats WHERE organization_id = ${req.session.organizationId} AND status <> 'suspended' ORDER BY created_at`;
       res.json({ ok:true, boats: await overview(boats) });
     }));
 
@@ -147,13 +128,13 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField })
       const { session, boatId } = req;
       if(!isLead(session)){
         const [stop, boats, hours, entries] = await Promise.all([
-          stoppedBy(boatId), sql`SELECT name, fleet FROM boats WHERE id = ${boatId}`, lastReading(boatId),
+          stoppedBy(boatId), sql`SELECT name, kind, fleet FROM boats WHERE id = ${boatId}`, lastReading(boatId),
           sql`SELECT *, false AS has_photo FROM fleet_entries WHERE boat_id = ${boatId} AND made_by_key = ${madeByKey(session)} ORDER BY at DESC, created_at DESC LIMIT 20`,
         ]);
-        return res.json({ ok:true, boat: { id: boatId, name: boats[0].name, stopped: stop && stop.what, hours, details: { engines: (boats[0].fleet && boats[0].fleet.engines) || 1 } }, entries: entries.map(e => show(e, session)) });
+        return res.json({ ok:true, boat: { id: boatId, name: boats[0].name, kind: boats[0].kind, stopped: stop && stop.what, hours, details: { engines: (boats[0].fleet && boats[0].fleet.engines) || 1 } }, entries: entries.map(e => show(e, session)) });
       }
       const [boats, entries] = await Promise.all([
-        sql`SELECT id, name, kind, fleet FROM boats WHERE id = ${boatId}`,
+        sql`SELECT id, name, kind, fleet, seats FROM boats WHERE id = ${boatId}`,
         // Open faults, unfinished repairs and papers always; the latest of the rest.
         sql`SELECT * FROM (
               SELECT id, kind, at, data, closed_at, made_by, made_by_key, created_at, version, photo IS NOT NULL AS has_photo,
@@ -168,17 +149,19 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField })
     app.put('/api/fleet/:boatId/details', requireBoat('owner'), answer(async (req, res) => {
       const { data, error } = rules.cleanDetails(req.body);
       if(error) return no(res, 400, error);
+      const now = (await sql`SELECT seats FROM boats WHERE id = ${req.boatId}`)[0];
+      if(seatList(now.seats).length > (data.passengers || 0)) return no(res, 400, 'The boat has more seats than that. Take seats out first.');
       await sql`UPDATE boats SET fleet = ${JSON.stringify(data)}::jsonb WHERE id = ${req.boatId}`;
       res.json({ ok:true });
     }));
 
     app.post('/api/fleet/:boatId/entries', requireBoat(...EVERYONE), answer(async (req, res) => {
       const { session, boatId } = req, { id, kind, confirm } = req.body || {};
-      if(typeof id !== 'string' || !/^[\w-]{8,64}$/.test(id) || !rules.KINDS.includes(kind)) return no(res, 400, 'Something went wrong. Try again.');
+      if(!goodId(id) || !rules.KINDS.includes(kind)) return no(res, 400, 'Something went wrong. Try again.');
       if(!isLead(session) && !['fuel', 'hours', 'fault'].includes(kind)) return no(res, 403, 'Only the owner or a manager can change this.');
       const { data, error } = rules.cleanEntry(kind, req.body.data);
       if(error) return no(res, 400, error);
-      const photo = photoOf(req.body.photo, kind);
+      const photo = photoOf(req.body.photo, kind === 'paper');
       if(photo === false) return no(res, 400, 'That photo can\u2019t be used. Try another one.');
       const saved = await sql`SELECT boat_id FROM fleet_entries WHERE id = ${id}`;
       if(saved.length) return saved[0].boat_id === boatId ? res.json({ ok:true }) : no(res, 409, 'Something went wrong. Try again.');
@@ -203,7 +186,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField })
       if(!mayChange(session, row)) return no(res, 403, 'Only the owner or a manager can change this.');
       const { data, error } = rules.cleanEntry(row.kind, req.body.data);
       if(error) return no(res, 400, error);
-      const photo = photoOf(req.body.photo, row.kind);
+      const photo = photoOf(req.body.photo, row.kind === 'paper');
       if(photo === false) return no(res, 400, 'That photo can\u2019t be used. Try another one.');
       if(row.kind === 'hours' && row.data.replaced) data.replaced = true; // it already moved the service count
       else delete data.replaced;
@@ -253,11 +236,5 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField })
     const rows = await sql`SELECT fleet FROM boats WHERE id = ${boatId}`;
     await sql`UPDATE boats SET fleet = ${JSON.stringify(change(rows[0].fleet))}::jsonb WHERE id = ${boatId}`;
   }
-  // null: no photo. false: something that isn't a usable photo.
-  function photoOf(v, kind){
-    if(v === undefined || v === null) return null;
-    return kind === 'paper' && typeof v === 'string' && v.length <= PHOTO_MAX && PHOTO.test(v) ? v : false;
-  }
-
   return { ensureSchema, addRoutes, stoppedBy };
 };

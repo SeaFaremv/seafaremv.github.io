@@ -34,7 +34,10 @@ const access = require('./access');
 const sql = neon(process.env.DATABASE_URL);
 const auth = require('./auth')(sql);
 const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
-const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField });
+const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids) });
+const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin });
+const staff = require('./staff-api')({ sql, auth, encryptField, decryptField, tripsDone: booking.tripsDone });
+const money = require('./money-api')({ sql, auth });
 const { departing } = require('./fleet-rules');
 const app = express();
 app.set('trust proxy', 1); // one proxy (the host's) sits in front of this server
@@ -1427,8 +1430,8 @@ app.post('/api/admin/notifications/read-all', requireAdmin, async (req, res) => 
 app.get('/api/admin/organizations', requireAdmin, async (req, res) => {
   try{
     await cleanupExpiredSuspensions();
-    const orgs = await sql`SELECT id, boat_name, owner_name, contact_number, gmail, mobile, status, suspension_note, suspended_at, totp_secret, is_pro, pro_started_at, pro_expires_at, created_at FROM organizations ORDER BY created_at DESC`;
-    const boats = await sql`SELECT id, organization_id, name, is_primary, status, suspension_note, suspended_at, created_at FROM boats ORDER BY created_at ASC`;
+    const orgs = await sql`SELECT id, boat_name, owner_name, contact_number, gmail, mobile, status, suspension_note, suspended_at, totp_secret, is_pro, pro_started_at, pro_expires_at, owner_type, sells, created_at FROM organizations ORDER BY created_at DESC`;
+    const boats = await sql`SELECT id, organization_id, name, kind, is_primary, status, suspension_note, suspended_at, created_at FROM boats ORDER BY created_at ASC`;
     // Each boat's own contact number(s) live in its settings
     // (tripDefaults.boatContacts), not the boats table itself -- pull
     // those in too so the admin popup can show every boat's own contact,
@@ -1750,12 +1753,13 @@ async function boatCapReached(organizationId){
 // Shared by the manual admin-approval path below and the automatic Pro
 // grant path in POST /api/boat-requests -- both end with an identical new
 // boat row, pre-filled the same way from the org's own info.
-async function createBoatForOrganization(organizationId, boatName){
+async function createBoatForOrganization(organizationId, boatName, kind){
   const boatId = crypto.randomBytes(8).toString('hex');
   await sql`
-    INSERT INTO boats (id, organization_id, name, is_primary, status)
-    VALUES (${boatId}, ${organizationId}, ${boatName}, false, 'active')
+    INSERT INTO boats (id, organization_id, name, is_primary, status, kind)
+    VALUES (${boatId}, ${organizationId}, ${boatName}, false, 'active', ${kind})
   `;
+  await booking.boatAdded(organizationId, kind);
 
   // Pre-fill this new boat's Payment Details and Trip Defaults contact
   // number from the org's own info (set at signup) -- editable separately
@@ -1787,7 +1791,7 @@ app.post('/api/admin/boat-requests/:id/approve', requireAdmin, async (req, res) 
       return res.status(400).json({ ok:false, error:'This organization has reached its 15-boat Pro plan limit.' });
     }
 
-    const boatId = await createBoatForOrganization(request.organization_id, request.requested_boat_name);
+    const boatId = await createBoatForOrganization(request.organization_id, request.requested_boat_name, request.kind);
 
     // The screenshot is returned once in this response (so the admin can
     // download it), then permanently cleared from the database -- it's
@@ -2275,6 +2279,7 @@ async function notifyAdmin(type, message, ref){
   await sendAdminPush(type, message);
 }
 
+const goodKind = (v, otherwise) => ['cargo', 'speedboat'].includes(v) ? v : otherwise;
 app.post('/api/signup', async (req, res) => {
   try{
     const b = req.body || {};
@@ -2283,10 +2288,9 @@ app.post('/api/signup', async (req, res) => {
       if(!b[f] || !String(b[f]).trim()) return res.status(400).json({ ok:false, error:`Missing ${f}.` });
     }
     if(String(b.passkey).length < 6) return res.status(400).json({ ok:false, error:'PIN must be at least 6 characters.' });
-    // Speedboat accounts open once speedboat booking is ready; until then
-    // the page only collects a number (see /api/speedboat-interest).
     const ownerType = b.ownerType === undefined ? 'cargo' : b.ownerType;
-    if(!['cargo', 'both'].includes(ownerType)) return res.status(400).json({ ok:false, error:'Speedboat accounts are coming soon.' });
+    if(!['cargo', 'speedboat', 'both'].includes(ownerType)) return res.status(400).json({ ok:false, error:'Choose what you own.' });
+    const boatKind = ownerType === 'both' ? goodKind(b.boatKind, 'cargo') : ownerType;
 
     // No verification step required for mobile or email right now --
     // both are collected as plain fields (email is optional, under
@@ -2371,8 +2375,8 @@ app.post('/api/signup', async (req, res) => {
 
     const boatId = crypto.randomBytes(8).toString('hex');
     await sql`
-      INSERT INTO boats (id, organization_id, name, is_primary, status)
-      VALUES (${boatId}, ${orgId}, ${b.boatName}, true, 'active')
+      INSERT INTO boats (id, organization_id, name, is_primary, status, kind)
+      VALUES (${boatId}, ${orgId}, ${b.boatName}, true, 'active', ${boatKind})
     `;
     await sql`DELETE FROM signup_otps WHERE mobile = ${mobileDigits}`;
     await sql`DELETE FROM signup_email_otps WHERE email = ${emailLower}`;
@@ -2401,7 +2405,8 @@ app.post('/api/signup', async (req, res) => {
       `;
     }
 
-    res.json({ ok:true, token: await auth.createSession({ role:'owner', organizationId: orgId }), organizationId: orgId, ownerType, boatId, totpSecret });
+    await booking.boatAdded(orgId, boatKind);
+    res.json({ ok:true, token: await auth.createSession({ role:'owner', organizationId: orgId }), organizationId: orgId, ownerType, boatKind, boatId, totpSecret });
   }catch(e){
     console.error(e);
     res.status(500).json({ ok:false, error:'Could not create your account. Try again.' });
@@ -2542,14 +2547,15 @@ app.post('/api/boat-requests', requireOwner, async (req, res) => {
     if(!requestedBoatName){
       return res.status(400).json({ ok:false, error:'Missing required fields.' });
     }
-    const rows = await sql`SELECT boat_name, is_pro FROM organizations WHERE id = ${organizationId}`;
+    const rows = await sql`SELECT boat_name, is_pro, owner_type FROM organizations WHERE id = ${organizationId}`;
     const org = rows[0];
+    const kind = goodKind(req.body.kind, org.owner_type === 'speedboat' ? 'speedboat' : 'cargo');
 
     if(org.is_pro){
       if(await boatCapReached(organizationId)){
         return res.status(400).json({ ok:false, error:'You\u2019ve reached the 15-boat limit for your plan. Contact support if you need more.' });
       }
-      const boatId = await createBoatForOrganization(organizationId, requestedBoatName);
+      const boatId = await createBoatForOrganization(organizationId, requestedBoatName, kind);
       // Informational only -- nothing for the admin to act on, so this
       // goes through the same notify type as any other new boat, not
       // 'pending_request' (which implies action is needed).
@@ -2559,8 +2565,8 @@ app.post('/api/boat-requests', requireOwner, async (req, res) => {
 
     const id = crypto.randomBytes(8).toString('hex');
     await sql`
-      INSERT INTO boat_requests (id, organization_id, requested_boat_name, payment_screenshot)
-      VALUES (${id}, ${organizationId}, ${requestedBoatName}, ${paymentScreenshot || null})
+      INSERT INTO boat_requests (id, organization_id, requested_boat_name, payment_screenshot, kind)
+      VALUES (${id}, ${organizationId}, ${requestedBoatName}, ${paymentScreenshot || null}, ${kind})
     `;
     await notifyAdmin('pending_request', `${org.boat_name} requested a new boat: "${requestedBoatName}".`, { type:'boat_request', id });
     res.json({ ok:true, autoApproved:false, id });
@@ -2604,17 +2610,19 @@ app.post('/api/boats/first-free', requireOwner, async (req, res) => {
     if(!boatName){
       return res.status(400).json({ ok:false, error:'Missing required fields.' });
     }
-    const rows = await sql`SELECT contact_number, bank_account_name, bank_account_number FROM organizations WHERE id = ${organizationId}`;
+    const rows = await sql`SELECT contact_number, bank_account_name, bank_account_number, owner_type FROM organizations WHERE id = ${organizationId}`;
     const org = rows[0];
+    const kind = goodKind(req.body.kind, org.owner_type === 'speedboat' ? 'speedboat' : 'cargo');
     const existing = await sql`SELECT id FROM boats WHERE organization_id = ${organizationId} LIMIT 1`;
     if(existing.length > 0){
       return res.status(400).json({ ok:false, error:'This organization already has a boat. Additional boats require a request and approval.' });
     }
     const boatId = crypto.randomBytes(8).toString('hex');
     await sql`
-      INSERT INTO boats (id, organization_id, name, is_primary, status)
-      VALUES (${boatId}, ${organizationId}, ${boatName}, true, 'active')
+      INSERT INTO boats (id, organization_id, name, is_primary, status, kind)
+      VALUES (${boatId}, ${organizationId}, ${boatName}, true, 'active', ${kind})
     `;
+    await booking.boatAdded(organizationId, kind);
     if(org.bank_account_name || org.bank_account_number || org.contact_number){
       const initialSettings = {
         bankAccountName: encryptField(decryptField(org.bank_account_name, organizationId) || '', boatId),
@@ -2917,7 +2925,7 @@ app.post('/api/google/sheets/finalize', requireBoat('owner', 'manager'), async (
 // Everything a boat's customer link or QR code needs, and nothing more.
 async function publicBoat(req, res){
   const rows = await sql`
-    SELECT b.name, b.status, b.suspension_note, (o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro
+    SELECT b.name, b.kind, b.status, b.suspension_note, (o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro
     FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${req.params.id}`;
   if(!rows.length){ res.status(404).json({ ok:false, error:'Unknown boat.' }); return null; }
   if(rows[0].status === 'suspended'){
@@ -2943,7 +2951,7 @@ app.get('/api/public/boats/:id', limit('boat', 300, 10), publicRoute(async (req,
   const settings = (await readDoc(req.params.id, 'settings')) || {};
   const contacts = settings.tripDefaults || {};
   res.json({
-    ok:true, name: boat.name,
+    ok:true, name: boat.name, kind: boat.kind,
     language: settings.language === 'dv' ? 'dv' : 'en', darkTheme: !!(boat.is_pro && settings.darkTheme),
     contacts: { boatContacts: contacts.boatContacts || '', trackingLink: contacts.trackingLink || '', viberLink: contacts.viberLink || '' },
     trip: access.publicTrip(await readDoc(req.params.id, 'trips')),
@@ -3018,7 +3026,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-fleet.addRoutes(app);
+for(const part of [fleet, staff, booking, money]) part.addRoutes(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
 async function createTables(){
@@ -3029,7 +3037,7 @@ async function createTables(){
   await sql.transaction(steps.map(s => sql(s))); // all of them or none
   console.log('Empty database: tables created.');
 }
-createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(booking.ensureSchema).then(money.ensureSchema).then(
   () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

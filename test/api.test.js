@@ -113,6 +113,27 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['PUT', `/api/fleet/${id}/details`, {}, [O]],
     ['POST', `/api/fleet/${id}/entries/role-test-1/close`, {}, [O, M]],
     ['DELETE', `/api/fleet/${id}/entries/nothing-here`, undefined, [O, M, S]],
+    ['GET', `/api/staff/${id}`, undefined, [O, M]],
+    ['GET', `/api/staff/${id}/me`, undefined, [M, S]],
+    ['POST', `/api/staff/${id}/people`, { id: 'role-test-p', name: 'X', job: 'crew', boatId: id }, [O, M]],
+    ['PUT', `/api/staff/${id}/people/role-test-p`, { name: 'X', job: 'crew', boatId: id }, [O, M]],
+    ['PUT', `/api/staff/${id}/people/role-test-p/pay`, { type: 'monthly', basic: 1 }, [O]],
+    ['PUT', `/api/staff/${id}/people/role-test-p/days/2026-12-01`, { status: 'work' }, [O, M]],
+    ['POST', `/api/staff/${id}/at-work`, {}, [O, M]],
+    ['POST', `/api/staff/${id}/people/role-test-p/papers`, { id: 'role-test-paper', type: 'id', ends: '2030-01-01' }, [O, M]],
+    ['DELETE', `/api/staff/${id}/papers/role-test-paper`, undefined, [O, M]],
+    ['GET', `/api/staff/${id}/pay/2026-12`, undefined, [O]],
+    ['PUT', `/api/staff/${id}/pay/2026-12/role-test-p`, { trips: 0 }, [O]],
+    ['DELETE', `/api/staff/${id}/people/role-test-p`, undefined, [O, M]],
+    ['GET', `/api/speed/${id}`, undefined, [O, M, S]],
+    ['GET', `/api/speed/${id}/find?q=nobody`, undefined, [O, M, S]],
+    ['PUT', `/api/speed/${id}/sales`, { holdHours: 2 }, [O]],
+    ['DELETE', `/api/speed/${id}/routes/nothing-here`, undefined, [O]],
+    ['DELETE', `/api/speed/${id}/schedules/nothing-here`, undefined, [O, M]],
+    ['DELETE', `/api/speed/${id}/parcels/nothing-here`, undefined, [O, M]],
+    ['GET', `/api/money/${id}/2026-12`, undefined, [O]],
+    ['PUT', `/api/money/${id}/costs/role-test-${id.slice(0, 6)}`, { kind: 'food', amount: 1, day: '2020-01-01' }, [O]],
+    ['DELETE', `/api/money/${id}/costs/role-test-${id.slice(0, 6)}`, undefined, [O]],
   ];
   await t.test('each address answers only the roles allowed to use it', async () => {
     for(const [method, p, body, allowed] of boatRoutes(A.boatId)){
@@ -188,7 +209,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await add(C.token, 'fuel', { litres: 50, total: 830 });
       const mine = await see(C.staff);
       assert.ok(mine.entries.length && mine.entries.every(e => e.by === 'Ali' && e.mine));
-      assert.deepEqual(Object.keys(mine.boat).sort(), ['details', 'hours', 'id', 'name', 'stopped']);
+      assert.deepEqual(Object.keys(mine.boat).sort(), ['details', 'hours', 'id', 'kind', 'name', 'stopped']);
       assert.deepEqual(mine.boat.details, { engines: 1 });
       for(const kind of ['repair', 'paper']) assert.equal((await add(C.staff, kind, { what: 'x', type: 'radio', ends: '2027-01-01' })).status, 403);
       const owners = (await see()).entries.find(e => e.by === 'Owner');
@@ -256,6 +277,271 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await q('SELECT count(*)::int AS n FROM fleet_entries WHERE boat_id = $1', [C.boatId]))[0].n, 0);
     });
   });
+  await t.test('staff', async t => {
+    const C = await crew(await signUp()), base = `/api/staff/${C.boatId}`;
+    const list = async (token = C.token, more = '') => get(base + more, token);
+    const byName = async (name, token) => (await list(token)).people.find(p => p.name === name);
+    await t.test('people with a sign-in are on the list by themselves, once', async () => {
+      await Promise.all([list(), list(), list()]);
+      const { people } = await list();
+      assert.deepEqual(people.map(p => [p.name, p.signIn, p.job]).sort(), [['Ali', 'staff', 'crew'], ['Bee', 'staff', 'crew'], ['Mona', 'manager', 'office']]);
+    });
+    await t.test('somebody added first gets the sign-in made later', async () => {
+      await call('POST', base + '/people', { token: C.token, body: { id: 'person-cy', name: 'Cy', mobile: '7770009', job: 'captain', boatId: C.boatId } });
+      await setSettings(C, s => { s.staffUsers.push({ id: 's3', name: 'Cy H', mobile: '777 0009', pin: '3333' }); });
+      const cy = (await list()).people.filter(p => /Cy/.test(p.name));
+      assert.deepEqual([cy.length, cy[0].id, cy[0].signIn, cy[0].job], [1, 'person-cy', 'staff', 'captain']);
+      C.cy = (await post('/api/staff-login/' + C.boatId, { pin: '3333' })).token;
+    });
+    await t.test('only the owner sees pay; a manager changes staff but not managers', async () => {
+      const ali = await byName('Ali'), mona = await byName('Mona');
+      assert.equal((await call('PUT', `${base}/people/${ali.id}/pay`, { token: C.token, body: { type: 'monthly', basic: 9000, local: true } })).status, 200);
+      assert.equal((await byName('Ali')).pay.basic, 9000);
+      assert.equal(/9000|"pay"/.test(JSON.stringify(await list(C.manager))), false);
+      assert.equal((await call('PUT', `${base}/people/${mona.id}/days/2026-12-01`, { token: C.manager, body: { status: 'work' } })).status, 404);
+      assert.equal((await call('PUT', `${base}/people/${ali.id}/days/2026-12-01`, { token: C.manager, body: { status: 'absent' } })).status, 200);
+      assert.equal((await call('PUT', `${base}/people/${ali.id}`, { token: A.token, body: { name: 'Z', job: 'crew' } })).status, 403);
+      assert.equal((await call('PUT', `/api/staff/${A.boatId}/people/${ali.id}`, { token: A.token, body: { name: 'Z', job: 'crew' } })).status, 404);
+    });
+    await t.test('leave: asked by one, decided by another', async () => {
+      const ask = { id: 'leave-ali-1', kind: 'annual', from: '2026-12-10', to: '2026-12-12' }, ali = await byName('Ali');
+      assert.equal((await post(base + '/leave', ask, C.staff)).status, 200);
+      assert.equal((await post(base + '/leave', { ...ask, id: 'leave-bee-1', personId: ali.id }, C.cy)).status, 403);
+      assert.equal((await post(`${base}/leave/leave-ali-1/decide`, { approve: true }, C.staff)).status, 403);
+      assert.equal((await list(C.manager)).leave.find(l => l.id === 'leave-ali-1').status, 'waiting');
+      assert.equal((await post(`${base}/leave/leave-ali-1/decide`, { approve: true }, C.manager)).status, 200);
+      assert.equal((await call('DELETE', `${base}/leave/leave-ali-1`, { token: C.staff })).status, 403);
+      const mine = await get(base + '/me', C.staff);
+      assert.deepEqual([mine.person.name, mine.leave[0].status, mine.days[0].status], ['Ali', 'approved', 'absent']);
+      await post(base + '/leave', { ...ask, id: 'leave-mona-1' }, C.manager);
+      assert.equal((await post(`${base}/leave/leave-mona-1/decide`, { approve: true }, C.manager)).status, 404); // not their own
+    });
+    await t.test('a paid salary stays as it was, and only its owner sees it', async () => {
+      const ali = await byName('Ali'), pay = `${base}/pay/2026-12`;
+      const of = async () => (await get(pay, C.token)).people.find(p => p.id === ali.id);
+      assert.deepEqual([(await of()).slip.absence, (await of()).slip.net], [300, 9000 - 300 - 609]);
+      assert.equal((await get(base + '/me', C.staff)).slips.length, 0);
+      await call('PUT', `${pay}/${ali.id}`, { token: C.token, body: { advance: 1000, paid: true } });
+      assert.equal((await call('PUT', `${pay}/${ali.id}`, { token: C.token, body: { advance: 0 } })).status, 409);
+      await call('PUT', `${base}/people/${ali.id}/pay`, { token: C.token, body: { type: 'monthly', basic: 1 } });
+      assert.equal((await of()).slip.net, 7091);
+      assert.equal((await get(base + '/me', C.staff)).slips[0].slip.net, 7091);
+      assert.equal((await get(base + '/me', C.cy)).slips.length, 0);
+      const m = await get(`/api/money/${C.boatId}/2026-12`, C.token);
+      assert.deepEqual([m.total.pay, m.total.profit], [8700, -8700]);
+    });
+    await t.test('crew papers: photo scrambled, warning before they end', async () => {
+      const cy = await byName('Cy'), photo = 'data:image/png;base64,iVBORw0KGgo=', soon = new Date(Date.now() + 10 * 864e5).toISOString().slice(0, 10);
+      assert.equal((await post(`${base}/people/${cy.id}/papers`, { id: 'paper-cy-1', type: 'licence', ends: soon, photo }, C.manager)).status, 200);
+      assert.equal((await q("SELECT photo FROM staff_papers WHERE id = 'paper-cy-1'"))[0].photo.includes('iVBOR'), false);
+      assert.equal((await get(`${base}/papers/paper-cy-1/photo`, C.token)).photo, photo);
+      assert.equal((await get(`${base}/papers/paper-cy-1/photo`, C.staff)).status, 403);
+      assert.equal((await get(`/api/staff/${A.boatId}/papers/paper-cy-1/photo`, A.token)).status, 404);
+      assert.deepEqual((await byName('Cy')).papers.map(p => [p.type, p.due, p.hasPhoto]), [['licence', true, true]]);
+    });
+    await t.test('removing somebody ends their sign-in for good', async () => {
+      const cy = await byName('Cy');
+      assert.equal((await call('DELETE', `${base}/people/${cy.id}`, { token: C.token })).status, 200);
+      assert.equal((await get(C.data + 'trips', C.cy)).status, 401);
+      assert.equal((await post('/api/staff-login/' + C.boatId, { pin: '3333' })).status, 401);
+      assert.equal(await byName('Cy'), undefined);
+      assert.deepEqual((await get(C.data + 'settings', C.token)).value.staffUsers.map(u => u.name), ['Ali', 'Bee']);
+      assert.equal((await get(C.data + 'trips', C.staff)).status, 200);
+    });
+  });
+
+  await t.test('booking', async t => {
+    const day = n => new Date(Date.now() + 5 * 3600000 + n * 864e5).toISOString().slice(0, 10), today = day(0), tomorrow = day(1);
+    const S1 = await crew(await signUp({ ownerType: 'speedboat', bankAccountName: 'Kandu', bankAccountNumber: '7730000111' })), base = `/api/speed/${S1.boatId}`, pub = '/api/public/speed';
+    const send = (method, p, body, token = S1.token) => call(method, base + p, { token, body });
+    const seats = { port: { rows: 2, cols: 2 }, star: { rows: 2, cols: 1 }, off: [] };
+    const route = { stops: ['Malé', 'Maafushi', 'Gulhi'], fares: { '0-1': { local: 100, visitor: 200 }, '1-2': { local: 50, visitor: 80 }, '0-2': { local: 130, visitor: 250 } }, childPct: 50 };
+    let n = 0;
+    const booking = (people, more = {}) => ({ id: `booking-${++n}-xx`, from: 0, to: 2, name: 'Ali', mobile: '7771234', people: people.map(s => ({ name: 'P' + s, seat: String(s) })), ...more });
+    const trips = async (d = tomorrow, token) => (await send('GET', `?day=${d}`, undefined, token)).trips;
+    const open = async id => send('GET', `/trips/${id}`);
+    let T1, T2;
+    await t.test('seats: only the owner, never more than registered', async () => {
+      assert.equal((await send('PUT', '/seats', seats)).status, 400);
+      await call('PUT', `/api/fleet/${S1.boatId}/details`, { token: S1.token, body: { passengers: 6 } });
+      for(const token of [S1.manager, S1.staff]) assert.equal((await send('PUT', '/seats', seats, token)).status, 403);
+      assert.equal((await send('PUT', '/seats', seats)).seats, 6);
+      assert.equal((await send('PUT', '/seats', { ...seats, star: { rows: 3, cols: 1 } })).status, 400);
+      assert.equal((await call('PUT', `/api/fleet/${S1.boatId}/details`, { token: S1.token, body: { passengers: 5 } })).status, 400);
+      assert.equal((await call('PUT', `/api/speed/${A.boatId}/seats`, { token: A.token, body: seats })).status, 400); // a cargo boat
+    });
+    await t.test('a schedule makes trips, once, on its days', async () => {
+      assert.equal((await send('PUT', '/routes/route-one', route, S1.manager)).status, 403);
+      assert.equal((await send('PUT', '/routes/route-one', route)).status, 200);
+      const plan = { boatId: S1.boatId, routeId: 'route-one', days: [0, 1, 2, 3, 4, 5, 6], leaves: '14:00', from: today };
+      assert.equal((await send('PUT', '/schedules/plan-one-x', plan, S1.staff)).status, 403);
+      assert.equal((await send('PUT', '/schedules/plan-one-x', plan, S1.manager)).status, 200);
+      assert.equal((await send('PUT', '/schedules/plan-two-x', plan)).status, 400); // same boat, same time
+      assert.equal((await send('PUT', '/schedules/plan-two-x', { ...plan, leaves: '16:30', back: true })).status, 200);
+      const list = await trips();
+      assert.deepEqual(list.map(x => [x.leaves, x.stops[0], x.left]), [['14:00', 'Malé', 6], ['16:30', 'Gulhi', 6]]);
+      [T1, T2] = list;
+      assert.equal((await q('SELECT count(*)::int n FROM speed_trips'))[0].n, 62);
+    });
+    await t.test('the same seat is never sold twice, even at the same moment', async () => {
+      const all = await Promise.all(Array.from({ length: 8 }, () => send('POST', `/trips/${T1.id}/bookings`, booking([1, 2], { method: 'cash' }))));
+      assert.deepEqual(all.map(r => r.status).sort(), [200, 409, 409, 409, 409, 409, 409, 409]);
+      assert.equal((await q("SELECT count(*)::int n FROM speed_passengers p JOIN speed_bookings b ON b.id = p.booking_id WHERE b.trip_id = $1", [T1.id]))[0].n, 2);
+      // Groups that want each other's seats in another order.
+      const mixed = await Promise.all([[3, 4], [4, 3], [4, 5], [5, 3]].map(s => send('POST', `/trips/${T1.id}/bookings`, booking(s))));
+      assert.ok(mixed.every(r => [200, 409].includes(r.status)) && mixed.some(r => r.status === 200));
+      assert.equal((await q('SELECT count(*)::int n FROM (SELECT seat, leg FROM speed_seats WHERE trip_id = $1 GROUP BY seat, leg HAVING count(*) > 1) x', [T1.id]))[0].n, 0);
+    });
+    await t.test('one seat can be sold for different legs', async () => {
+      const a = await send('POST', `/trips/${T2.id}/bookings`, booking([1], { from: 0, to: 1 })), b = await send('POST', `/trips/${T2.id}/bookings`, booking([1], { from: 1, to: 2 }));
+      assert.deepEqual([a.status, b.status], [200, 200]);
+      assert.equal((await send('POST', `/trips/${T2.id}/bookings`, booking([1], { from: 0, to: 2 }))).taken, true);
+    });
+    await t.test('the same request sent twice sells once', async () => {
+      const b = booking([2]), both = await Promise.all([send('POST', `/trips/${T2.id}/bookings`, b), send('POST', `/trips/${T2.id}/bookings`, b)]);
+      assert.deepEqual([both[0].status, both[1].status, both[0].code === both[1].code], [200, 200, true]);
+    });
+    await t.test('new seats wait until the trip has no old tickets', async () => {
+      assert.equal((await send('PUT', '/seats', { ...seats, off: ['p-0-0'] })).seats, 5);
+      const [one, two] = [await open(T1.id), (await trips(day(2)))[0]];
+      assert.deepEqual([one.trip.seats, one.trip.oldSeats, two.seats], [6, true, 5]);
+      await send('PUT', '/seats', seats);
+    });
+    await t.test('the public can buy only when allowed', async () => {
+      const find = () => get(`${pub}/trips?from=male&to=MAAFUSHI&day=${day(3)}`);
+      assert.equal((await find()).trips.length, 0);
+      const T3 = (await trips(day(3)))[0];
+      assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([1]))).status, 404);
+      assert.equal((await post(`/api/admin/organizations/${S1.organizationId}/sales`, { allow: true }, S1.token)).status, 401);
+      assert.equal((await post(`/api/admin/organizations/${S1.organizationId}/sales`, { allow: true }, admin)).status, 200);
+      const found = (await find()).trips;
+      assert.deepEqual([found.length, found[0].left, found[0].fare.visitor], [1, 6, 200]);
+      assert.deepEqual((await get(`${pub}/stops`)).stops, ['Gulhi', 'Maafushi', 'Malé']);
+      // Bought: kept for two hours, told where to pay, nothing private shown.
+      const r = await post(`${pub}/trips/${T3.id}/bookings`, { ...booking([1, 2], { from: 0, to: 1 }), method: 'cash', people: [{ name: 'V', seat: '1', visitor: true, idNo: 'X99' }, { name: 'K', seat: '2', child: true }] });
+      const ticket = await get(`${pub}/tickets/${r.code.toLowerCase()}`);
+      assert.deepEqual([ticket.ticket.total, ticket.ticket.paid, ticket.ticket.status, ticket.bank.number], [250, false, 'held', '7730000111']);
+      assert.equal(/X99|7771234|organization/.test(JSON.stringify(ticket)), false);
+      assert.equal((await q("SELECT id_no FROM speed_passengers WHERE name = 'V'"))[0].id_no.includes('X99'), false);
+      assert.equal((await open(T3.id)).bookings[0].people[0].idNo, 'X99');
+      assert.deepEqual((await get(`${pub}/trips/${T3.id}?from=0&to=2`)).trip.taken.sort(), ['1', '2']);
+      // Not paid in time: the seats go back on sale and a late slip is refused.
+      await q("UPDATE speed_bookings SET keep_until = now() - interval '1 minute' WHERE code = $1", [r.code]);
+      assert.equal((await post(`${pub}/tickets/${r.code}/slip`, { photo: 'data:image/png;base64,iVBORw0KGgo=' })).status, 409);
+      const again = await post(`${pub}/trips/${T3.id}/bookings`, booking([1], { from: 0, to: 1 }));
+      assert.equal(again.status, 200);
+      assert.equal((await get(`${pub}/tickets/${r.code}`)).ticket.ended, 'late');
+      // A slip keeps the seat; a passenger can't cancel after that.
+      assert.equal((await post(`${pub}/tickets/${again.code}/slip`, { photo: 'data:image/png;base64,iVBORw0KGgo=' })).status, 200);
+      assert.equal((await post(`${pub}/tickets/${again.code}/cancel`)).status, 409);
+      const slip = (await send('GET', '')).slips.find(x => x.code === again.code);
+      assert.equal((await send('GET', `/bookings/${slip.id}/slip`, undefined, S1.staff)).photo, 'data:image/png;base64,iVBORw0KGgo=');
+      assert.equal((await send('POST', `/bookings/${slip.id}/pay`, { method: 'transfer' }, S1.staff)).status, 200);
+      assert.equal((await get(`${pub}/tickets/${again.code}`)).ticket.paid, true);
+      // Staff can't give a paid ticket back; the owner can, up to its price.
+      assert.equal((await send('POST', `/bookings/${slip.id}/cancel`, { refund: 100 }, S1.staff)).status, 403);
+      assert.equal((await send('POST', `/bookings/${slip.id}/cancel`, { refund: 101 })).status, 400);
+      assert.equal((await send('POST', `/bookings/${slip.id}/cancel`, { refund: 60 })).status, 200);
+      assert.deepEqual((await send('GET', '')).refunds.map(x => x.refund), [60]);
+      await send('POST', `/bookings/${slip.id}/refunded`);
+      assert.equal((await send('GET', '')).refunds.length, 0);
+      for(let i = 0; i < 3; i++) assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([1 + i], { mobile: '9990000' }))).status, 200);
+      assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([5], { mobile: '9990000' }))).status, 429);
+    });
+    let now;
+    await t.test('boarding, leaving and arriving', async () => {
+      await send('POST', '/trips', { id: 'trip-now-xx', boatId: S1.boatId, routeId: 'route-one', day: today, leaves: '23:59' }, S1.manager);
+      now = await open('trip-now-xx');
+      const paid = await send('POST', '/trips/trip-now-xx/bookings', booking([1], { method: 'cash', from: 0, to: 1 }), S1.staff), later = await send('POST', '/trips/trip-now-xx/bookings', booking([2]), S1.staff);
+      const scan = async (code, trip = 'trip-now-xx', token = S1.staff) => send('POST', `/trips/${trip}/scan`, { code }, token);
+      const one = await scan('SEAFARE:' + paid.code), two = await scan(later.code);
+      assert.deepEqual([one.state, two.state, (await scan(paid.code, T1.id)).state, (await scan('NOPE')).state], ['valid', 'unpaid', 'wrong', 'unknown']);
+      assert.equal((await send('POST', `/bookings/${two.booking.id}/board`, {}, S1.staff)).unpaid, true);
+      assert.equal((await send('POST', `/bookings/${one.booking.id}/board`, {}, S1.staff)).status, 200);
+      assert.equal((await scan(paid.code)).state, 'used');
+      // A stopped boat stays in.
+      await post(`/api/fleet/${S1.boatId}/entries`, { id: 'fault-speed-1', kind: 'fault', data: { what: 'Leak', stops: true } }, S1.staff);
+      assert.equal((await send('POST', '/trips/trip-now-xx/next', { step: 0 }, S1.staff)).stopped, 'Leak');
+      await post(`/api/fleet/${S1.boatId}/entries/fault-speed-1/close`, {}, S1.token);
+      const twice = await Promise.all([1, 2].map(() => send('POST', '/trips/trip-now-xx/next', { step: 0 }, S1.staff)));
+      assert.deepEqual(twice.map(r => r.status).sort(), [200, 409]);
+      assert.equal((await get('/api/fleet', S1.token)).boats[0].status, 'sea');
+      // From the next stop there is still room: seat 1 gets free there.
+      assert.equal((await send('POST', '/trips/trip-now-xx/bookings', booking([3]))).status, 409);
+      assert.equal((await send('POST', '/trips/trip-now-xx/bookings', booking([1], { from: 1, to: 2, method: 'cash' }))).status, 200);
+      for(const step of [1, 2, 3]) assert.equal((await send('POST', '/trips/trip-now-xx/next', { step })).status, 200);
+      assert.equal((await open('trip-now-xx')).trip.status, 'done');
+      assert.equal((await send('POST', `/trips/${T1.id}/next`, { step: 0 })).status, 400); // tomorrow
+    });
+    await t.test('moving to other seats or another trip', async () => {
+      const paid = await send('POST', `/trips/${T1.id}/bookings`, booking([6], { method: 'cash' })), id = (await open(T1.id)).bookings.find(b => b.code === paid.code).id;
+      const other = (await trips(day(4)))[0], back = (await trips(day(4)))[1];
+      assert.equal((await send('POST', `/bookings/${id}/move`, { tripId: T1.id, seats: ['1'] })).taken, true);
+      assert.equal((await send('POST', `/bookings/${id}/move`, { tripId: back.id, seats: ['1'] })).status, 400);
+      assert.equal((await send('POST', `/bookings/${id}/move`, { tripId: other.id, seats: ['3'] })).status, 200);
+      assert.deepEqual((await q('SELECT trip_id, seat FROM speed_seats WHERE booking_id = $1', [id])).map(x => [x.trip_id, x.seat]), [[other.id, '3'], [other.id, '3']]);
+      assert.equal((await get(`${pub}/tickets/${paid.code}`)).trip.day, day(4));
+    });
+    await t.test('a changed price or time leaves sold tickets alone', async () => {
+      const before = (await open(T1.id)).bookings[0].total;
+      await send('PUT', '/routes/route-one', { ...route, fares: { ...route.fares, '0-2': { local: 500, visitor: 500 } } });
+      const after = await open(T1.id);
+      assert.deepEqual([after.bookings[0].total, after.trip.fares['0-2'].local], [before, 500]);
+      assert.equal((await send('PUT', '/routes/route-one', { ...route, stops: ['Malé', 'Gulhi', 'Maafushi'] })).status, 400);
+      await send('PUT', '/schedules/plan-one-x', { boatId: S1.boatId, routeId: 'route-one', days: [0, 1, 2, 3, 4, 5, 6], leaves: '15:00', from: today });
+      assert.equal((await trips()).find(x => x.id === T1.id).leaves, '14:00');
+      assert.equal((await trips(day(6)))[0].leaves, '15:00');
+    });
+    await t.test('a cancelled trip stays cancelled and says what to give back', async () => {
+      assert.equal((await send('POST', `/trips/${T1.id}/cancel`, {}, S1.staff)).status, 403);
+      assert.equal((await send('POST', `/trips/${T1.id}/cancel`)).status, 200);
+      const x = await open(T1.id), lost = x.bookings.filter(b => b.paidAt);
+      assert.ok(lost.length && lost.every(b => b.status === 'cancelled' && b.refund === b.total));
+      assert.equal(x.taken.length, 0);
+      assert.equal((await send('POST', `/trips/${T1.id}/bookings`, booking([5]))).status, 409);
+      assert.equal((await trips()).find(y => y.id === T1.id).status, 'cancelled');
+    });
+    await t.test('parcels', async () => {
+      const parcel = { id: 'parcel-one-x', from: 0, to: 1, sender: 'A', senderMobile: '7770001', receiver: 'B', receiverMobile: '7770002', what: 'Papers', price: 40 };
+      assert.equal((await send('POST', `/trips/${T2.id}/parcels`, { ...parcel, what: '' }, S1.staff)).status, 400);
+      const { code } = await send('POST', `/trips/${T2.id}/parcels`, parcel, S1.staff);
+      assert.equal((await send('POST', '/parcels/parcel-one-x', { status: 'arrived' }, S1.staff)).status, 200);
+      assert.equal((await send('POST', '/parcels/parcel-one-x', { status: 'loaded' }, S1.staff)).status, 403);
+      const seen = await get(`${pub}/tickets/${code}`);
+      assert.deepEqual([seen.parcel.status, /7770001|7770002/.test(JSON.stringify(seen))], ['arrived', false]);
+      await send('POST', '/parcels/parcel-one-x', { method: 'cash' }, S1.staff);
+    });
+    await t.test('people of one boat see only that boat, and nobody else sees either', async () => {
+      const id = (await post('/api/boat-requests', { requestedBoatName: 'Second fast', kind: 'speedboat' }, S1.token)).boatId;
+      await call('PUT', `/api/fleet/${id}/details`, { token: S1.token, body: { passengers: 6 } });
+      await call('PUT', `/api/speed/${id}/seats`, { token: S1.token, body: seats });
+      await send('POST', '/trips', { id: 'trip-second-x', boatId: id, routeId: 'route-one', day: tomorrow, leaves: '09:00' });
+      const sale = await send('POST', '/trips/trip-second-x/bookings', booking([1], { method: 'cash' }));
+      assert.equal((await trips()).some(x => x.id === 'trip-second-x'), true);
+      assert.equal((await trips(tomorrow, S1.staff)).some(x => x.id === 'trip-second-x'), false);
+      assert.equal((await send('GET', '/trips/trip-second-x', undefined, S1.manager)).status, 404);
+      assert.equal((await send('POST', '/trips', { id: 'trip-other-xx', boatId: id, routeId: 'route-one', day: tomorrow, leaves: '10:00' }, S1.manager)).status, 400);
+      const X = await signUp({ ownerType: 'speedboat' }), path = `/api/speed/${X.boatId}`;
+      assert.equal((await get(`${path}/trips/trip-second-x`, X.token)).status, 404);
+      assert.equal((await post(`${path}/bookings/${(await open('trip-second-x')).bookings[0].id}/cancel`, {}, X.token)).status, 404);
+      assert.equal((await post(`${path}/trips/trip-second-x/scan`, { code: sale.code }, X.token)).status, 404);
+      assert.equal((await get(`${path}/find?q=${sale.code}`, X.token)).bookings.length, 0);
+      assert.equal((await send('GET', `/find?q=${sale.code}`)).bookings.length, 1);
+      assert.equal((await call('PUT', `${path}/routes/route-one`, { token: X.token, body: route })).status, 409);
+    });
+    await t.test('money adds up', async () => {
+      await post(`/api/fleet/${S1.boatId}/entries`, { id: 'fuel-speed-1', kind: 'fuel', data: { litres: 10, total: 166 } }, S1.token);
+      await call('PUT', `/api/money/${S1.boatId}/costs/cost-one-x`, { token: S1.token, body: { kind: 'harbour', amount: 25, day: today, costBoat: S1.boatId, tripId: 'trip-now-xx' } });
+      assert.equal((await call('PUT', `/api/money/${S1.boatId}/costs/cost-two-x`, { token: S1.token, body: { kind: 'harbour', amount: 25, day: today, costBoat: A.boatId } })).status, 400);
+      const m = await get(`/api/money/${S1.boatId}/${today.slice(0, 7)}`, S1.token);
+      const [sum] = await q("SELECT sum(total - refund)::float8 n FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = $1 AND paid_at IS NOT NULL", [S1.organizationId]);
+      assert.deepEqual([m.total.tickets, m.total.parcels, m.total.fuel, m.total.other], [sum.n, 40, 166, 25]);
+      assert.equal(m.total.profit, Math.round((sum.n + 40 - 191) * 100) / 100);
+      const trip = m.trips.find(x => x.id === 'trip-now-xx');
+      assert.deepEqual([trip.income, trip.costs, trip.left], [150, 25, 125]);
+    });
+  });
+
   await t.test('admin addresses need the admin session', async () => {
     const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
     const routes = [...source.matchAll(/^app\.(get|post|put|delete)\('(\/api\/admin\/[^']+)'/gm)].map(m => [m[1].toUpperCase(), m[2].replace(/:\w+/g, 'none')]).filter(r => r[1] !== '/api/admin/login');
@@ -415,8 +701,18 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const both = await signUp({ ownerType: 'both' });
     const me = await get('/api/org/me', both.token);
     assert.deepEqual([me.organization.ownerType, me.boats[0].kind], ['both', 'cargo']);
+    const fast = await signUp({ ownerType: 'speedboat' }), first = await signUp({ ownerType: 'both', boatKind: 'speedboat' });
+    assert.equal((await get('/api/org/me', fast.token)).boats[0].kind, 'speedboat');
+    assert.equal((await get('/api/org/me', first.token)).boats[0].kind, 'speedboat');
+    const sells = async x => (await q('SELECT owner_type, sells FROM organizations WHERE id = $1', [x.organizationId]))[0];
+    assert.deepEqual([(await sells(both)).sells, (await sells(fast)).sells], ['no', 'waiting']);
+    // A boat of the other kind makes them the owner of both.
+    await post('/api/boat-requests', { requestedBoatName: 'Second', kind: 'cargo' }, fast.token);
+    assert.equal((await sells(fast)).owner_type, 'both');
+    await post('/api/boat-requests', { requestedBoatName: 'Quick', kind: 'speedboat' }, both.token);
+    assert.equal((await sells(both)).sells, 'waiting');
     assert.equal(/passkey|totp/i.test(JSON.stringify(me)), false);
-    for(const ownerType of ['speedboat', 'x', null]) assert.equal((await post('/api/signup', { boatName: 'S', ownerName: 'O', mobile: '7222222', passkey: '123456', ownerType })).status, 400);
+    for(const ownerType of ['x', null]) assert.equal((await post('/api/signup', { boatName: 'S', ownerName: 'O', mobile: '7222222', passkey: '123456', ownerType })).status, 400);
     assert.equal((await post('/api/speedboat-interest', { mobile: '7333333' })).status, 200);
     assert.equal((await post('/api/speedboat-interest', { mobile: '7333333' })).status, 200);
     assert.equal((await post('/api/speedboat-interest', { mobile: '33' })).status, 400);

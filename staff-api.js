@@ -1,0 +1,344 @@
+// Staff addresses: one list of people for all of an owner's boats, their
+// days, leave, papers and pay. What may be saved and how a payslip is worked
+// out is decided in staff-rules.js.
+//
+// An owner sees everybody. A manager sees the people of their own boat and
+// never anybody's pay. A signed-in person sees their own days, leave and paid
+// payslips.
+const access = require('./access');
+const rules = require('./staff-rules');
+const { maldivesDay, day: dateOf } = require('./fleet-rules');
+const { LEADS, EVERYONE, answer, no, goodId, photoOf, createNames } = require('./api-tools');
+
+module.exports = function createStaff({ sql, auth, encryptField, decryptField, tripsDone }){
+  const { requireBoat } = auth;
+  const nameOf = createNames(sql);
+  const today = () => maldivesDay(Date.now());
+
+  async function ensureSchema(){
+    await sql`
+      CREATE TABLE IF NOT EXISTS staff_people (
+        id               TEXT PRIMARY KEY,
+        organization_id  TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+        boat_id          TEXT REFERENCES boats(id) ON DELETE SET NULL,
+        name             TEXT NOT NULL,
+        mobile           TEXT NOT NULL DEFAULT '',
+        job              TEXT NOT NULL,
+        login_boat       TEXT,
+        login_role       TEXT,
+        login_key        TEXT,
+        pay              JSONB,
+        left_at          TIMESTAMPTZ,
+        created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`;
+    await sql`CREATE INDEX IF NOT EXISTS staff_people_organization_idx ON staff_people (organization_id)`;
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS staff_people_login_idx ON staff_people (login_boat, login_role, login_key)`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS staff_days (
+        person_id  TEXT NOT NULL REFERENCES staff_people(id) ON DELETE CASCADE,
+        day        TEXT NOT NULL,
+        status     TEXT NOT NULL,
+        overtime   REAL NOT NULL DEFAULT 0,
+        holiday    REAL NOT NULL DEFAULT 0,
+        made_by    TEXT NOT NULL,
+        PRIMARY KEY (person_id, day)
+      )`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS staff_leave (
+        id          TEXT PRIMARY KEY,
+        person_id   TEXT NOT NULL REFERENCES staff_people(id) ON DELETE CASCADE,
+        kind        TEXT NOT NULL,
+        from_day    TEXT NOT NULL,
+        to_day      TEXT NOT NULL,
+        note        TEXT NOT NULL DEFAULT '',
+        status      TEXT NOT NULL,
+        decided_by  TEXT,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`;
+    await sql`CREATE INDEX IF NOT EXISTS staff_leave_person_idx ON staff_leave (person_id)`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS staff_papers (
+        id          TEXT PRIMARY KEY,
+        person_id   TEXT NOT NULL REFERENCES staff_people(id) ON DELETE CASCADE,
+        type        TEXT NOT NULL,
+        name        TEXT NOT NULL DEFAULT '',
+        ends        TEXT NOT NULL,
+        photo       TEXT,
+        created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+      )`;
+    await sql`CREATE INDEX IF NOT EXISTS staff_papers_person_idx ON staff_papers (person_id)`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS staff_pay (
+        person_id  TEXT NOT NULL REFERENCES staff_people(id) ON DELETE CASCADE,
+        month      TEXT NOT NULL,
+        boat_id    TEXT,
+        extra      JSONB NOT NULL,
+        slip       JSONB,
+        paid_at    TIMESTAMPTZ,
+        PRIMARY KEY (person_id, month)
+      )`;
+  }
+
+  const orgOf = s => s.target.boat_org;
+  const isOwner = s => s.role === 'owner';
+
+  // Everyone who can sign in to one of these boats, from the boats' own lists.
+  async function signIns(organizationId){
+    const rows = await sql`
+      SELECT d.boat_id, d.value->'staffUsers' AS staff, d.value->'managerUsers' AS manager
+      FROM app_data d JOIN boats b ON b.id = d.boat_id WHERE b.organization_id = ${organizationId} AND d.key = 'settings'`;
+    return rows.flatMap(r => Object.keys(access.PEOPLE_KEYS).flatMap(role => (Array.isArray(r[role]) ? r[role] : [])
+      .filter(u => access.userKey(u)).map(u => ({ boatId: r.boat_id, role, key: access.userKey(u), name: u.name || u.username || 'Staff', mobile: u.mobile || '' }))));
+  }
+  const toPerson = p => ({ id: p.id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, leftAt: p.left_at });
+  // The staff list, after adding anyone who has a sign-in but isn't on it.
+  async function everyone(organizationId){
+    const list = await signIns(organizationId);
+    const read = async () => (await sql`SELECT * FROM staff_people WHERE organization_id = ${organizationId} ORDER BY created_at, name`).map(toPerson);
+    let people = await read();
+    const missing = rules.matchSignIns(list, people);
+    for(const s of missing){
+      if(s.personId) await sql`UPDATE staff_people SET login_boat = ${s.boatId}, login_role = ${s.role}, login_key = ${s.key}, boat_id = COALESCE(boat_id, ${s.boatId}) WHERE id = ${s.personId} AND login_key IS NULL AND NOT EXISTS (SELECT 1 FROM staff_people WHERE login_boat = ${s.boatId} AND login_role = ${s.role} AND login_key = ${s.key})`;
+      else await sql`
+        INSERT INTO staff_people (id, organization_id, boat_id, name, mobile, job, login_boat, login_role, login_key)
+        VALUES (${`${s.boatId}:${s.role}:${s.key}`}, ${organizationId}, ${s.boatId}, ${s.name}, ${s.mobile}, ${s.role === 'manager' ? 'office' : 'crew'}, ${s.boatId}, ${s.role}, ${s.key})
+        ON CONFLICT DO NOTHING`;
+    }
+    if(missing.length) people = await read();
+    const works = new Set(list.map(s => `${s.boatId}|${s.role}|${s.key}`));
+    return people.map(p => ({ ...p, signIn: p.loginKey && works.has(`${p.loginBoat}|${p.loginRole}|${p.loginKey}`) ? p.loginRole : null }));
+  }
+  const sees = (s, boatId, p) => !p.leftAt && (isOwner(s) || p.boatId === boatId);
+  // Managers look after their boat's people, but not other managers or themselves.
+  const mayChange = (s, boatId, p) => sees(s, boatId, p) && (isOwner(s) || p.loginRole !== 'manager');
+  async function find(s, boatId, id, check = mayChange){
+    const rows = await sql`SELECT * FROM staff_people WHERE id = ${id} AND organization_id = ${orgOf(s)}`;
+    const p = rows[0] && toPerson(rows[0]);
+    return p && check(s, boatId, p) ? p : null;
+  }
+  async function meOf(s, boatId){
+    if(!s.userKey) return null;
+    return (await everyone(orgOf(s))).find(p => !p.leftAt && p.loginBoat === boatId && p.loginRole === s.role && p.loginKey === s.userKey) || null;
+  }
+  const NOT_HERE = 'This person is no longer on the list.';
+  const showLeave = l => ({ id: l.id, personId: l.person_id, kind: l.kind, from: l.from_day, to: l.to_day, note: l.note, status: l.status, by: l.decided_by });
+
+  // The boats a person may be put on.
+  async function boatsFor(s, boatId){
+    return sql`SELECT id, name, kind FROM boats WHERE organization_id = ${orgOf(s)} AND (${isOwner(s)}::boolean OR id = ${boatId}) ORDER BY created_at`;
+  }
+
+  function addRoutes(app){
+    app.get('/api/staff/:boatId', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, now = today();
+      const from = rules.month(String(req.query.from || '').slice(0, 7)) && dateOf(req.query.from) ? req.query.from : now;
+      const to = maldivesDay(Date.parse(from) + 6 * 86400000);
+      const people = (await everyone(orgOf(s))).filter(p => sees(s, boatId, p)), ids = people.map(p => p.id);
+      const [boats, days, leave, papers] = await Promise.all([
+        boatsFor(s, boatId),
+        sql`SELECT person_id, day, status, overtime, holiday FROM staff_days WHERE person_id = ANY(${ids}::text[]) AND ((day >= ${from} AND day <= ${to}) OR day = ${now})`,
+        sql`SELECT * FROM staff_leave WHERE person_id = ANY(${ids}::text[]) AND status <> 'refused' AND (status = 'waiting' OR to_day >= ${from < now ? from : now}) ORDER BY from_day`,
+        sql`SELECT id, person_id, type, name, ends, photo IS NOT NULL AS has_photo FROM staff_papers WHERE person_id = ANY(${ids}::text[]) ORDER BY ends`,
+      ]);
+      const leaves = leave.map(showLeave);
+      res.json({
+        ok:true, today: now, from, boats, leave: leaves,
+        days: days.map(d => ({ personId: d.person_id, day: d.day, status: d.status, overtime: d.overtime, holiday: d.holiday })),
+        people: people.map(p => ({
+          id: p.id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p),
+          ...(isOwner(s) && { pay: p.pay }),
+          now: rules.dayStatus(days.find(d => d.person_id === p.id && d.day === now), leaves.filter(l => l.personId === p.id), now),
+          papers: papers.filter(x => x.person_id === p.id).map(x => ({ id: x.id, type: x.type, name: x.name, ends: x.ends, hasPhoto: x.has_photo, due: rules.paperDue(x, now) })),
+        })),
+      });
+    }));
+
+    app.get('/api/staff/:boatId/me', requireBoat('manager', 'staff'), answer(async (req, res) => {
+      const me = await meOf(req.session, req.boatId), now = today();
+      if(!me) return res.json({ ok:true, person: null, today: now });
+      const { from } = rules.daysOfMonth(now.slice(0, 7)), to = maldivesDay(Date.parse(now) + 13 * 86400000);
+      const [days, leave, slips] = await Promise.all([
+        sql`SELECT day, status, overtime, holiday FROM staff_days WHERE person_id = ${me.id} AND day >= ${from} AND day <= ${to} ORDER BY day`,
+        sql`SELECT * FROM staff_leave WHERE person_id = ${me.id} ORDER BY from_day DESC LIMIT 20`,
+        sql`SELECT month, slip, paid_at FROM staff_pay WHERE person_id = ${me.id} AND paid_at IS NOT NULL ORDER BY month DESC LIMIT 24`,
+      ]);
+      res.json({ ok:true, today: now, person: { id: me.id, name: me.name, job: me.job }, days, leave: leave.map(showLeave), slips: slips.map(x => ({ month: x.month, slip: x.slip, paidAt: x.paid_at })) });
+    }));
+
+    app.post('/api/staff/:boatId/people', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, b = req.body || {}, { data, error } = rules.cleanPerson(b);
+      if(!goodId(b.id)) return no(res, 400, 'Something went wrong. Try again.');
+      if(error) return no(res, 400, error);
+      const place = await placeOf(s, boatId, b.boatId);
+      if(place === undefined) return no(res, 400, 'Choose the boat.');
+      await sql`INSERT INTO staff_people (id, organization_id, boat_id, name, mobile, job) VALUES (${b.id}, ${orgOf(s)}, ${place}, ${data.name}, ${data.mobile}, ${data.job}) ON CONFLICT (id) DO NOTHING`;
+      res.json({ ok:true });
+    }));
+    app.put('/api/staff/:boatId/people/:personId', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, b = req.body || {}, p = await find(s, boatId, req.params.personId);
+      if(!p) return no(res, 404, NOT_HERE);
+      const { data, error } = rules.cleanPerson(b);
+      if(error) return no(res, 400, error);
+      const place = await placeOf(s, boatId, b.boatId);
+      if(place === undefined) return no(res, 400, 'Choose the boat.');
+      await sql`UPDATE staff_people SET name = ${data.name}, mobile = ${data.mobile}, job = ${data.job}, boat_id = ${place} WHERE id = ${p.id}`;
+      res.json({ ok:true });
+    }));
+    // Takes the person off the list and ends their sign-in. Pay already made
+    // stays in the records.
+    app.delete('/api/staff/:boatId/people/:personId', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, p = await find(s, boatId, req.params.personId);
+      if(!p) return res.json({ ok:true });
+      if(p.loginKey){
+        const list = access.PEOPLE_KEYS[p.loginRole];
+        await sql`
+          UPDATE app_data SET updated_at = clock_timestamp(), value = jsonb_set(value, ${`{${list}}`}::text[], COALESCE((
+            SELECT jsonb_agg(u) FROM jsonb_array_elements(value->${list}::text) AS u
+            WHERE COALESCE(NULLIF(u->>'id', ''), NULLIF(u->>'username', ''), u->>'name') IS DISTINCT FROM ${p.loginKey}::text), '[]'::jsonb))
+          WHERE boat_id = ${p.loginBoat} AND key = 'settings' AND jsonb_typeof(value->${list}::text) = 'array'`;
+        await auth.endPeopleSessions(p.loginBoat, p.loginRole, [p.loginKey]);
+      }
+      await sql`UPDATE staff_people SET left_at = now() WHERE id = ${p.id}`;
+      res.json({ ok:true });
+    }));
+    app.put('/api/staff/:boatId/people/:personId/pay', requireBoat('owner'), answer(async (req, res) => {
+      const p = await find(req.session, req.boatId, req.params.personId), { data, error } = rules.cleanTerms(req.body);
+      if(!p) return no(res, 404, NOT_HERE);
+      if(error) return no(res, 400, error);
+      await sql`UPDATE staff_people SET pay = ${JSON.stringify(data)}::jsonb WHERE id = ${p.id}`;
+      res.json({ ok:true });
+    }));
+
+    app.put('/api/staff/:boatId/people/:personId/days/:day', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, p = await find(s, boatId, req.params.personId), date = dateOf(req.params.day);
+      if(!p) return no(res, 404, NOT_HERE);
+      if(!date || Number.isNaN(date)) return no(res, 400, 'Something went wrong. Try again.');
+      if(req.body && req.body.status === '') await sql`DELETE FROM staff_days WHERE person_id = ${p.id} AND day = ${date}`;
+      else{
+        const { data, error } = rules.cleanDay(req.body);
+        if(error) return no(res, 400, error);
+        const by = await nameOf(s, boatId);
+        await sql`
+          INSERT INTO staff_days (person_id, day, status, overtime, holiday, made_by) VALUES (${p.id}, ${date}, ${data.status}, ${data.overtime}, ${data.holiday}, ${by})
+          ON CONFLICT (person_id, day) DO UPDATE SET status = ${data.status}, overtime = ${data.overtime}, holiday = ${data.holiday}, made_by = ${by}`;
+      }
+      res.json({ ok:true });
+    }));
+    // "Everyone is at work": only people with nothing entered and no leave today.
+    app.post('/api/staff/:boatId/at-work', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, now = today(), by = await nameOf(s, boatId);
+      const ids = (await everyone(orgOf(s))).filter(p => mayChange(s, boatId, p)).map(p => p.id);
+      await sql`
+        INSERT INTO staff_days (person_id, day, status, made_by)
+        SELECT p.id, ${now}, 'work', ${by} FROM staff_people p WHERE p.id = ANY(${ids}::text[])
+          AND NOT EXISTS (SELECT 1 FROM staff_leave l WHERE l.person_id = p.id AND l.status = 'approved' AND l.from_day <= ${now} AND l.to_day >= ${now})
+        ON CONFLICT DO NOTHING`;
+      res.json({ ok:true });
+    }));
+
+    app.post('/api/staff/:boatId/leave', requireBoat(...EVERYONE), answer(async (req, res) => {
+      const { session: s, boatId } = req, b = req.body || {}, { data, error } = rules.cleanLeave(b);
+      if(!goodId(b.id)) return no(res, 400, 'Something went wrong. Try again.');
+      if(error) return no(res, 400, error);
+      // For somebody else: a decision already. For yourself: a request.
+      const other = b.personId ? await find(s, boatId, b.personId) : null;
+      if(b.personId && (s.role === 'staff' || !other)) return no(res, 403, 'You don\u2019t have access to this.');
+      const p = other || await meOf(s, boatId);
+      if(!p) return no(res, 400, 'Ask the owner to add you to the staff list first.');
+      await sql`
+        INSERT INTO staff_leave (id, person_id, kind, from_day, to_day, note, status, decided_by)
+        VALUES (${b.id}, ${p.id}, ${data.kind}, ${data.from}, ${data.to}, ${data.note}, ${other ? 'approved' : 'waiting'}, ${other ? await nameOf(s, boatId) : null}) ON CONFLICT (id) DO NOTHING`;
+      res.json({ ok:true });
+    }));
+    const leaveOf = async id => (await sql`SELECT * FROM staff_leave WHERE id = ${id}`)[0];
+    app.post('/api/staff/:boatId/leave/:leaveId/decide', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, l = await leaveOf(req.params.leaveId);
+      if(!l || !(await find(s, boatId, l.person_id))) return no(res, 404, 'This request is no longer here.');
+      await sql`UPDATE staff_leave SET status = ${req.body && req.body.approve === true ? 'approved' : 'refused'}, decided_by = ${await nameOf(s, boatId)} WHERE id = ${l.id}`;
+      res.json({ ok:true });
+    }));
+    app.delete('/api/staff/:boatId/leave/:leaveId', requireBoat(...EVERYONE), answer(async (req, res) => {
+      const { session: s, boatId } = req, l = await leaveOf(req.params.leaveId);
+      if(!l) return res.json({ ok:true });
+      const lead = s.role !== 'staff' && await find(s, boatId, l.person_id), me = lead ? null : await meOf(s, boatId);
+      if(!lead && !(me && me.id === l.person_id && l.status === 'waiting')) return no(res, 403, 'You don\u2019t have access to this.');
+      await sql`DELETE FROM staff_leave WHERE id = ${l.id}`;
+      res.json({ ok:true });
+    }));
+
+    app.post('/api/staff/:boatId/people/:personId/papers', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, b = req.body || {}, p = await find(s, boatId, req.params.personId), { data, error } = rules.cleanPaper(b), photo = photoOf(b.photo);
+      if(!p) return no(res, 404, NOT_HERE);
+      if(!goodId(b.id)) return no(res, 400, 'Something went wrong. Try again.');
+      if(error) return no(res, 400, error);
+      if(photo === false) return no(res, 400, 'That photo can\u2019t be used. Try another one.');
+      const locked = photo && encryptField(photo, orgOf(s)), there = (await sql`SELECT person_id FROM staff_papers WHERE id = ${b.id}`)[0];
+      if(there && there.person_id !== p.id) return no(res, 409, 'Something went wrong. Try again.');
+      if(there) await sql`UPDATE staff_papers SET type = ${data.type}, name = ${data.name}, ends = ${data.ends}, photo = COALESCE(${locked}::text, photo) WHERE id = ${b.id}`;
+      else await sql`INSERT INTO staff_papers (id, person_id, type, name, ends, photo) VALUES (${b.id}, ${p.id}, ${data.type}, ${data.name}, ${data.ends}, ${locked}) ON CONFLICT (id) DO NOTHING`;
+      res.json({ ok:true });
+    }));
+    const paperOf = async (req, id) => {
+      const x = (await sql`SELECT person_id, photo FROM staff_papers WHERE id = ${id}`)[0];
+      return x && await find(req.session, req.boatId, x.person_id) ? x : null;
+    };
+    app.delete('/api/staff/:boatId/papers/:paperId', requireBoat(...LEADS), answer(async (req, res) => {
+      if(await paperOf(req, req.params.paperId)) await sql`DELETE FROM staff_papers WHERE id = ${req.params.paperId}`;
+      res.json({ ok:true });
+    }));
+    app.get('/api/staff/:boatId/papers/:paperId/photo', requireBoat(...LEADS), answer(async (req, res) => {
+      const x = await paperOf(req, req.params.paperId);
+      if(!x || !x.photo) return no(res, 404, 'There is no photo.');
+      res.json({ ok:true, photo: decryptField(x.photo, orgOf(req.session)) });
+    }));
+
+    app.get('/api/staff/:boatId/pay/:month', requireBoat('owner'), answer(async (req, res) => {
+      const m = rules.month(req.params.month);
+      if(!m) return no(res, 400, 'Something went wrong. Try again.');
+      res.json({ ok:true, month: m, people: await payFor(orgOf(req.session), m) });
+    }));
+    app.put('/api/staff/:boatId/pay/:month/:personId', requireBoat('owner'), answer(async (req, res) => {
+      const { session: s, boatId } = req, m = rules.month(req.params.month), b = req.body || {};
+      const { data, error } = rules.cleanMonth(b);
+      if(!m) return no(res, 400, 'Something went wrong. Try again.');
+      if(error) return no(res, 400, error);
+      const one = (await payFor(orgOf(s), m)).find(p => p.id === req.params.personId);
+      if(!one) return no(res, 404, NOT_HERE);
+      if(one.paidAt && b.paid !== false) return no(res, 409, 'This salary is already marked as paid.');
+      if(b.paid === true && !one.terms) return no(res, 400, 'Enter the salary first.');
+      // What is paid is kept as it was that day, whatever changes later.
+      const slip = b.paid === true ? JSON.stringify({ ...rules.payslip(one.terms, one.count, data), count: one.count, trips: data.trips, terms: one.terms, note: data.note }) : null;
+      await sql`
+        INSERT INTO staff_pay (person_id, month, boat_id, extra, slip, paid_at) VALUES (${one.id}, ${m}, ${one.boatId}, ${JSON.stringify(data)}::jsonb, ${slip}::jsonb, CASE WHEN ${!!slip}::boolean THEN now() END)
+        ON CONFLICT (person_id, month) DO UPDATE SET boat_id = ${one.boatId}, extra = ${JSON.stringify(data)}::jsonb, slip = ${slip}::jsonb, paid_at = CASE WHEN ${!!slip}::boolean THEN now() END`;
+      res.json({ ok:true });
+    }));
+  }
+
+  // undefined: not one of the boats this person may choose.
+  async function placeOf(s, boatId, wanted){
+    if(!isOwner(s)) return boatId;
+    if(!wanted) return null; // works for all boats, in the office
+    return (await boatsFor(s, boatId)).some(b => b.id === wanted) ? wanted : undefined;
+  }
+
+  // Everybody's pay for one month, worked out from their days, leave and trips.
+  async function payFor(organizationId, m){
+    const { from, to } = rules.daysOfMonth(m);
+    const all = await everyone(organizationId), ids = all.map(p => p.id);
+    const [days, leave, saved, done] = await Promise.all([
+      sql`SELECT person_id, day, status, overtime, holiday FROM staff_days WHERE person_id = ANY(${ids}::text[]) AND day >= ${from} AND day <= ${to}`,
+      sql`SELECT * FROM staff_leave WHERE person_id = ANY(${ids}::text[]) AND status = 'approved' AND from_day <= ${to} AND to_day >= ${from}`,
+      sql`SELECT * FROM staff_pay WHERE person_id = ANY(${ids}::text[]) AND month = ${m}`,
+      tripsDone(organizationId, m),
+    ]);
+    return all.filter(p => !p.leftAt || saved.some(x => x.person_id === p.id)).map(p => {
+      const kept = saved.find(x => x.person_id === p.id), paid = kept && kept.paid_at;
+      const count = rules.countMonth(m, days.filter(d => d.person_id === p.id), leave.filter(l => l.person_id === p.id).map(showLeave));
+      const extra = kept ? kept.extra : { trips: (p.pay && p.pay.type !== 'monthly' && done[p.boatId]) || 0, allowance: 0, advance: 0, note: '' };
+      return { id: p.id, name: p.name, job: p.job, boatId: p.boatId, terms: p.pay, count, extra, slip: paid ? kept.slip : p.pay ? rules.payslip(p.pay, count, extra) : null, paidAt: paid || null };
+    });
+  }
+
+  return { ensureSchema, addRoutes };
+};

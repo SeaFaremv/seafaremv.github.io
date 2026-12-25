@@ -1,0 +1,115 @@
+// Staff rules: what may be saved about a person, a day, leave or pay, and how
+// a payslip is worked out. Pure functions only.
+const { text, number, day, daysBetween, PAPER_WARN_DAYS } = require('./fleet-rules');
+const { mobileKeys } = require('./access');
+
+const JOBS = ['captain', 'crew', 'engineer', 'office', 'other'];
+const DAYS = ['work', 'off', 'sick', 'absent'];
+const LEAVE = ['annual', 'sick', 'unpaid', 'other'];
+const PAPERS = ['id', 'licence', 'medical', 'training', 'other'];
+const PAY_TYPES = ['monthly', 'trip', 'both'];
+// Overtime at 1.25, on Fridays and holidays 1.5; 208 hours and 30 days make a
+// month; 7% of the basic salary goes to the pension office for Maldivians.
+const PAY = { overtime: 1.25, holiday: 1.5, hours: 208, days: 30, pension: 7 };
+
+const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
+const month = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null;
+function daysOfMonth(m){
+  const [y, n] = m.split('-').map(Number), last = new Date(Date.UTC(y, n, 0)).getUTCDate();
+  return { from: `${m}-01`, to: `${m}-${String(last).padStart(2, '0')}` };
+}
+
+function cleanPerson(raw){
+  const v = raw || {}, name = text(v.name, 80), mobile = text(v.mobile, 40);
+  if(!name) return { error: 'Enter the name.' };
+  if(!JOBS.includes(v.job)) return { error: 'Choose the job.' };
+  if(mobile && !mobileKeys(mobile).length) return { error: 'Check the mobile number.' };
+  return { data: { name, mobile, job: v.job } };
+}
+function cleanTerms(raw){
+  const v = raw || {}, basic = number(v.basic, 10000000, 2), rate = number(v.rate, 1000000, 2);
+  if(!PAY_TYPES.includes(v.type) || Number.isNaN(basic) || Number.isNaN(rate)) return { error: 'Check the numbers.' };
+  if(v.type !== 'trip' && !basic) return { error: 'Enter the monthly salary.' };
+  if(v.type !== 'monthly' && !rate) return { error: 'Enter the pay for each trip.' };
+  return { data: { type: v.type, basic: v.type === 'trip' ? 0 : basic, rate: v.type === 'monthly' ? 0 : rate, local: v.local === true } };
+}
+function cleanDay(raw){
+  const v = raw || {}, overtime = number(v.overtime, 24, 1) || 0, holiday = number(v.holiday, 24, 1) || 0;
+  if(!DAYS.includes(v.status)) return { error: 'Choose what this day was.' };
+  if(Number.isNaN(number(v.overtime, 24, 1)) || Number.isNaN(number(v.holiday, 24, 1))) return { error: 'Check the hours.' };
+  return { data: { status: v.status, overtime: v.status === 'work' ? overtime : 0, holiday: v.status === 'work' ? holiday : 0 } };
+}
+function cleanLeave(raw){
+  const v = raw || {}, from = day(v.from), to = day(v.to);
+  if(!LEAVE.includes(v.kind)) return { error: 'Choose the kind of leave.' };
+  if(!from || !to || Number.isNaN(from) || Number.isNaN(to)) return { error: 'Enter the first and last day.' };
+  if(to < from) return { error: 'The last day is before the first day.' };
+  if(daysBetween(from, to) > 365) return { error: 'Enter the first and last day.' };
+  return { data: { kind: v.kind, from, to, note: text(v.note, 200) } };
+}
+function cleanPaper(raw){
+  const v = raw || {}, ends = day(v.ends);
+  if(!PAPERS.includes(v.type)) return { error: 'Choose the kind of paper.' };
+  if(v.type === 'other' && !text(v.name, 80)) return { error: 'Enter the name of the paper.' };
+  if(!ends || Number.isNaN(ends)) return { error: 'Enter the date it ends.' };
+  return { data: { type: v.type, name: v.type === 'other' ? text(v.name, 80) : '', ends } };
+}
+function cleanMonth(raw){
+  const v = raw || {}, trips = number(v.trips, 1000, 0), allowance = number(v.allowance, 10000000, 2), advance = number(v.advance, 10000000, 2);
+  if([trips, allowance, advance].some(Number.isNaN)) return { error: 'Check the numbers.' };
+  return { data: { trips: trips || 0, allowance: allowance || 0, advance: advance || 0, note: text(v.note, 200) } };
+}
+
+// What one person is on one day: their own entry first, then leave.
+function dayStatus(entry, leave, date){
+  if(entry) return entry.status;
+  return leave.some(l => l.status === 'approved' && l.from <= date && l.to >= date) ? 'leave' : '';
+}
+// Hours and missed days in one month. A day counts once: what was entered for
+// it wins over leave.
+function countMonth(m, entries, leave){
+  const { from, to } = daysOfMonth(m), out = { work: 0, absent: 0, unpaid: 0, overtime: 0, holiday: 0 };
+  const entered = new Map(entries.filter(e => e.day >= from && e.day <= to).map(e => [e.day, e]));
+  for(const e of entered.values()){
+    if(e.status === 'work') out.work++;
+    if(e.status === 'absent') out.absent++;
+    out.overtime += e.overtime || 0; out.holiday += e.holiday || 0;
+  }
+  for(let n = 1; n <= Number(to.slice(8)); n++){
+    const date = `${m}-${String(n).padStart(2, '0')}`;
+    if(!entered.has(date) && leave.some(l => l.status === 'approved' && l.kind === 'unpaid' && l.from <= date && l.to >= date)) out.unpaid++;
+  }
+  return out;
+}
+function payslip(terms, count, extra){
+  const t = terms || { type: 'monthly', basic: 0, rate: 0, local: false }, hour = t.basic / PAY.hours;
+  const basic = t.basic, tripPay = round(t.rate * extra.trips);
+  const overtime = round(hour * (count.overtime * PAY.overtime + count.holiday * PAY.holiday));
+  const absence = round(Math.min(basic, basic / PAY.days * (count.absent + count.unpaid)));
+  const pension = t.local ? round((basic - absence) * PAY.pension / 100) : 0;
+  const cost = round(basic + tripPay + overtime + extra.allowance - absence);
+  return { basic, tripPay, overtime, allowance: extra.allowance, absence, pension, advance: extra.advance, cost, net: round(cost - pension - extra.advance) };
+}
+
+const paperDays = (ends, today) => daysBetween(today, ends);
+const paperDue = (p, today) => paperDays(p.ends, today) <= PAPER_WARN_DAYS;
+
+// Which sign-ins on the boats' lists are not on the staff list yet, and which
+// of the people already there each one belongs to. `people` includes those who
+// left, so removing somebody is not undone.
+function matchSignIns(signIns, people){
+  const free = people.filter(p => !p.loginKey && !p.leftAt), out = [];
+  const known = new Set(people.filter(p => p.loginKey).map(p => `${p.loginBoat}|${p.loginRole}|${p.loginKey}`));
+  for(const s of signIns){
+    if(known.has(`${s.boatId}|${s.role}|${s.key}`)) continue;
+    const mobiles = mobileKeys(s.mobile), name = String(s.name || '').trim().toLowerCase();
+    const i = free.findIndex(p => (!p.boatId || p.boatId === s.boatId) && (mobiles.length && p.mobile ? mobileKeys(p.mobile).some(m => mobiles.includes(m)) : p.name.trim().toLowerCase() === name));
+    out.push({ ...s, personId: i < 0 ? null : free.splice(i, 1)[0].id });
+  }
+  return out;
+}
+
+module.exports = {
+  JOBS, month, daysOfMonth, cleanPerson, cleanTerms, cleanDay, cleanLeave, cleanPaper, cleanMonth,
+  dayStatus, countMonth, payslip, paperDue, matchSignIns,
+};

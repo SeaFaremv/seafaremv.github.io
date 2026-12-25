@@ -1,0 +1,151 @@
+// Booking rules: seat layouts, routes, fares, schedules, who may still buy a
+// ticket and what comes next on a trip. Pure functions only.
+//
+// A trip's stops are numbered from 0. A leg is the way from one stop to the
+// next, so a passenger from stop 0 to stop 2 needs their seat on legs 0 and 1.
+const { text, number, day } = require('./fleet-rules');
+const { mobileKeys } = require('./access');
+
+const MAX_ROWS = 15, MAX_COLS = 4, MAX_STOPS = 6;
+const PUBLIC_MAX = 6, COUNTER_MAX = 30;       // people in one booking
+const PUBLIC_CLOSES = 30 * 60000;             // before leaving
+const HOLD_HOURS = [1, 2, 6, 24];
+const PARCEL_STEPS = ['waiting', 'loaded', 'arrived', 'collected'];
+const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/* Seats: { port: { rows, cols }, star: { rows, cols }, off: ['p-6-0'] } */
+// Numbered from the front, left to right.
+function seatList(layout){
+  const out = [];
+  if(!layout) return out;
+  const off = new Set(layout.off);
+  for(let r = 0; r < Math.max(layout.port.rows, layout.star.rows); r++){
+    for(const [side, s] of [['p', layout.port], ['s', layout.star]]){
+      for(let c = 0; r < s.rows && c < s.cols; c++) if(!off.has(`${side}-${r}-${c}`)) out.push({ n: String(out.length + 1), key: `${side}-${r}-${c}` });
+    }
+  }
+  return out;
+}
+function cleanSeats(raw, passengers){
+  const whole = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
+  const v = raw || {}, side = s => s && whole(s.rows, 1, MAX_ROWS) && whole(s.cols, 0, MAX_COLS) ? { rows: s.rows, cols: s.cols } : null;
+  const port = side(v.port), star = side(v.star);
+  if(!port || !star) return { error: 'Check the rows and columns.' };
+  const inside = k => { const m = /^([ps])-(\d+)-(\d+)$/.exec(k); const s = m && (m[1] === 'p' ? port : star); return s && +m[2] < s.rows && +m[3] < s.cols; };
+  const data = { port, star, off: [...new Set(Array.isArray(v.off) ? v.off : [])].filter(k => typeof k === 'string' && inside(k)) };
+  const count = seatList(data).length;
+  if(!count) return { error: 'Add at least one seat.' };
+  if(!passengers) return { error: 'First enter how many passengers the boat is registered for.' };
+  if(count > passengers) return { error: 'There are more seats than the boat is registered to carry.' };
+  return { data };
+}
+
+/* Routes: stops in order, and a fare for each pair of them */
+function cleanRoute(raw){
+  const v = raw || {}, stops = (Array.isArray(v.stops) ? v.stops : []).map(s => text(s, 60)).filter(Boolean);
+  if(stops.length < 2) return { error: 'Enter where the route starts and ends.' };
+  if(stops.length > MAX_STOPS) return { error: 'A route can have up to 6 stops.' };
+  if(new Set(stops.map(plain)).size !== stops.length) return { error: 'The same stop is there twice.' };
+  const fares = {}, given = v.fares || {};
+  for(let a = 0; a < stops.length; a++) for(let b = a + 1; b < stops.length; b++){
+    const f = given[`${a}-${b}`] || {}, local = number(f.local, 1000000, 2), visitor = number(f.visitor, 1000000, 2);
+    if(!local || Number.isNaN(local) || Number.isNaN(visitor)) return { error: 'Enter every ticket price.' };
+    fares[`${a}-${b}`] = { local, visitor: visitor || local };
+  }
+  const childPct = number(v.childPct, 100, 0), parcel = number(v.parcel, 1000000, 2);
+  if(Number.isNaN(childPct) || Number.isNaN(parcel)) return { error: 'Check the numbers.' };
+  return { data: { stops, fares, childPct: childPct === null ? 100 : childPct, parcel: parcel || 0 } };
+}
+// The route as it is travelled: the other way round, the fares stay the same.
+function direction(route, back){
+  if(!back) return { stops: route.stops, fares: route.fares, childPct: route.childPct, parcel: route.parcel };
+  const last = route.stops.length - 1, fares = {};
+  for(const [k, f] of Object.entries(route.fares)){ const [a, b] = k.split('-').map(Number); fares[`${last - b}-${last - a}`] = f; }
+  return { stops: [...route.stops].reverse(), fares, childPct: route.childPct, parcel: route.parcel };
+}
+const fare = (run, from, to, p) => {
+  const f = run.fares[`${from}-${to}`];
+  return round((p.visitor ? f.visitor : f.local) * (p.child ? run.childPct / 100 : 1));
+};
+
+const clock = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null;
+function cleanSchedule(raw){
+  const v = raw || {}, days = [...new Set(Array.isArray(v.days) ? v.days : [])].filter(d => Number.isInteger(d) && d >= 0 && d <= 6).sort();
+  const from = day(v.from), to = day(v.to);
+  if(!days.length) return { error: 'Choose at least one day.' };
+  if(!clock(v.leaves)) return { error: 'Enter the time it leaves.' };
+  if(!from || Number.isNaN(from) || Number.isNaN(to)) return { error: 'Enter the first day.' };
+  if(to && to < from) return { error: 'The last day is before the first day.' };
+  return { data: { days, leaves: v.leaves, back: v.back === true, from, to } };
+}
+function cleanTrip(raw, today){
+  const v = raw || {}, date = day(v.day);
+  if(!date || Number.isNaN(date) || date < today) return { error: 'Choose today or a later day.' };
+  if(!clock(v.leaves)) return { error: 'Enter the time it leaves.' };
+  return { data: { day: date, leaves: v.leaves, back: v.back === true } };
+}
+
+function goodMobile(v){ const m = mobileKeys(v); return m.length === 1 && /^[79]\d{6}$/.test(m[0]) ? m[0] : null; }
+// A visitor's own number may be from any country.
+function anyMobile(v){ const s = text(v, 24); return goodMobile(s) || (/^\+?[\d\s()-]{7,24}$/.test(s) && s.replace(/\D/g, '').length >= 7 ? s : null); }
+const goodStops = (run, from, to) => Number.isInteger(from) && Number.isInteger(to) && from >= 0 && from < to && to < run.stops.length;
+
+// Who travels, with a free seat for each. `free` is the set of seat numbers.
+function cleanBooking(raw, run, free, isPublic){
+  const v = raw || {}, people = Array.isArray(v.people) ? v.people : [], name = text(v.name, 80), mobile = anyMobile(v.mobile);
+  if(!goodStops(run, v.from, v.to)) return { error: 'Choose where the trip starts and ends.' };
+  if(!people.length) return { error: 'Choose at least one seat.' };
+  if(people.length > (isPublic ? PUBLIC_MAX : COUNTER_MAX)) return { error: 'That is too many people for one booking.' };
+  if(!name) return { error: 'Enter the name.' };
+  if(!mobile) return { error: 'Check the mobile number.' };
+  const out = [];
+  for(const p of people){
+    if(!p || !text(p.name, 80)) return { error: 'Enter the name of every passenger.' };
+    if(typeof p.seat !== 'string' || out.some(o => o.seat === p.seat)) return { error: 'Choose a seat for every passenger.' };
+    if(!free.has(p.seat)) return { taken: true, error: 'One of these seats was just taken. Choose again.' };
+    const one = { name: text(p.name, 80), seat: p.seat, visitor: p.visitor === true, child: p.child === true, idNo: text(p.idNo, 40) };
+    out.push({ ...one, fare: fare(run, v.from, v.to, one) });
+  }
+  return { data: { from: v.from, to: v.to, name, mobile, people: out, total: round(out.reduce((n, p) => n + p.fare, 0)) } };
+}
+
+const leavesAt = trip => Date.parse(`${trip.day}T${trip.leaves}:00+05:00`);
+/* Where a trip is: step 0 is at the first stop, 1 on the way, 2 at the second */
+const lastStep = trip => 2 * (trip.stops.length - 1);
+function nextStep(trip){
+  const step = trip.step + 1;
+  return { step, status: step >= lastStep(trip) ? 'done' : 'sea', leaving: step % 2 === 1 };
+}
+// Can a seat from this stop still be sold?
+function selling(trip, from, isPublic, now){
+  if(!['open', 'sea'].includes(trip.status) || trip.step > 2 * from) return false;
+  return !isPublic || (trip.status === 'open' && now < leavesAt(trip) - PUBLIC_CLOSES);
+}
+// How long seats are kept for somebody who hasn't paid.
+const holdUntil = (trip, hours, now) => new Date(Math.min(now + hours * 3600000, leavesAt(trip))).toISOString();
+
+// What a scanned ticket is, on this trip.
+function ticketState(b, tripId){
+  if(!b) return 'unknown';
+  if(b.status === 'cancelled') return 'cancelled';
+  if(b.tripId !== tripId) return 'wrong';
+  if(b.people.every(p => p.boardedAt)) return 'used';
+  return b.paidAt ? 'valid' : 'unpaid';
+}
+// Letters, accents and apostrophes don't matter when names are compared.
+const plain = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f'\u2019`.\s-]/g, '').toLowerCase();
+
+function cleanParcel(raw, run){
+  const v = raw || {}, price = number(v.price, 1000000, 2);
+  const data = { sender: text(v.sender, 80), senderMobile: goodMobile(v.senderMobile), receiver: text(v.receiver, 80), receiverMobile: goodMobile(v.receiverMobile), what: text(v.what, 200), from: v.from, to: v.to, price: price || 0 };
+  if(!goodStops(run, v.from, v.to)) return { error: 'Choose where the trip starts and ends.' };
+  if(!data.sender || !data.receiver || !data.what) return { error: 'Please fill in every box.' };
+  if(!data.senderMobile || !data.receiverMobile) return { error: 'Check the mobile number.' };
+  if(Number.isNaN(price)) return { error: 'Check the numbers.' };
+  return { data };
+}
+
+module.exports = {
+  HOLD_HOURS, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
+  leavesAt, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
+};

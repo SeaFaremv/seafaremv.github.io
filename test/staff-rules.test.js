@@ -1,0 +1,39 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const r = require('../staff-rules');
+const { cargoMonth, cargoTrips, cleanCost } = require('../money-api');
+
+test('a payslip', () => {
+  const terms = r.cleanTerms({ type: 'both', basic: '10400', rate: 100, local: true }).data, count = { overtime: 4, holiday: 2, absent: 3, unpaid: 0 };
+  const p = r.payslip(terms, count, { trips: 5, allowance: 200, advance: 1000 });
+  assert.deepEqual([p.basic, p.tripPay, p.overtime, p.absence, p.pension, p.cost, p.net], [10400, 500, 400, 1040, 655.2, 10460, 8804.8]);
+  assert.equal(r.payslip(terms, { overtime: 0, holiday: 0, absent: 31, unpaid: 0 }, { trips: 0, allowance: 0, advance: 0 }).net, 0);
+  assert.ok(r.cleanTerms({ type: 'monthly' }).error && r.cleanTerms({ type: 'trip' }).error);
+});
+test('a month is counted by day, and what was entered wins over leave', () => {
+  const leave = [{ status: 'approved', kind: 'unpaid', from: '2026-11-29', to: '2026-12-02' }, { status: 'waiting', kind: 'unpaid', from: '2026-12-10', to: '2026-12-12' }];
+  const c = r.countMonth('2026-12', [{ day: '2026-12-01', status: 'work', overtime: 2, holiday: 0 }, { day: '2026-12-05', status: 'absent' }, { day: '2026-11-30', status: 'absent' }], leave);
+  assert.deepEqual(c, { work: 1, absent: 1, unpaid: 1, overtime: 2, holiday: 0 });
+  assert.deepEqual([r.dayStatus(null, leave, '2026-12-02'), r.dayStatus({ status: 'work' }, leave, '2026-12-02'), r.dayStatus(null, leave, '2026-12-11')], ['leave', 'work', '']);
+});
+test('what may be saved', () => {
+  assert.ok(r.cleanLeave({ kind: 'annual', from: '2026-12-05', to: '2026-12-04' }).error);
+  assert.ok(r.cleanLeave({ kind: 'annual', from: '2026-02-30', to: '2026-12-04' }).error);
+  assert.deepEqual(r.cleanDay({ status: 'off', overtime: 5 }).data, { status: 'off', overtime: 0, holiday: 0 });
+  assert.ok(r.cleanDay({ status: 'work', overtime: 30 }).error);
+  assert.ok(r.cleanPerson({ name: 'A', job: 'king' }).error);
+  assert.equal(r.daysOfMonth('2028-02').to, '2028-02-29');
+  assert.equal(r.month('2026-13'), null);
+});
+test('sign-ins find the person they belong to', () => {
+  const people = [{ id: 'a', name: 'Ali', mobile: '7771111', boatId: 'b1' }, { id: 'b', name: 'Old', loginBoat: 'b1', loginRole: 'staff', loginKey: 's9', leftAt: 'x' }];
+  const s = (key, name, mobile = '') => ({ boatId: 'b1', role: 'staff', key, name, mobile });
+  assert.deepEqual(r.matchSignIns([s('s1', 'Ali H', '7771111'), s('s2', 'Ali'), s('s9', 'Old')], people).map(x => [x.key, x.personId]), [['s1', 'a'], ['s2', null]]);
+});
+test('cargo money, folded and not', () => {
+  const at = '2026-12-03T10:00:00Z', reports = { '2026-12': { revenue: 500, byTrip: { t1: 500 } } };
+  const ships = [{ total: 100, paid: true, loadedAt: at, tripId: 't1' }, { total: 70, invoiceId: 'i', loadedAt: at, tripId: 't1' }, { total: 9, paid: true, voided: true, loadedAt: at }, { total: 500, paid: true, foldedIntoReport: true, loadedAt: at, tripId: 't1' }, { total: 30, paid: true, loadedAt: '2026-11-30T20:00:00Z' }];
+  assert.deepEqual(cargoMonth(ships, reports, '2026-12'), { paid: 630, unpaid: 70 }); // 1 a.m. on 1 December in the Maldives
+  assert.deepEqual(cargoTrips(ships, reports), { t1: 600 });
+  assert.ok(cleanCost({ kind: 'food', day: '2026-12-01' }).error);
+});
