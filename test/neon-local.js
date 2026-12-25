@@ -24,5 +24,14 @@ const neon = () => {
   };
   return sql;
 };
+// Text messages are written to SMS_FILE instead of being sent; a number that
+// ends in 0000 fails.
+const realFetch = global.fetch;
+global.fetch = async (url, o) => {
+  if(!/^https:\/\/\w+\.msgowl\.com\//.test(String(url))) return realFetch(url, o);
+  if(/0000"/.test(o.body)) return new Response('{"message":"no"}', { status: 422 });
+  require('fs').appendFileSync(process.env.SMS_FILE, JSON.stringify({ url, key: o.headers.Authorization, ...JSON.parse(o.body) }) + '\n');
+  return new Response('{"id":1}', { status: 201 });
+};
 const load = Module._load;
 Module._load = function(name, ...rest){ return name === '@neondatabase/serverless' ? { neon } : load.call(this, name, ...rest); };

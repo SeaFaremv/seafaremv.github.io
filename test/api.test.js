@@ -22,9 +22,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   await q("INSERT INTO organizations (id,boat_name,owner_name,contact_number,mobile,passkey_hash,totp_secret) VALUES ('oldorg','Old','O','7000001','7000001','x','x')");
   await q("INSERT INTO boats (id,organization_id,name,is_primary) VALUES ('oldboat','oldorg','Old',true)");
 
+  const smsFile = path.join(require('os').tmpdir(), `seafare-sms-${process.pid}.txt`);
+  fs.writeFileSync(smsFile, '');
+  const texts = () => fs.readFileSync(smsFile, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x));
+  t.after(() => fs.rmSync(smsFile, { force: true }));
   const port = 3900 + Math.floor(Math.random() * 90);
   const base = `http://127.0.0.1:${port}`;
-  const env = { ...process.env, DATABASE_URL: url, PORT: port, RENDER_GIT_COMMIT: 'abcdef1234567890', ADMIN_USERNAME: 'boss', ADMIN_PASSWORD: 'secret1', APP_DATA_ENCRYPTION_KEY: 'test-key',
+  const env = { ...process.env, DATABASE_URL: url, PORT: port, RENDER_GIT_COMMIT: 'abcdef1234567890', MSGOWL_ACCESS_KEY: 'owl-key', SMS_FILE: smsFile, ADMIN_USERNAME: 'boss', ADMIN_PASSWORD: 'secret1', APP_DATA_ENCRYPTION_KEY: 'test-key',
     GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', GOOGLE_REDIRECT_URI: 'http://127.0.0.1/cb' };
   const start = async () => {
     const child = spawn(process.execPath, ['-r', './test/neon-local.js', 'server.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -279,6 +283,120 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     await t.test('entries go when the boat is deleted', async () => {
       assert.equal((await call('DELETE', '/api/boats/' + C.boatId, { token: C.token, body: { passkey: C.passkey } })).status, 200);
       assert.equal((await q('SELECT count(*)::int AS n FROM fleet_entries WHERE boat_id = $1', [C.boatId]))[0].n, 0);
+    });
+  });
+  await t.test('staff sign in with their own mobile number', async t => {
+    const E = await signUp(), at = '/api/staff-signin/';
+    const second = 'second-' + E.boatId;
+    await q("INSERT INTO boats (id,organization_id,name) VALUES ($1,$2,'Second')", [second, E.organizationId]);
+    const base = `/api/staff/${E.boatId}`, me = { mobile: '780 1111', boatId: E.boatId };
+    const add = (id, over) => post(base + '/people', { id, name: 'Zed', mobile: '7801111', job: 'crew', boatId: E.boatId, ...over }, E.token);
+    const later = id => q("UPDATE staff_codes SET sent_at = now() - interval '61 seconds' WHERE person_id = $1", [id]);
+    const users = async boat => (await q("SELECT value->'staffUsers' AS u FROM app_data WHERE boat_id = $1 AND key = 'settings'", [boat]))[0]?.u || [];
+    let token;
+    await t.test('the first time a code goes to the number, and works once', async () => {
+      assert.equal((await post(at + 'start', me)).status, 404);
+      assert.equal((await add('phone-zed-1')).status, 200);
+      assert.equal((await add('phone-zed-2')).status, 409);
+      const n = texts().length, both = await Promise.all([post(at + 'start', me), post(at + 'start', me)]);
+      assert.deepEqual([both.map(x => x.next), texts().length - n], [['code', 'code'], 1]);
+      const sent = texts().pop();
+      assert.deepEqual([sent.url, sent.key, sent.phone_number], ['https://otp.msgowl.com/send', 'AccessKey owl-key', '9607801111']);
+      assert.equal(JSON.stringify(both).includes(sent.code), false);
+      assert.equal(JSON.stringify(await q('SELECT * FROM staff_codes')).includes(sent.code), false);
+      const wrong = sent.code === '111112' ? '111113' : '111112';
+      assert.equal((await post(at + 'pin', { ...me, pin: '482913' })).status, 409);
+      assert.equal((await post(at + 'code', { ...me, code: wrong, pin: '482913' })).status, 400);
+      assert.equal((await post(at + 'code', { ...me, code: sent.code, pin: '123456' })).status, 400);
+      const tries = await Promise.all([1, 2].map(() => post(at + 'code', { ...me, code: sent.code, pin: '482913' })));
+      assert.deepEqual(tries.map(x => x.status).sort(), [200, 400]);
+      const r = tries.find(x => x.status === 200); token = r.token;
+      assert.deepEqual([r.name, r.boatId], ['Zed', E.boatId]);
+      const mine = await get(base + '/me', token);
+      assert.deepEqual([mine.person.id, mine.person.job], ['phone-zed-1', 'crew']);
+      assert.equal((await get(base, token)).status, 403);
+      assert.equal((await get(base, E.token)).people.filter(p => p.name === 'Zed').length, 1);
+    });
+    await t.test('after that number and PIN, never the PIN alone', async () => {
+      const n = texts().length;
+      assert.equal((await post(at + 'start', me)).next, 'pin');
+      assert.equal(texts().length, n);
+      assert.equal((await post(at + 'pin', { ...me, pin: '000001' })).status, 401);
+      assert.equal((await post(at + 'pin', { mobile: '+960 7801111', pin: '482913' })).boatId, E.boatId); // without the link
+      assert.equal((await post('/api/staff-login/' + E.boatId, { pin: '482913' })).status, 401);
+      assert.equal(JSON.stringify(await users(E.boatId)).includes('482913'), false);
+      assert.equal(/"pin"/.test(JSON.stringify((await get(E.data + 'settings', E.token)).value.staffUsers)), false);
+      await setSettings(E, s => { s.bankAccountName = 'x'; }); // an owner's save keeps it working
+      assert.equal((await post(at + 'pin', { ...me, pin: '482913' })).status, 200);
+      assert.equal((await get(base + '/me', token)).status, 200);
+    });
+    await t.test('five tries a code, and a new PIN signs other phones out', async () => {
+      await later('phone-zed-1');
+      assert.equal((await post(at + 'start', { ...me, newCode: true })).next, 'code');
+      const { code } = texts().pop(), wrong = code === '111112' ? '111113' : '111112';
+      const all = await Promise.all([1, 2, 3, 4, 5].map(() => post(at + 'code', { ...me, code: wrong, pin: '593024' })));
+      assert.ok(all.every(x => x.status === 400));
+      assert.equal((await post(at + 'code', { ...me, code, pin: '593024' })).status, 400);
+      await later('phone-zed-1');
+      await post(at + 'start', { ...me, newCode: true });
+      const r = await post(at + 'code', { ...me, code: texts().pop().code, pin: '593024' });
+      assert.equal(r.status, 200);
+      assert.equal((await get(base + '/me', token)).status, 401);
+      token = r.token;
+      // A minute between two codes, and after five in an hour an hour's rest.
+      const ask = () => post(at + 'start', { ...me, newCode: true }), n = texts().length, soon = await ask();
+      assert.ok(soon.early && soon.waitSeconds > 50 && soon.waitSeconds <= 60);
+      for(let i = 0; i < 2; i++){ await later('phone-zed-1'); assert.equal((await ask()).waitSeconds, 60); }
+      await later('phone-zed-1');
+      const stop = await ask();
+      assert.deepEqual([stop.status, stop.error, texts().length - n], [429, 'You asked for too many codes. Try again after 1 hour.', 2]);
+      await q("UPDATE staff_codes SET sent_at = now() - interval '61 minutes', first_at = now() - interval '70 minutes' WHERE person_id = 'phone-zed-1'");
+      assert.equal((await ask()).next, 'code');
+      await q("DELETE FROM staff_codes WHERE person_id = 'phone-zed-1'");
+    });
+    await t.test('on another boat they come in there, also with the old link', async () => {
+      const edit = over => call('PUT', base + '/people/phone-zed-1', { token: E.token, body: { name: 'Zed', mobile: '7801111', job: 'captain', boatId: second, ...over } });
+      assert.equal((await edit()).status, 200);
+      assert.equal((await get(base + '/me', token)).status, 401);
+      assert.deepEqual([(await users(E.boatId)).length, (await users(second)).length], [0, 1]);
+      const r = await post(at + 'pin', { ...me, pin: '593024' });
+      assert.deepEqual([r.status, r.boatId], [200, second]);
+      assert.equal((await get(`/api/staff/${second}/me`, r.token)).person.job, 'captain');
+      assert.equal((await get(base + '/me', r.token)).status, 403);
+      // Another number: the old phone is out, the new one gets a code.
+      assert.equal((await edit({ mobile: '7802222' })).status, 200);
+      assert.equal((await get(`/api/staff/${second}/me`, r.token)).status, 401);
+      assert.equal((await post(at + 'start', me)).status, 404);
+      assert.equal((await post(at + 'pin', { mobile: '7802222', pin: '593024' })).status, 409);
+      await post(at + 'start', { mobile: '7802222' });
+      assert.equal(texts().pop().phone_number, '9607802222');
+      const now = await post(at + 'code', { mobile: '7802222', code: texts().pop().code, pin: '604135' });
+      assert.equal(now.boatId, second);
+      // Off the list: out, and no way back in.
+      assert.equal((await call('DELETE', base + '/people/phone-zed-1', { token: E.token })).status, 200);
+      assert.equal((await get(`/api/staff/${second}/me`, now.token)).status, 401);
+      assert.equal((await post(at + 'pin', { mobile: '7802222', pin: '604135' })).status, 404);
+    });
+    await t.test('people who had a PIN from the owner keep it, or change to their number', async () => {
+      await setSettings(E, s => { s.staffUsers = [{ id: 'old1', name: 'Old', mobile: '7803333', pin: '4321' }]; s.managerUsers = [{ id: 'boss1', name: 'Mo', mobile: '7804444', pin: '5555' }]; });
+      assert.equal((await post('/api/staff-login/' + E.boatId, { pin: '4321' })).status, 200);
+      assert.equal((await post(at + 'start', { mobile: '7804444', boatId: E.boatId })).status, 404);
+      assert.equal((await post(at + 'start', { mobile: '7803333', boatId: E.boatId })).next, 'code');
+      assert.equal((await post(at + 'code', { mobile: '7803333', boatId: E.boatId, code: texts().pop().code, pin: '715246' })).status, 200);
+      assert.deepEqual((await users(E.boatId)).map(u => [u.id, u.name, u.phone]), [['old1', 'Old', true]]);
+    });
+    await t.test('a message that fails can be asked for again; a full plan and a stopped account say no', async () => {
+      await add('phone-fail', { name: 'Fail', mobile: '7800000' });
+      const f = { mobile: '7800000', boatId: E.boatId };
+      assert.deepEqual([(await post(at + 'start', f)).status, (await post(at + 'start', f)).status], [502, 502]);
+      await call('PUT', base + '/people/phone-fail', { token: E.token, body: { name: 'Fail', mobile: '7805555', job: 'crew', boatId: E.boatId } });
+      await setSettings(E, s => { s.staffUsers.push({ id: 'old2', name: 'Two', pin: '8765' }); });
+      await q('UPDATE organizations SET is_pro = false, plan_limits_enabled = true WHERE id = $1', [E.organizationId]);
+      const g = { mobile: '7805555', boatId: E.boatId };
+      await post(at + 'start', g);
+      assert.equal((await post(at + 'code', { ...g, code: texts().pop().code, pin: '715246' })).status, 409);
+      await q("UPDATE organizations SET status = 'suspended' WHERE id = $1", [E.organizationId]);
+      assert.equal((await post(at + 'start', g)).status, 403);
     });
   });
   await t.test('staff', async t => {

@@ -116,3 +116,5 @@ button.fl-line{ cursor:pointer; }
 .sf-seat summary small{ color:var(--ink-soft);font-size:calc(13px * var(--en-scale));overflow-wrap:anywhere; }
 .sf-seat summary svg{ width:18px;height:18px;flex:none;color:var(--ink-soft);transform:rotate(90deg); }
 .sf-seat[open] summary svg{ transform:rotate(-90deg); }
+.sf-link{ display:block;font-size:calc(14px * var(--en-scale));font-weight:500;color:var(--brand);overflow-wrap:anywhere;direction:ltr; }
+#phonegate .btn-link:disabled{ color:var(--ink-soft);cursor:default; }

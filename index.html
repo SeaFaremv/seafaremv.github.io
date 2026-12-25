@@ -1932,14 +1932,15 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="fleet/fleet.css?v=6">
-<script src="fleet/fleet.js?v=6"></script>
-<script src="fleet/area.js?v=6"></script>
-<script src="fleet/staff.js?v=6"></script>
-<script src="fleet/booking.js?v=6"></script>
-<script src="fleet/money.js?v=6"></script>
-<script src="fleet/public.js?v=6"></script>
-<script src="fleet/words.js?v=6"></script>
+<link rel="stylesheet" href="fleet/fleet.css?v=7">
+<script src="fleet/fleet.js?v=7"></script>
+<script src="fleet/area.js?v=7"></script>
+<script src="fleet/staff.js?v=7"></script>
+<script src="fleet/signin.js?v=7"></script>
+<script src="fleet/booking.js?v=7"></script>
+<script src="fleet/money.js?v=7"></script>
+<script src="fleet/public.js?v=7"></script>
+<script src="fleet/words.js?v=7"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -4361,13 +4362,13 @@ function renderStaffGate(){
       <div class="gate-card">
         <div class="gate-title">
           <h1>${t("Boat Staff")}</h1>
-          <p>${t("Sign in, or request access if you're new")}</p>
-        </div>
-        <div class="mode-toggle" style="display:flex;margin:0 auto 16px;max-width:340px;">
-          <button class="${mode==='signin'?'active':''}" data-gm="signin" style="font-size:calc(12px * var(--en-scale));">${t("Sign In")}</button>
-          <button class="${mode==='request'?'active':''}" data-gm="request" style="font-size:calc(12px * var(--en-scale));">${t("Request Access")}</button>
+          <p>${t(mode === 'signin' ? "Sign in with your mobile number" : mode === 'pin' ? "Enter the PIN the boat owner gave you" : "Ask the boat owner to let you in")}</p>
         </div>
         <div id="staff-gate-body"></div>
+        <div class="fl-stack" style="margin:16px auto 0;max-width:340px;">
+          ${[['signin', 'Sign in with your mobile number'], ['pin', 'I got a PIN from the boat owner'], ['request', 'Request Access']]
+            .filter(([m]) => m !== mode && (m === 'signin' || CURRENT_BOAT_ID)).map(([m, words]) => `<button type="button" class="btn btn-ghost" data-gm="${m}">${t(words)}</button>`).join('')}
+        </div>
       </div>
     </div>
   `;
@@ -4377,6 +4378,8 @@ function renderStaffGate(){
 
   const body = document.getElementById('staff-gate-body');
   if(mode === 'signin'){
+    renderPhoneGate(body);
+  } else if(mode === 'pin'){
     body.innerHTML = `
       <div class="pin-box">
         <div class="rname">${t("Enter your PIN")}</div>
@@ -10076,11 +10079,13 @@ function renderLandingPage(){
       <p>${t('Send cargo, follow it, or run your boat.')}</p>
       <button type="button" class="sf-choice main" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
-      <div class="sf-group">${t('Boat owners')}</div>
+      <div class="sf-group">${t('Boat owners and staff')}</div>
       <button type="button" class="sf-choice" id="landing-signin-btn"><span class="ic">${uiIcon('trip')}</span><span><b>${t('Sign In')}</b><small>${t('Open your boat')}</small></span></button>
+      <button type="button" class="sf-choice" id="landing-staff-btn"><span class="ic">${uiIcon('staff')}</span><span><b>${t('Staff sign in')}</b><small>${t('With your mobile number')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-signup-btn"><span class="ic">${uiIcon('star')}</span><span><b>${t('Register a boat')}</b><small>${t('Your first boat is free')}</small></span></button>
     </div>`;
   document.getElementById('landing-signin-btn').addEventListener('click', () => { location.hash = 'org'; });
+  document.getElementById('landing-staff-btn').addEventListener('click', () => { location.hash = INTERNAL_HASH; });
   document.getElementById('landing-signup-btn').addEventListener('click', () => { location.hash = 'signup'; });
   document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
   document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
@@ -13010,11 +13015,13 @@ function handleHash(){
   }
   if(h === INTERNAL_HASH || h.startsWith(INTERNAL_HASH + '/')){
     const boatId = h.includes('/') ? h.split('/')[1] : null;
-    if(!boatId){
-      renderInvalidLinkScreen('This staff link is missing a boat reference. Ask your boat owner for the correct sign-in link from their Settings.');
-      return;
-    }
-    return openStaffLink('staff', boatId);
+    if(boatId) return openStaffLink('staff', boatId);
+    // Without a boat the mobile number says which one.
+    if(resumeSession('staff', null)) return openBoat();
+    CURRENT_BOAT_ID = null;
+    Object.assign(state, { entryMode: 'internal', gateRole: 'staff', role: null, gateMode: 'signin' });
+    renderGate();
+    return;
   }
   if(h === MANAGER_HASH || h.startsWith(MANAGER_HASH + '/')){
     const boatId = h.includes('/') ? h.split('/')[1] : null;

@@ -36,8 +36,10 @@ const auth = require('./auth')(sql);
 const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids) });
 const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, jobOf: (session, boatId) => staff.jobOf(session, boatId) });
-const staff = require('./staff-api')({ sql, auth, encryptField, decryptField, tripsDone: booking.tripsDone });
+const logins = require('./staff-logins')(sql);
+const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, tripsDone: booking.tripsDone });
 const money = require('./money-api')({ sql, auth });
+const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret });
 const { departing } = require('./fleet-rules');
 const app = express();
 app.set('trust proxy', 1); // one proxy (the host's) sits in front of this server
@@ -316,7 +318,9 @@ const pinSignIn = role => async (req, res) => {
     const rows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
     const settings = rows.length ? rows[0].value : {};
     const users = settings[access.PEOPLE_KEYS[role]] || [];
-    let match = users.find(u => u && u.pin && verifySecret(entered, u.pin));
+    // Whoever signs in with their mobile number chose their PIN themselves, so
+    // it only counts together with that number (see staff-signin-api.js).
+    let match = users.find(u => u && u.pin && !u.phone && verifySecret(entered, u.pin));
     // Boats from before named staff: one shared staff PIN the owner chose,
     // only while no named staff exist.
     if (!match && role === 'staff' && !users.length && settings.staffPin && entered !== UNSET_STAFF_PIN && verifySecret(entered, settings.staffPin)) match = {};
@@ -3031,7 +3035,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-for(const part of [fleet, staff, booking, money]) part.addRoutes(app);
+for(const part of [fleet, staff, staffSignIn, booking, money]) part.addRoutes(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
 async function createTables(){
@@ -3042,7 +3046,7 @@ async function createTables(){
   await sql.transaction(steps.map(s => sql(s))); // all of them or none
   console.log('Empty database: tables created.');
 }
-createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(booking.ensureSchema).then(money.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(booking.ensureSchema).then(money.ensureSchema).then(
   () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

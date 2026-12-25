@@ -18,6 +18,8 @@ const staff = createArea({
   screens: { '': staffHome, person: personScreen, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen },
   on: {
     add: () => staff.openForm(personForm()),
+    sendlink: id => { const p = staffPerson(id); shareText(`${tf('{name}, sign in to SeaFare as staff of {boat} with your mobile number {n}:', { name: p.name, boat: boatNameOf(staff.get(staffPath()), p.boatId), n: p.mobile })}\n${staffLink(p)}`); },
+    copylink: id => copyText(staffLink(staffPerson(id))),
     edit: id => staff.openForm(personForm(staffPerson(id))),
     terms: id => staff.openForm(termsForm(staffPerson(id))),
     everyone: (_, b) => staff.act('POST', staffPath('/at-work'), {}, { button: b }),
@@ -49,6 +51,14 @@ const staff = createArea({
   },
 });
 function staffPerson(id){ const d = staff.get(staffPath()) || staff.get(staff.paths()[0]); return d.people.find(p => p.id === id); }
+const staffLink = p => `${baseUrl()}#staff/${p.boatId}`;
+// The link for one person, or what is missing before they can sign in.
+function signInCard(p){
+  if(!p.canEdit || p.signIn === 'manager') return '';
+  const missing = !p.mobile ? 'Add their mobile number first.' : !p.boatId ? 'Choose their boat first.' : '';
+  return `${sfGroup(t('Sign-in link'))}<div class="fl-card">${missing ? `<p class="sub" style="margin:0 0 12px;">${t(missing)}</p>${sfBtn(t('Name, job and boat'), `${arDo('edit', p.id)} style="width:100%;"`)}`
+    : `<b class="sf-link">${esc(staffLink(p))}</b><p class="fl-hint" style="margin:4px 0 12px;">${esc(tf('They sign in with {n}. The first time, a code goes to that number.', { n: p.mobile }))}</p><div class="fl-pair" style="margin:0;">${sfBtn(t('Send the link'), arDo('sendlink', p.id), 'btn-primary')}${sfBtn(t('Copy'), arDo('copylink', p.id))}</div>`}</div>`;
+}
 const boatNameOf = (data, id) => { const b = data.boats.find(x => x.id === id); return b ? b.name : t('All boats'); };
 const staffInMore = () => !getRoleTabs()[state.role].some(x => x.id === 'people' && !x.hidden);
 
@@ -88,6 +98,7 @@ function personScreen(data, id){
     ${today && (today.overtime || today.holiday) ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc([today.overtime ? `${t('Extra hours')}: ${fleetNumber(today.overtime)}` : '', today.holiday ? `${t('Friday or holiday hours')}: ${fleetNumber(today.holiday)}` : ''].filter(Boolean).join(', '))}</p>` : ''}
     ${leave.some(l => l.status === 'waiting') ? leave.filter(l => l.status === 'waiting').map(l => p.canEdit ? leaveRequest(data, l) : '').join('') : ''}
     ${leave.some(l => l.status === 'approved') ? sfGroup(t('Leave')) + sfList(leave.filter(l => l.status === 'approved').map(l => sfLine(t(LEAVE_NAMES[l.kind]), leaveDays(l), '', p.canEdit ? arDo('dropleave', l.id) : ''))) : ''}
+    ${signInCard(p)}
     ${sfGroup(t('Papers'))}${sfList(p.papers.map(x => sfLine(crewPaperName(x), tf('Ends {date}', { date: fmtDMY(x.ends) }), x.ends < data.today ? fleetPill('bad', t('Ended')) : x.due ? fleetPill('pending', t('Soon')) : fleetPill('delivered', t('In date')), p.canEdit ? arDo('paper', `${id}|${x.id}`) : '')))}
     ${p.canEdit ? sfBtn(t('Add a paper'), `${arDo('paper', `${id}|`)} style="width:100%;margin-bottom:18px;"`) : ''}
     ${sfList([
@@ -144,15 +155,15 @@ function slipScreen(data, arg){
 function personForm(p){
   const data = staff.get(staffPath()), id = p ? p.id : newEntryId();
   return {
-    title: p ? 'Name, job and boat' : 'Add a person', sub: p ? '' : t('They can be on the list without a sign-in to the app.'),
+    title: p ? 'Name, job and boat' : 'Add a person', sub: p ? '' : t('They sign in to the app with this mobile number. You get the link after saving.'),
     fields: [
-      { id: 'name', label: 'Name', type: 'text', value: p && p.name }, { id: 'mobile', label: 'Mobile number (optional)', type: 'tel', value: p && p.mobile },
+      { id: 'name', label: 'Name', type: 'text', value: p && p.name }, { id: 'mobile', label: 'Mobile number', type: 'tel', value: p && p.mobile, hint: 'Leave it empty for somebody who doesn\u2019t use the app.' },
       { id: 'job', label: 'Job', type: 'select', value: p ? p.job : 'crew', options: options(JOB_NAMES), hint: 'Captains and the ticket office can book seats for customers. Other crew can\u2019t.' },
       state.role === 'owner' ? { id: 'boatId', label: 'Boat', type: 'select', value: p ? p.boatId || '' : (data.boats[0] || {}).id, options: [...data.boats.map(b => [b.id, b.name]), ['', t('All boats')]] } : null,
     ],
     check: v => v.name ? '' : 'Enter the name.',
     submit: v => sfSend(p ? 'PUT' : 'POST', staffPath(p ? `/people/${id}` : '/people'), { ...v, id }),
-    done: () => { showToast(t('Saved')); staff.go(p ? 'person' : '', p ? p.id : undefined); },
+    done: () => { showToast(t('Saved')); staff.go('person', id); },
     ...(p && { remove: { label: 'Remove from staff', ask: 'Remove this person?', more: p.signIn ? 'Their sign-in to the app stops working too.' : '', path: staffPath(`/people/${id}`), done: () => { staff.go(''); refreshSettings(); } } }),
   };
 }

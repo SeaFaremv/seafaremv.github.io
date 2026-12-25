@@ -326,7 +326,7 @@ CREATE TABLE IF NOT EXISTS external_swipe_references (
 
 -- ---------------------------------------------------------------------------
 -- Staff, booking and money. The server adds these at start-up too, when they
--- are missing (see staff-api.js, booking-api.js and money-api.js).
+-- are missing (see the ensureSchema of each part).
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS staff_people (
   id               TEXT PRIMARY KEY,
@@ -383,6 +383,14 @@ CREATE TABLE IF NOT EXISTS staff_pay (
   slip       JSONB,
   paid_at    TIMESTAMPTZ,
   PRIMARY KEY (person_id, month)
+);
+CREATE TABLE IF NOT EXISTS staff_codes (
+  person_id   TEXT PRIMARY KEY REFERENCES staff_people(id) ON DELETE CASCADE,
+  code_hash   TEXT NOT NULL,
+  tries       INTEGER NOT NULL DEFAULT 0,
+  sends       INTEGER NOT NULL DEFAULT 1,
+  first_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS sells TEXT NOT NULL DEFAULT 'no';
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS hold_hours INTEGER NOT NULL DEFAULT 2;

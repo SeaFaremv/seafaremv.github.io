@@ -1,0 +1,68 @@
+// The staff sign-in page: mobile number, then a code by text message the first
+// time (with a PIN they choose), or their PIN after that. #staff/<boat> is the
+// link the owner sends; #staff alone works too.
+const phoneGate = { step: 'mobile', mobile: '', until: 0, timer: null };
+
+function renderPhoneGate(body){
+  const g = phoneGate, boatId = CURRENT_BOAT_ID || undefined, el = id => document.getElementById('phonegate-' + id);
+  const show = step => { g.step = step; renderPhoneGate(body); };
+  const box = (type, id, label, more) => `<label for="phonegate-${id}">${t(label)}</label><input type="${type}" id="phonegate-${id}" ${more}>`;
+  const numbers = 'inputmode="numeric" maxlength="6"';
+  const page = {
+    mobile: [box('tel', 'mobile', 'Your mobile number', `autocomplete="tel" value="${esc(g.mobile)}" placeholder="${t('e.g. 771 2345')}"`), 'Next', 'Use the number the boat owner added for you.'],
+    code: [`<p class="fl-hint" style="margin-top:0;">${esc(tf('We sent a code to {n}.', { n: g.mobile }))}</p>${box('text', 'code', 'Code from the message', `${numbers} autocomplete="one-time-code"`)}${box('password', 'pin', 'Choose a PIN of 6 numbers', `${numbers} autocomplete="new-password"`)}`, 'Sign In', 'Next time you sign in with your number and this PIN.'],
+    pin: [`<p class="fl-hint" style="margin-top:0;">${esc(g.mobile)}</p>${box('password', 'pin', 'Your PIN', `${numbers} autocomplete="current-password"`)}`, 'Sign In', ''],
+  }[g.step];
+  const links = { mobile: [], code: [['again', 'Send a new code'], ['back', 'Use another number']], pin: [['again', 'Forgot your PIN? Get a code'], ['back', 'Use another number']] }[g.step];
+  body.innerHTML = `<form class="gate-form-box" id="phonegate" novalidate>${page[0]}
+    <div class="pin-error" id="phonegate-error" role="alert">${g.step === 'mobile' ? escapeHtml(t(state.notice)) : ''}</div>
+    <button type="submit" class="btn btn-primary btn-lg" id="phonegate-go" style="width:100%;">${t(page[1])}</button>
+    ${page[2] ? `<p class="fl-hint" style="margin:12px 0 0;">${t(page[2])}</p>` : ''}
+    <div class="fl-stack" style="margin:12px 0 0;">${links.map(([id, words]) => `<button type="button" class="btn-link" id="phonegate-${id}">${t(words)}</button>`).join('')}</div></form>`;
+  body.querySelector('input').focus();
+  // A minute between two codes: the button counts down.
+  clearInterval(g.timer);
+  if(g.step === 'code'){
+    const tick = () => {
+      const left = Math.ceil((g.until - Date.now()) / 1000), b = el('again');
+      if(!b || left <= 0) clearInterval(g.timer);
+      if(b){ b.disabled = left > 0; b.textContent = left > 0 ? tf('Send a new code in {time}', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` }) : t('Send a new code'); }
+    };
+    g.timer = setInterval(tick, 500); tick();
+  }
+  // One request without automatic retries: a code works only once.
+  const send = async (what, more) => {
+    const go = el('go');
+    go.disabled = true; el('error').textContent = '';
+    try{
+      const res = await fetch(`${API_BASE}/api/staff-signin/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: g.mobile, boatId, ...more }) });
+      const data = await res.json().catch(() => ({}));
+      if(res.ok && data.ok) return data;
+      el('error').textContent = res.status === 404 && !data.error ? t('The app is being updated. Try again in a few minutes.') : data.waitSeconds ? signInError(data) : t(data.error || 'Something went wrong. Try again.');
+    }catch(e){ console.error('staff sign-in failed', e); el('error').textContent = t('Something went wrong. Try again.'); }
+    go.disabled = false;
+    return null;
+  };
+  const enter = async data => { Object.assign(phoneGate, { step: 'mobile', mobile: '' }); CURRENT_BOAT_ID = data.boatId; await enterBoat('staff', data); };
+  const start = async more => {
+    const r = await send('start', more);
+    if(!r) return;
+    g.until = Date.now() + (r.waitSeconds || 0) * 1000;
+    show(r.next);
+    if(r.early) el('error').textContent = t('We just sent you a code. Wait for it before asking for a new one.');
+    else if(more) showToast(t('Code sent'));
+  };
+  document.getElementById('phonegate').addEventListener('submit', async e => {
+    e.preventDefault();
+    if(el('go').disabled) return;
+    if(g.step === 'mobile'){
+      g.mobile = el('mobile').value.trim();
+      if(!isValidMaldivesMobile(g.mobile.replace(/^\s*(\+|00)?960/, ''))){ el('error').textContent = t('Check the mobile number.'); return; }
+      return start();
+    }
+    const r = await send(g.step, { pin: el('pin').value, ...(g.step === 'code' && { code: el('code').value.trim() }) });
+    if(r) await enter(r);
+  });
+  el('again')?.addEventListener('click', () => start({ newCode: true }));
+  el('back')?.addEventListener('click', () => show('mobile'));
+}

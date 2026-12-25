@@ -10,7 +10,7 @@ const rules = require('./staff-rules');
 const { maldivesDay, day: dateOf } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, createNames } = require('./api-tools');
 
-module.exports = function createStaff({ sql, auth, encryptField, decryptField, tripsDone }){
+module.exports = function createStaff({ sql, auth, logins, encryptField, decryptField, tripsDone }){
   const { requireBoat } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -120,6 +120,17 @@ module.exports = function createStaff({ sql, auth, encryptField, decryptField, t
     if(!s.userKey) return null;
     return (await everyone(orgOf(s))).find(p => !p.leftAt && p.loginBoat === boatId && p.loginRole === s.role && p.loginKey === s.userKey) || null;
   }
+  // People on any list whose number contains these digits.
+  const withMobile = async mobile => {
+    const orgs = await sql`SELECT DISTINCT organization_id FROM staff_people WHERE left_at IS NULL AND regexp_replace(mobile, '\\D', '', 'g') LIKE ${`%${mobile}%`}`;
+    return (await Promise.all(orgs.map(o => everyone(o.organization_id)))).flat();
+  };
+  // A number signs in one person, so it is on an owner's list once.
+  const TAKEN = 'Somebody on the staff list already has this mobile number.';
+  async function taken(organizationId, mobile, id){
+    const keys = access.mobileKeys(mobile);
+    return keys.length > 0 && (await everyone(organizationId)).some(p => !p.leftAt && p.id !== id && access.mobileKeys(p.mobile).some(m => keys.includes(m)));
+  }
   const NOT_HERE = 'This person is no longer on the list.';
   const showLeave = l => ({ id: l.id, personId: l.person_id, kind: l.kind, from: l.from_day, to: l.to_day, note: l.note, status: l.status, by: l.decided_by });
 
@@ -171,6 +182,7 @@ module.exports = function createStaff({ sql, auth, encryptField, decryptField, t
       if(error) return no(res, 400, error);
       const place = await placeOf(s, boatId, b.boatId);
       if(place === undefined) return no(res, 400, 'Choose the boat.');
+      if(await taken(orgOf(s), data.mobile, b.id)) return no(res, 409, TAKEN);
       await sql`INSERT INTO staff_people (id, organization_id, boat_id, name, mobile, job) VALUES (${b.id}, ${orgOf(s)}, ${place}, ${data.name}, ${data.mobile}, ${data.job}) ON CONFLICT (id) DO NOTHING`;
       res.json({ ok:true });
     }));
@@ -181,6 +193,22 @@ module.exports = function createStaff({ sql, auth, encryptField, decryptField, t
       if(error) return no(res, 400, error);
       const place = await placeOf(s, boatId, b.boatId);
       if(place === undefined) return no(res, 400, 'Choose the boat.');
+      const same = (x, y) => access.mobileKeys(x).join() === access.mobileKeys(y).join(), newNumber = !same(p.mobile, data.mobile);
+      if(newNumber && await taken(orgOf(s), data.mobile, p.id)) return no(res, 409, TAKEN);
+      // Their sign-in goes along to the new boat. A new number has to get its
+      // own code first, so the old phone is signed out.
+      const user = p.loginRole === 'staff' && (await logins.all(p.loginBoat)).find(u => access.userKey(u) === p.loginKey);
+      if(user){
+        const to = place || p.loginBoat, moved = to !== p.loginBoat, again = newNumber && user.phone, full = moved && await logins.full(to);
+        if(full) return no(res, 409, full);
+        await sql.transaction([
+          logins.put(to, p.loginKey, { ...user, id: p.loginKey, name: data.name, mobile: data.mobile, ...(again && { pin: '', phone: false }) }),
+          ...(moved ? [logins.drop(p.loginBoat, 'staffUsers', p.loginKey)] : []),
+          sql`UPDATE staff_people SET login_boat = ${to} WHERE id = ${p.id}`,
+        ]);
+        if(moved || again) await auth.endPeopleSessions(p.loginBoat, 'staff', [p.loginKey]);
+      }
+      if(newNumber) await sql`DELETE FROM staff_codes WHERE person_id = ${p.id}`;
       await sql`UPDATE staff_people SET name = ${data.name}, mobile = ${data.mobile}, job = ${data.job}, boat_id = ${place} WHERE id = ${p.id}`;
       res.json({ ok:true });
     }));
@@ -190,12 +218,7 @@ module.exports = function createStaff({ sql, auth, encryptField, decryptField, t
       const { session: s, boatId } = req, p = await find(s, boatId, req.params.personId);
       if(!p) return res.json({ ok:true });
       if(p.loginKey){
-        const list = access.PEOPLE_KEYS[p.loginRole];
-        await sql`
-          UPDATE app_data SET updated_at = clock_timestamp(), value = jsonb_set(value, ${`{${list}}`}::text[], COALESCE((
-            SELECT jsonb_agg(u) FROM jsonb_array_elements(value->${list}::text) AS u
-            WHERE COALESCE(NULLIF(u->>'id', ''), NULLIF(u->>'username', ''), u->>'name') IS DISTINCT FROM ${p.loginKey}::text), '[]'::jsonb))
-          WHERE boat_id = ${p.loginBoat} AND key = 'settings' AND jsonb_typeof(value->${list}::text) = 'array'`;
+        await logins.drop(p.loginBoat, access.PEOPLE_KEYS[p.loginRole], p.loginKey);
         await auth.endPeopleSessions(p.loginBoat, p.loginRole, [p.loginKey]);
       }
       await sql`UPDATE staff_people SET left_at = now() WHERE id = ${p.id}`;
@@ -340,5 +363,5 @@ module.exports = function createStaff({ sql, auth, encryptField, decryptField, t
     });
   }
 
-  return { ensureSchema, addRoutes, jobOf: async (session, boatId) => { const me = await meOf(session, boatId); return me && me.job; } };
+  return { ensureSchema, addRoutes, everyone, withMobile, jobOf: async (session, boatId) => { const me = await meOf(session, boatId); return me && me.job; } };
 };
