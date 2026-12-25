@@ -24,7 +24,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
 
   const port = 3900 + Math.floor(Math.random() * 90);
   const base = `http://127.0.0.1:${port}`;
-  const env = { ...process.env, DATABASE_URL: url, PORT: port, ADMIN_USERNAME: 'boss', ADMIN_PASSWORD: 'secret1', APP_DATA_ENCRYPTION_KEY: 'test-key',
+  const env = { ...process.env, DATABASE_URL: url, PORT: port, RENDER_GIT_COMMIT: 'abcdef1234567890', ADMIN_USERNAME: 'boss', ADMIN_PASSWORD: 'secret1', APP_DATA_ENCRYPTION_KEY: 'test-key',
     GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', GOOGLE_REDIRECT_URI: 'http://127.0.0.1/cb' };
   const start = async () => {
     const child = spawn(process.execPath, ['-r', './test/neon-local.js', 'server.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -48,6 +48,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.deepEqual(await shape(), before);
     await q("INSERT INTO organizations SELECT * FROM jsonb_populate_recordset(NULL::organizations, $1)", [JSON.stringify(rows)]);
     await q("INSERT INTO boats (id,organization_id,name,is_primary) VALUES ('oldboat','oldorg','Old',true)");
+  });
+
+  await t.test('the server says which version is running', async () => {
+    assert.deepEqual(await (await fetch(base + '/api/version')).json(), { ok: true, version: 'abcdef1' });
   });
 
   let phone = 0;

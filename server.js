@@ -114,6 +114,9 @@ const ALLOWED_KEYS = new Set(['shipments', 'rates', 'settings', 'trips']);
 // and needs a session that has access to that boat.
 // Simple public lookup of a boat's display name -- used client-side to
 // build things like auto-generated staff usernames (name.boatname).
+// Which version of the code is running. Render sets RENDER_GIT_COMMIT.
+app.get('/api/version', (req, res) => res.json({ ok:true, version: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7) }));
+
 app.get('/api/boats/:id/name', async (req, res) => {
   try {
     const rows = await sql`SELECT name FROM boats WHERE id = ${req.params.id}`;
