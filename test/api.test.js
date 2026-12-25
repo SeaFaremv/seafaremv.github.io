@@ -214,6 +214,9 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await put(p, [trip({ departed: true })], C.token, one.version)).status, 200);
     assert.equal((await put(p, [], C.token, one.version)).status, 409);
     assert.equal((await get(p, C.token)).value[0].departed, true);
+    const again = { value: [trip({ id: 't9' })], version: (await get(p, C.token)).version, saveId: 'abc' };
+    const saved = await call('PUT', p, { token: C.token, body: again });
+    assert.deepEqual(await call('PUT', p, { token: C.token, body: again }), saved, 'a repeated save is not a conflict');
     for(const bad of [null, {}, 'x']) assert.equal((await put(p, bad, C.token)).status, 400);
     for(const bad of [null, [], 'x']) assert.equal((await put(C.data + 'settings', bad, C.token)).status, 400);
   });

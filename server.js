@@ -181,15 +181,17 @@ app.get('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), asyn
 
 // Saves one of a boat's four records, but only if nobody else has saved it
 // since `version` was read. Returns the new version, or null if they have.
-async function saveDoc(boatId, key, value, version) {
+// saveId is the page's own name for this save: a phone that lost the answer
+// asks again with the same one, and is told it already worked.
+async function saveDoc(boatId, key, value, version, saveId) {
   const json = JSON.stringify(value);
   const rows = version === null
     ? await sql`
-        INSERT INTO app_data (boat_id, key, value, updated_at) VALUES (${boatId}, ${key}, ${json}::jsonb, clock_timestamp())
+        INSERT INTO app_data (boat_id, key, value, updated_at, save_id) VALUES (${boatId}, ${key}, ${json}::jsonb, clock_timestamp(), ${saveId})
         ON CONFLICT (boat_id, key) DO NOTHING
         RETURNING floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version`
     : await sql`
-        UPDATE app_data SET value = ${json}::jsonb, updated_at = clock_timestamp()
+        UPDATE app_data SET value = ${json}::jsonb, updated_at = clock_timestamp(), save_id = ${saveId}
         WHERE boat_id = ${boatId} AND key = ${key} AND floor(extract(epoch FROM updated_at) * 1000000)::bigint::text = ${version}
         RETURNING floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version`;
   return rows.length ? rows[0].version : null;
@@ -200,6 +202,7 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), asyn
   const { role } = req.session;
   if (!ALLOWED_KEYS.has(key)) return res.status(400).json({ error: 'unknown key' });
   const { value, version: seenVersion } = req.body || {};
+  const saveId = typeof (req.body && req.body.saveId) === 'string' ? req.body.saveId.slice(0, 64) : null;
   if (key === 'settings' ? (!value || typeof value !== 'object' || Array.isArray(value)) : !Array.isArray(value)) {
     return res.status(400).json({ error: 'missing value' });
   }
@@ -207,8 +210,9 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), asyn
     return res.status(403).json({ error: 'Only the owner or a manager can change this.' });
   }
   try {
-    const versionRows = await sql`SELECT floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version FROM app_data WHERE boat_id = ${boatId} AND key = ${key}`;
+    const versionRows = await sql`SELECT save_id, floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version FROM app_data WHERE boat_id = ${boatId} AND key = ${key}`;
     const version = versionRows.length ? versionRows[0].version : null;
+    if (saveId && versionRows.length && versionRows[0].save_id === saveId) return res.json({ ok: true, version });
     const outOfDate = () => res.status(409).json({ error: 'Someone else just saved a change. Try again.' });
     if (seenVersion !== undefined && seenVersion !== version) return outOfDate();
     let storedValue = value;
@@ -258,7 +262,7 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), asyn
         storedValue = access.mergeStaffShipments(currentRows.length ? currentRows[0].value : [], storedValue);
       }
     }
-    const saved = await saveDoc(boatId, key, storedValue, version);
+    const saved = await saveDoc(boatId, key, storedValue, version, saveId);
     if (saved === null) return outOfDate();
     // Anyone removed from the boat, or given a new PIN, is signed out now.
     if (key === 'settings') {
@@ -2899,7 +2903,9 @@ app.post('/api/google/sheets/finalize', requireBoat('owner', 'manager'), async (
 // --- Customers: no sign-in -----------------------------------------------------
 // Everything a boat's customer link or QR code needs, and nothing more.
 async function publicBoat(req, res){
-  const rows = await sql`SELECT name, status, suspension_note FROM boats WHERE id = ${req.params.id}`;
+  const rows = await sql`
+    SELECT b.name, b.status, b.suspension_note, (o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro
+    FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${req.params.id}`;
   if(!rows.length){ res.status(404).json({ ok:false, error:'Unknown boat.' }); return null; }
   if(rows[0].status === 'suspended'){
     res.status(403).json({ ok:false, suspended:true, error:'This boat has been suspended.', note: rows[0].suspension_note || null });
@@ -2925,7 +2931,7 @@ app.get('/api/public/boats/:id', limit('boat', 300, 10), publicRoute(async (req,
   const contacts = settings.tripDefaults || {};
   res.json({
     ok:true, name: boat.name,
-    language: settings.language === 'dv' ? 'dv' : 'en', darkTheme: !!settings.darkTheme,
+    language: settings.language === 'dv' ? 'dv' : 'en', darkTheme: !!(boat.is_pro && settings.darkTheme),
     contacts: { boatContacts: contacts.boatContacts || '', trackingLink: contacts.trackingLink || '', viberLink: contacts.viberLink || '' },
     trip: access.publicTrip(await readDoc(req.params.id, 'trips')),
   });

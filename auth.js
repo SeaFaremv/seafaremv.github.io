@@ -14,6 +14,7 @@ module.exports = function createAuth(sql){
   async function ensureSchema(){
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS owner_type TEXT NOT NULL DEFAULT 'cargo'`;
     await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'cargo'`;
+    await sql`ALTER TABLE app_data ADD COLUMN IF NOT EXISTS save_id TEXT`;
     await sql`
       CREATE TABLE IF NOT EXISTS sessions (
         token_hash       TEXT PRIMARY KEY,
@@ -134,11 +135,11 @@ module.exports = function createAuth(sql){
     const rows = await sql`
       INSERT INTO sign_in_attempts AS a (key, fails) VALUES (${key}, 1)
       ON CONFLICT (key) DO UPDATE SET
-        fails = GREATEST(0, a.fails - floor(extract(epoch FROM now() - a.last_at) / 1800)::int) + 1,
+        fails = GREATEST(0, a.fails - GREATEST(0, floor(extract(epoch FROM now() - a.last_at) / 1800))::int) + 1,
         last_at = now(),
         blocked_until = CASE
-          WHEN GREATEST(0, a.fails - floor(extract(epoch FROM now() - a.last_at) / 1800)::int) + 1 >= ${free}::int
-          THEN now() + make_interval(secs => LEAST(${maxWait}::float8, ${firstWait}::float8 * power(2, LEAST(20, GREATEST(0, a.fails - floor(extract(epoch FROM now() - a.last_at) / 1800)::int) + 1 - ${free}::int))))
+          WHEN GREATEST(0, a.fails - GREATEST(0, floor(extract(epoch FROM now() - a.last_at) / 1800))::int) + 1 >= ${free}::int
+          THEN now() + make_interval(secs => LEAST(${maxWait}::float8, ${firstWait}::float8 * power(2, LEAST(20, GREATEST(0, a.fails - GREATEST(0, floor(extract(epoch FROM now() - a.last_at) / 1800))::int) + 1 - ${free}::int))))
           ELSE NULL END
       WHERE a.blocked_until IS NULL OR a.blocked_until <= now()
       RETURNING fails`;

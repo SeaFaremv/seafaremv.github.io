@@ -319,5 +319,6 @@ CREATE TABLE IF NOT EXISTS external_swipe_references (
 );
 
 -- The server also adds what sign-in needs each time it starts, if missing
--- (see ensureSchema in auth.js): organizations.owner_type, boats.kind, and
+-- (see ensureSchema in auth.js): organizations.owner_type, boats.kind,
+-- app_data.save_id, and
 -- the tables sessions, sign_in_attempts and speedboat_interest.
