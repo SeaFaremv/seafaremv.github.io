@@ -2,8 +2,10 @@
  * Reference API layer for the SeaFare app, backed by Neon Postgres.
  *
  * Contract expected by the front-end (index.html):
- *   GET  /api/data/:boatId/:key   -> { value: <json or null> }
- *   PUT  /api/data/:boatId/:key   body { value: <json> }  -> upserts, returns { value }
+ *   GET  /api/data/:boatId/:key   -> { value: <json or null>, version }
+ *   PUT  /api/data/:boatId/:key   body { value: <json>, version }  -> upserts, returns { ok, version }
+ * Both need a session (see auth.js); what each role gets is in access.js.
+ * Customers have no session and use /api/public/... instead.
  *
  * This example uses Express + the Neon serverless driver (HTTP-based, works
  * anywhere -- Node, Vercel Functions, Cloudflare Workers with small tweaks).
@@ -27,8 +29,13 @@ const { google } = require('googleapis');
 const { neon } = require('@neondatabase/serverless');
 const webpush = require('web-push');
 
+const access = require('./access');
+
 const sql = neon(process.env.DATABASE_URL);
+const auth = require('./auth')(sql);
+const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
 const app = express();
+app.set('trust proxy', 1); // one proxy (the host's) sits in front of this server
 
 // Every response here is JSON text -- shipment lists, settings, invoices --
 // which gzip compresses extremely well (typically 60-80% smaller on the
@@ -79,13 +86,7 @@ const smsClient = (TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN)
   ? twilio(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
   : null;
 
-// --- Owner PIN reset (authenticator app code) -------------------------------
-// TOTP_SECRET is a base32 secret known only to this server (set as a Render
-// env var, never returned by any API response) and to whatever authenticator
-// app (OneAuth, Google Authenticator, Authy, etc.) the Owner entered it into.
-// Unlike the email/phone paths, this needs no outside service to work -- the
-// 6-digit code the app shows is verified locally against the same secret.
-const TOTP_SECRET = process.env.TOTP_SECRET;
+// Codes from an authenticator app, used by "Forgot password".
 authenticator.options = { window: 1 }; // allow 1 step (\u00b130s) of clock drift
 
 // Restrict this to your actual GitHub Pages origin in production,
@@ -104,12 +105,8 @@ app.use((req, res, next) => {
 
 const ALLOWED_KEYS = new Set(['shipments', 'rates', 'settings', 'trips']);
 
-// Phase 3: every shipments/rates/settings/trips read & write is now scoped
-// to a specific boat_id, so each boat's dispatch data is private to it.
-// boatId isn't re-verified against a passkey here -- same low-auth model as
-// the rest of this API (see README) -- but it does have to be a real,
-// existing boat, which at least rules out typos/garbage IDs silently
-// creating orphaned data.
+// Every shipments/rates/settings/trips read and write belongs to one boat,
+// and needs a session that has access to that boat.
 // Simple public lookup of a boat's display name -- used client-side to
 // build things like auto-generated staff usernames (name.boatname).
 app.get('/api/boats/:id/name', async (req, res) => {
@@ -123,14 +120,10 @@ app.get('/api/boats/:id/name', async (req, res) => {
   }
 });
 
-app.get('/api/data/:boatId/:key', async (req, res) => {
+app.get('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), async (req, res) => {
   const { boatId, key } = req.params;
   if (!ALLOWED_KEYS.has(key)) return res.status(400).json({ error: 'unknown key' });
   try {
-    const boatRows = await sql`SELECT status, suspension_note FROM boats WHERE id = ${boatId}`;
-    if (boatRows.length && boatRows[0].status === 'suspended') {
-      return res.status(403).json({ error: 'This boat has been suspended.', note: boatRows[0].suspension_note || null });
-    }
     // Routine polling only needs to know whether anything changed, not the
     // embedded photo on every shipment -- and shipments can carry a lot of
     // those. Stripping the 'photo' field *inside* the query (rather than
@@ -147,13 +140,14 @@ app.get('/api/data/:boatId/:key', async (req, res) => {
             (SELECT jsonb_agg(elem - 'photo' ORDER BY ord)
              FROM jsonb_array_elements(value) WITH ORDINALITY AS t(elem, ord)),
             '[]'::jsonb
-          ) ELSE value END AS value
+          ) ELSE value END AS value,
+          floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version
         FROM app_data
         WHERE boat_id = ${boatId} AND key = ${key}
       `;
-      return res.json({ value: rows.length ? rows[0].value : null });
+      return res.json({ value: rows.length ? rows[0].value : null, version: rows.length ? rows[0].version : null });
     }
-    const rows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = ${key}`;
+    const rows = await sql`SELECT value, floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version FROM app_data WHERE boat_id = ${boatId} AND key = ${key}`;
     let value = rows.length ? rows[0].value : null;
     if (key === 'settings') {
       const orgRows = await sql`
@@ -173,29 +167,53 @@ app.get('/api/data/:boatId/:key', async (req, res) => {
         // signed up, rather than on every visit to Settings forever.
         value.boatCreatedAt = orgRows[0].boat_created_at;
       }
-      value = sanitizeSettingsForClient(value, boatId);
+      value = access.settingsForRole(sanitizeSettingsForClient(value, boatId), req.session.role);
     }
     if (key === 'shipments' && Array.isArray(value)) {
       value = value.map(s => (s && s.photo) ? { ...s, photo: decryptField(s.photo, boatId) } : s);
     }
-    res.json({ value });
+    res.json({ value, version: rows.length ? rows[0].version : null });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'db error' });
   }
 });
 
-app.put('/api/data/:boatId/:key', async (req, res) => {
+// Saves one of a boat's four records, but only if nobody else has saved it
+// since `version` was read. Returns the new version, or null if they have.
+async function saveDoc(boatId, key, value, version) {
+  const json = JSON.stringify(value);
+  const rows = version === null
+    ? await sql`
+        INSERT INTO app_data (boat_id, key, value, updated_at) VALUES (${boatId}, ${key}, ${json}::jsonb, clock_timestamp())
+        ON CONFLICT (boat_id, key) DO NOTHING
+        RETURNING floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version`
+    : await sql`
+        UPDATE app_data SET value = ${json}::jsonb, updated_at = clock_timestamp()
+        WHERE boat_id = ${boatId} AND key = ${key} AND floor(extract(epoch FROM updated_at) * 1000000)::bigint::text = ${version}
+        RETURNING floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version`;
+  return rows.length ? rows[0].version : null;
+}
+
+app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), async (req, res) => {
   const { boatId, key } = req.params;
+  const { role } = req.session;
   if (!ALLOWED_KEYS.has(key)) return res.status(400).json({ error: 'unknown key' });
-  const { value } = req.body || {};
-  if (value === undefined) return res.status(400).json({ error: 'missing value' });
+  const { value, version: seenVersion } = req.body || {};
+  if (key === 'settings' ? (!value || typeof value !== 'object' || Array.isArray(value)) : !Array.isArray(value)) {
+    return res.status(400).json({ error: 'missing value' });
+  }
+  if (role === 'staff' && (key === 'settings' || key === 'trips')) {
+    return res.status(403).json({ error: 'Only the owner or a manager can change this.' });
+  }
   try {
-    const boatRows = await sql`SELECT id, status, suspension_note FROM boats WHERE id = ${boatId}`;
-    if (boatRows.length === 0) return res.status(404).json({ error: 'unknown boat' });
-    if (boatRows[0].status === 'suspended') return res.status(403).json({ error: 'This boat has been suspended.', note: boatRows[0].suspension_note || null });
+    const versionRows = await sql`SELECT floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version FROM app_data WHERE boat_id = ${boatId} AND key = ${key}`;
+    const version = versionRows.length ? versionRows[0].version : null;
+    const outOfDate = () => res.status(409).json({ error: 'Someone else just saved a change. Try again.' });
+    if (seenVersion !== undefined && seenVersion !== version) return outOfDate();
     let storedValue = value;
-    if (key === 'settings' && storedValue && typeof storedValue === 'object') {
+    let previous = null;
+    if (key === 'settings') {
       // Free/Pro plan caps (staff and manager counts per boat) -- only
       // for organizations created after this feature shipped
       // (plan_limits_enabled); every organization that existed before
@@ -223,23 +241,34 @@ app.put('/api/data/:boatId/:key', async (req, res) => {
         }
       }
       const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
-      storedValue = hashRawPinsInSettings(keepStoredPins(storedValue, currentRows.length ? currentRows[0].value : null));
+      previous = currentRows.length ? currentRows[0].value : null;
+      storedValue = hashRawPinsInSettings(keepStoredPins(storedValue, previous));
       if (storedValue.bankAccountName) storedValue.bankAccountName = encryptField(storedValue.bankAccountName, boatId);
       if (storedValue.bankAccountNumber) storedValue.bankAccountNumber = encryptField(storedValue.bankAccountNumber, boatId);
+      storedValue = access.mergeSettings(previous, storedValue, role);
     }
-    if (key === 'shipments' && Array.isArray(storedValue)) {
+    if (key === 'rates' && role !== 'owner') {
+      const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'rates'`;
+      storedValue = access.mergeRates(currentRows.length ? currentRows[0].value : null, storedValue);
+    }
+    if (key === 'shipments') {
       storedValue = storedValue.map(s => (s && s.photo) ? { ...s, photo: encryptField(s.photo, boatId) } : s);
+      if (role === 'staff') {
+        const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'shipments'`;
+        storedValue = access.mergeStaffShipments(currentRows.length ? currentRows[0].value : [], storedValue);
+      }
     }
-    await sql`
-      INSERT INTO app_data (boat_id, key, value, updated_at)
-      VALUES (${boatId}, ${key}, ${JSON.stringify(storedValue)}::jsonb, now())
-      ON CONFLICT (boat_id, key) DO UPDATE SET value = ${JSON.stringify(storedValue)}::jsonb, updated_at = now()
-    `;
-    // Respond with what the client actually sent (pre-hash/pre-encrypt) --
-    // it already has the plaintext it just submitted, no need to make it
-    // wait for a round trip through sanitizeSettingsForClient just to get
-    // back the same thing it already has in memory.
-    res.json({ value });
+    const saved = await saveDoc(boatId, key, storedValue, version);
+    if (saved === null) return outOfDate();
+    // Anyone removed from the boat, or given a new PIN, is signed out now.
+    if (key === 'settings') {
+      for (const [who, list] of Object.entries(access.PEOPLE_KEYS)) {
+        const gone = access.changedUsers(previous && previous[list], storedValue[list]);
+        if (gone.length) await auth.endPeopleSessions(boatId, who, gone);
+      }
+      if ((storedValue.staffUsers || []).length) await auth.endSharedStaffSessions(boatId);
+    }
+    res.json({ ok: true, version: saved });
   } catch (e) {
     console.error(e);
     res.status(500).json({ error: 'db error' });
@@ -247,77 +276,42 @@ app.put('/api/data/:boatId/:key', async (req, res) => {
 });
 
 // Staff/Manager PIN sign-in -- PINs are hashed at rest (see
-// hashRawPinsInSettings above) and never sent to the client, so matching
-// an entered PIN against a boat's staff/manager list has to happen here
-// instead of in the browser. Returns just enough for the client to start a
-// session (name/username) -- never the PIN or its hash.
-app.post('/api/staff-login/:boatId', async (req, res) => {
+// hashRawPinsInSettings) and never sent to the client, so matching an
+// entered PIN against a boat's staff/manager list has to happen here.
+// Returns a session and the person's name -- never the PIN or its hash.
+const pinSignIn = role => async (req, res) => {
   const { boatId } = req.params;
-  const entered = (req.body && req.body.pin) || '';
+  const entered = String((req.body && req.body.pin) || '');
   if (!entered) return res.status(400).json({ ok: false, error: 'PIN is required.' });
   try {
-    const boatRows = await sql`SELECT status, suspension_note FROM boats WHERE id = ${boatId}`;
+    const boatRows = await sql`SELECT status, suspension_note, organization_id FROM boats WHERE id = ${boatId}`;
     if (!boatRows.length) return res.status(404).json({ ok: false, error: 'Unknown boat.' });
     if (boatRows[0].status === 'suspended') return res.status(403).json({ ok: false, error: 'This boat has been suspended.', note: boatRows[0].suspension_note || null });
+    const right = await startAttempt(req, res, `${role}:${boatId}`);
+    if (!right) return;
     const rows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
     const settings = rows.length ? rows[0].value : {};
-    const users = settings.staffUsers || [];
-    const match = users.find(u => u.pin && verifySecret(entered, u.pin));
-    if (match) return res.json({ ok: true, name: match.name || null, username: match.username || null });
-    // Legacy fallback: a single shared staff PIN, only while no named staff
-    // accounts exist yet -- same rule the old client-side check used.
-    if (users.length === 0 && settings.staffPin && verifySecret(entered, settings.staffPin)) {
-      return res.json({ ok: true, name: null, username: null });
-    }
-    res.status(401).json({ ok: false, error: 'Incorrect PIN. Try again.' });
+    const users = settings[access.PEOPLE_KEYS[role]] || [];
+    let match = users.find(u => u && u.pin && verifySecret(entered, u.pin));
+    // Boats from before named staff: one shared staff PIN the owner chose,
+    // only while no named staff exist.
+    if (!match && role === 'staff' && !users.length && settings.staffPin && entered !== UNSET_STAFF_PIN && verifySecret(entered, settings.staffPin)) match = {};
+    if (!match) return res.status(401).json({ ok: false, error: 'Incorrect PIN. Try again.' });
+    await right();
+    const token = await auth.createSession({ role, organizationId: boatRows[0].organization_id, boatId, userKey: access.userKey(match) || null });
+    res.json({ ok: true, token, name: match.name || null, username: match.username || null });
   } catch (e) {
     console.error(e);
     res.status(500).json({ ok: false, error: 'db error' });
   }
-});
+};
+const UNSET_STAFF_PIN = '0000'; // what the page fills in before anyone picks one
+app.post('/api/staff-login/:boatId', pinSignIn('staff'));
+app.post('/api/manager-login/:boatId', pinSignIn('manager'));
 
-// Owner PIN sign-in for a specific boat (#owner/<boatId> direct links) --
-// distinct from /api/org-login, which uses the organization-wide
-// boatName+passkey. Same hashed-at-rest, verified-server-side pattern as
-// staff/manager above.
-app.post('/api/owner-pin-login/:boatId', async (req, res) => {
-  const { boatId } = req.params;
-  const entered = (req.body && req.body.pin) || '';
-  if (!entered) return res.status(400).json({ ok: false, error: 'PIN is required.' });
-  try {
-    const boatRows = await sql`SELECT status, suspension_note FROM boats WHERE id = ${boatId}`;
-    if (!boatRows.length) return res.status(404).json({ ok: false, error: 'Unknown boat.' });
-    if (boatRows[0].status === 'suspended') return res.status(403).json({ ok: false, error: 'This boat has been suspended.', note: boatRows[0].suspension_note || null });
-    const rows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
-    const settings = rows.length ? rows[0].value : {};
-    if (settings.ownerPin && verifySecret(entered, settings.ownerPin)) {
-      return res.json({ ok: true });
-    }
-    res.status(401).json({ ok: false, error: 'Incorrect PIN. Try again.' });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ ok: false, error: 'db error' });
-  }
-});
-
-app.post('/api/manager-login/:boatId', async (req, res) => {
-  const { boatId } = req.params;
-  const entered = (req.body && req.body.pin) || '';
-  if (!entered) return res.status(400).json({ ok: false, error: 'PIN is required.' });
-  try {
-    const boatRows = await sql`SELECT status, suspension_note FROM boats WHERE id = ${boatId}`;
-    if (!boatRows.length) return res.status(404).json({ ok: false, error: 'Unknown boat.' });
-    if (boatRows[0].status === 'suspended') return res.status(403).json({ ok: false, error: 'This boat has been suspended.', note: boatRows[0].suspension_note || null });
-    const rows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
-    const settings = rows.length ? rows[0].value : {};
-    const users = settings.managerUsers || [];
-    const match = users.find(u => u.pin && verifySecret(entered, u.pin));
-    if (match) return res.json({ ok: true, name: match.name || null, username: match.username || null });
-    res.status(401).json({ ok: false, error: 'Incorrect PIN. Try again.' });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ ok: false, error: 'db error' });
-  }
+app.post('/api/logout', async (req, res) => {
+  try { await auth.endSession(req); res.json({ ok: true }); }
+  catch (e) { console.error(e); res.status(500).json({ ok: false }); }
 });
 
 // --- Swipe payment integration (Pro upgrade) --------------------------------
@@ -488,12 +482,9 @@ async function grantProForSwipePayment(record){
 // `reference` Swipe returns (its transaction code) is stored alongside the
 // boat ID so the webhook -- which only knows that reference, not anything
 // about SeaFare -- can find its way back to the right boat.
-app.post('/api/pro/payment-link', async (req, res) => {
+app.post('/api/pro/payment-link', requireBoat('owner'), async (req, res) => {
   try{
-    const { boatId } = req.body || {};
-    if(!boatId) return res.status(400).json({ ok:false, error:'boatId is required.' });
-    const boatRows = await sql`SELECT id FROM boats WHERE id = ${boatId}`;
-    if(!boatRows.length) return res.status(404).json({ ok:false, error:'Unknown boat.' });
+    const { boatId } = req;
 
     const payment = await swipeApiRequest('POST', '/api/v1/payments', {
       amount: SWIPE_PRO_AMOUNT,
@@ -921,12 +912,9 @@ async function grantProForRedotPayPayment(record){
 // be 6-32 chars of letters/numbers/_-|*, which the existing 'pp-<ts>-<rand>'
 // id shape already satisfies, so it doubles as the correlation key the
 // webhook uses to find this row back (see /api/webhooks/redotpay below).
-app.post('/api/pro/redotpay-payment-link', async (req, res) => {
+app.post('/api/pro/redotpay-payment-link', requireBoat('owner'), async (req, res) => {
   try{
-    const { boatId } = req.body || {};
-    if(!boatId) return res.status(400).json({ ok:false, error:'boatId is required.' });
-    const boatRows = await sql`SELECT id FROM boats WHERE id = ${boatId}`;
-    if(!boatRows.length) return res.status(404).json({ ok:false, error:'Unknown boat.' });
+    const { boatId } = req;
 
     const paymentId = 'pp-' + Date.now() + '-' + Math.random().toString(36).slice(2,8);
     const order = await redotpayApiRequest('POST', '/openapi/v2/order/create', {
@@ -1035,187 +1023,16 @@ app.post('/api/webhooks/redotpay', async (req, res) => {
   }
 });
 
-
-// the email matches, whether Gmail is configured, or whether sending
-// succeeds -- this endpoint must never reveal what the registered address
-// is or whether an account exists.
-// Returns the currently configured authenticator secret (or null if
-// TOTP_SECRET hasn't been set on this deployment), so the Owner Settings
-// screen can show it for setting up a new device. Note: like every other
-// endpoint in this API, there is no server-side login check here -- anyone
-// with the API URL can call this, consistent with the rest of this app's
-// security model (see README).
-app.get('/api/totp-secret', (req, res) => {
-  res.json({ secret: TOTP_SECRET || null });
-});
-
-app.post('/api/reset-pin/request', async (req, res) => {
-  const generic = { ok: true };
-  const raw = (req.body && (req.body.identifier || req.body.email) || '').trim();
-  if (!raw) return res.json(generic);
-
-  try {
-    const rows = await sql`SELECT value FROM app_data WHERE key = 'settings'`;
-    const settings = rows.length ? rows[0].value : {};
-    const registeredEmail = (settings.ownerEmail || '').trim().toLowerCase();
-    const registeredPhone = (settings.ownerPhone || '').replace(/\D/g, '');
-
-    const inputLower = raw.toLowerCase();
-    const inputDigits = raw.replace(/\D/g, '');
-
-    const matchedEmail = !!(registeredEmail && registeredEmail === inputLower);
-    const matchedPhone = !!(registeredPhone && inputDigits && registeredPhone === inputDigits);
-
-    if ((!matchedEmail && !matchedPhone) || !APP_URL) {
-      if (!APP_URL) console.error('Reset requested but APP_URL is not set.');
-      return res.json(generic);
-    }
-
-    // Housekeeping: drop old tokens so the table doesn't grow forever.
-    await sql`DELETE FROM pin_resets WHERE expires_at < now() - interval '1 day'`;
-
-    const token = crypto.randomBytes(24).toString('hex');
-    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
-    await sql`
-      INSERT INTO pin_resets (token, role, expires_at)
-      VALUES (${token}, 'owner', ${expiresAt})
-    `;
-
-    const link = `${APP_URL}/#reset-pin/${token}`;
-
-    // Email and SMS are both best-effort bonuses, not requirements -- if
-    // either isn't configured or fails to send, the link is still returned
-    // directly below so the Owner (who just proved they know a registered
-    // email or phone) can open it themselves or share it via WhatsApp.
-    if (matchedEmail && mailer) {
-      mailer.sendMail({
-        from: `"SeaFare" <${GMAIL_USER}>`,
-        to: registeredEmail,
-        subject: 'Reset your SeaFare Owner PIN',
-        text: `A reset was requested for your SeaFare Owner PIN.\n\nOpen this link to set a new PIN (it expires in 30 minutes):\n${link}\n\nIf you didn't request this, you can safely ignore this email.`,
-        html: `<p>A reset was requested for your SeaFare Owner PIN.</p>
-               <p><a href="${link}">Click here to set a new PIN</a> (expires in 30 minutes).</p>
-               <p>If you didn't request this, you can safely ignore this email.</p>`,
-      }).catch(e => console.error('reset-pin email send failed (link is still returned to the app)', e));
-    } else if (matchedEmail && !mailer) {
-      console.error('Reset matched by email but GMAIL_USER/GMAIL_APP_PASSWORD are not set -- link returned directly to the app instead.');
-    }
-
-    if (matchedPhone && smsClient && TWILIO_PHONE_NUMBER) {
-      smsClient.messages.create({
-        body: `SeaFare: reset your Owner PIN here (expires in 30 min): ${link}`,
-        from: TWILIO_PHONE_NUMBER,
-        to: settings.ownerPhone,
-      }).catch(e => console.error('reset-pin SMS send failed (link is still returned to the app)', e));
-    } else if (matchedPhone && (!smsClient || !TWILIO_PHONE_NUMBER)) {
-      console.error('Reset matched by phone but TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_PHONE_NUMBER are not fully set -- link returned directly to the app instead.');
-    }
-
-    res.json({ ok: true, link });
-  } catch (e) {
-    console.error(e);
-    res.json(generic); // never leak failure details to the client
-  }
-});
-
-// Verify an authenticator-app code. If it matches TOTP_SECRET, issue a
-// reset token directly (no email/SMS round-trip needed) -- this path works
-// even if Gmail/Twilio are misconfigured or unreachable, since it's fully
-// self-contained on this server.
-app.post('/api/reset-pin/totp-verify', async (req, res) => {
-  const code = (req.body && req.body.code || '').trim();
-  const boatId = (req.body && req.body.boatId || '').trim();
-  if (!code || !/^\d{6}$/.test(code)) {
-    return res.status(400).json({ ok: false, error: 'Enter the 6-digit code from your authenticator app.' });
-  }
-  try {
-    // Each organization got its own totp_secret at signup. If a boatId is
-    // given, use THAT organization's secret; otherwise fall back to the
-    // single legacy TOTP_SECRET env var (kept only for backward safety).
-    let secret = TOTP_SECRET;
-    let ownerBoatId = boatId || null;
-    if (boatId) {
-      const rows = await sql`
-        SELECT o.totp_secret FROM boats b
-        JOIN organizations o ON o.id = b.organization_id
-        WHERE b.id = ${boatId}
-      `;
-      if (rows.length && rows[0].totp_secret) secret = rows[0].totp_secret;
-    }
-    if (!secret) {
-      return res.status(400).json({ ok: false, error: 'Authenticator reset is not set up for this boat yet.' });
-    }
-    const valid = authenticator.verify({ token: code, secret });
-    if (!valid) {
-      return res.status(400).json({ ok: false, error: 'That code is incorrect or expired. Try the latest code shown in your app.' });
-    }
-
-    await sql`DELETE FROM pin_resets WHERE expires_at < now() - interval '1 day'`;
-
-    const token = crypto.randomBytes(24).toString('hex');
-    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
-    await sql`
-      INSERT INTO pin_resets (token, role, expires_at, boat_id)
-      VALUES (${token}, 'owner', ${expiresAt}, ${ownerBoatId})
-    `;
-
-    res.json({ ok: true, token });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ ok: false, error: 'Something went wrong. Try again.' });
-  }
-});
-
-// Confirm a reset: consumes the token and sets the new Owner PIN, scoped to
-// whichever boat the token was issued for (falls back to the legacy
-// unscoped settings row only for very old tokens with no boat_id, which
-// will no longer occur going forward).
-app.post('/api/reset-pin/confirm', async (req, res) => {
-  const { token, newPin } = req.body || {};
-  if (!token || !newPin || !/^\d{4,6}$/.test(String(newPin))) {
-    return res.status(400).json({ ok: false, error: 'Enter a valid 4\u20136 digit PIN.' });
-  }
-  try {
-    const rows = await sql`SELECT * FROM pin_resets WHERE token = ${token}`;
-    const record = rows[0];
-    if (!record || record.used || new Date(record.expires_at) < new Date()) {
-      return res.status(400).json({ ok: false, error: 'That link is invalid or expired. Request a new one.' });
-    }
-    if (!record.boat_id) {
-      return res.status(400).json({ ok: false, error: 'This reset link is outdated. Request a new one.' });
-    }
-
-    const settingsRows = await sql`SELECT value FROM app_data WHERE boat_id = ${record.boat_id} AND key = 'settings'`;
-    const settings = settingsRows.length ? settingsRows[0].value : {};
-    settings.ownerPin = hashSecret(String(newPin));
-
-    await sql`
-      INSERT INTO app_data (boat_id, key, value, updated_at)
-      VALUES (${record.boat_id}, 'settings', ${JSON.stringify(settings)}::jsonb, now())
-      ON CONFLICT (boat_id, key) DO UPDATE SET value = ${JSON.stringify(settings)}::jsonb, updated_at = now()
-    `;
-    await sql`UPDATE pin_resets SET used = true WHERE token = ${token}`;
-
-    res.json({ ok: true });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ ok: false, error: 'Something went wrong. Try again.' });
-  }
-});
-
-// --- Super Admin dashboard (Phase 1 of multi-tenant rebuild) ---------------
-// ADMIN_USERNAME / ADMIN_PASSWORD are set once as Render env vars, known
-// only to you. There's no session system here (consistent with the rest of
-// this API's low-auth model) -- the admin dashboard resends both values with
-// every request, and each request is checked against these env vars fresh.
-// This is fine for a single admin user; it would need a real session/JWT
-// layer before adding more admin accounts.
+// --- Super Admin dashboard ---------------------------------------------------
+// ADMIN_USERNAME / ADMIN_PASSWORD are set once as Render env vars, until the
+// admin picks others in Settings. Signing in returns a session like everybody
+// else's (see auth.js), so the password is only ever sent when typed.
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
 // Reuses the same scrypt hashing already used for owner passkeys (see
 // hashPasskey/verifyPasskey further down) -- defined early here since
-// checkAdmin needs it above their definition.
+// adminPasswordOk needs it above their definition.
 function hashSecret(secret){
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(String(secret), salt, 64).toString('hex');
@@ -1381,30 +1198,14 @@ async function ensureAdminSettingsRow(){
   return await getAdminSettingsRow();
 }
 
-async function checkAdmin(req){
-  const u = (req.body && req.body.username) || (req.query && req.query.username) || '';
-  const p = (req.body && req.body.passkey) || (req.query && req.query.passkey) || '';
-  if(!u || !p) return false;
+async function adminPasswordOk(username, password){
+  if(!username || !password) return false;
   const row = await getAdminSettingsRow();
   if(row && row.username && row.password_hash){
-    return u === row.username && verifySecret(p, row.password_hash);
+    return username === row.username && verifySecret(password, row.password_hash);
   }
   // No override saved yet -- fall back to the env vars.
-  return !!(ADMIN_USERNAME && ADMIN_PASSWORD && u === ADMIN_USERNAME && p === ADMIN_PASSWORD);
-}
-async function requireAdmin(req, res, next){
-  try{
-    const row = await getAdminSettingsRow();
-    const hasOverride = !!(row && row.username && row.password_hash);
-    if(!hasOverride && !(ADMIN_USERNAME && ADMIN_PASSWORD)){
-      return res.status(503).json({ ok:false, error:'Admin login is not configured yet. Set ADMIN_USERNAME and ADMIN_PASSWORD on the server.' });
-    }
-    if(!(await checkAdmin(req))) return res.status(401).json({ ok:false, error:'Invalid admin credentials.' });
-    next();
-  }catch(e){
-    console.error(e);
-    res.status(500).json({ ok:false, error:'Could not verify admin credentials.' });
-  }
+  return !!(ADMIN_USERNAME && ADMIN_PASSWORD && username === ADMIN_USERNAME && password === ADMIN_PASSWORD);
 }
 
 app.post('/api/admin/login', async (req, res) => {
@@ -1414,8 +1215,28 @@ app.post('/api/admin/login', async (req, res) => {
     if(!hasOverride && !(ADMIN_USERNAME && ADMIN_PASSWORD)){
       return res.status(503).json({ ok:false, error:'Admin login is not configured yet.' });
     }
-    if(await checkAdmin(req)) res.json({ ok:true });
-    else res.status(401).json({ ok:false, error:'Incorrect username or passkey.' });
+    const { username, passkey } = req.body || {};
+    const right = await startAttempt(req, res, 'admin');
+    if(!right) return;
+    if(!(await adminPasswordOk(username, passkey))) return res.status(401).json({ ok:false, error:'Incorrect username or passkey.' });
+    await right();
+    res.json({ ok:true, token: await auth.createSession({ role:'admin' }) });
+  }catch(e){
+    console.error(e);
+    res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
+  }
+});
+
+// Asked before suspending or deleting anything: is this really the admin?
+app.post('/api/admin/check-password', requireAdmin, async (req, res) => {
+  try{
+    const right = await startAttempt(req, res, 'admin');
+    if(!right) return;
+    const row = await getAdminSettingsRow();
+    const username = (row && row.username) || ADMIN_USERNAME;
+    if(!(await adminPasswordOk(username, req.body && req.body.passkey))) return res.status(400).json({ ok:false, error:'Incorrect password.' });
+    await right();
+    res.json({ ok:true });
   }catch(e){
     console.error(e);
     res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
@@ -1456,6 +1277,7 @@ app.post('/api/admin/settings/credentials', requireAdmin, async (req, res) => {
       UPDATE admin_settings SET username = ${String(newUsername).trim()}, password_hash = ${hashSecret(newPassword)}, updated_at = now()
       WHERE id = 'admin'
     `;
+    await auth.endOtherAdminSessions(req.session.hash);
     res.json({ ok:true });
   }catch(e){
     console.error(e);
@@ -2362,9 +2184,8 @@ if(webPushConfigured){
   webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
 }
 
-app.post('/api/admin/push-subscribe', async (req, res) => {
+app.post('/api/admin/push-subscribe', requireAdmin, async (req, res) => {
   try{
-    if(!(await checkAdmin(req))) return res.status(401).json({ ok:false, error:'Invalid admin credentials.' });
     const { subscription } = req.body || {};
     if(!subscription || !subscription.endpoint) return res.status(400).json({ ok:false, error:'subscription is required.' });
     await sql`
@@ -2376,6 +2197,15 @@ app.post('/api/admin/push-subscribe', async (req, res) => {
   }catch(e){
     console.error('push-subscribe failed', e);
     res.status(500).json({ ok:false, error:'Could not save that subscription.' });
+  }
+});
+app.post('/api/admin/push-unsubscribe', requireAdmin, async (req, res) => {
+  try{
+    await sql`DELETE FROM admin_push_subscriptions WHERE endpoint = ${String((req.body && req.body.endpoint) || '')}`;
+    res.json({ ok:true });
+  }catch(e){
+    console.error('push-unsubscribe failed', e);
+    res.status(500).json({ ok:false, error:'Could not remove that subscription.' });
   }
 });
 
@@ -2436,6 +2266,10 @@ app.post('/api/signup', async (req, res) => {
       if(!b[f] || !String(b[f]).trim()) return res.status(400).json({ ok:false, error:`Missing ${f}.` });
     }
     if(String(b.passkey).length < 6) return res.status(400).json({ ok:false, error:'PIN must be at least 6 characters.' });
+    // Speedboat accounts open once speedboat booking is ready; until then
+    // the page only collects a number (see /api/speedboat-interest).
+    const ownerType = b.ownerType === undefined ? 'cargo' : b.ownerType;
+    if(!['cargo', 'both'].includes(ownerType)) return res.status(400).json({ ok:false, error:'Speedboat accounts are coming soon.' });
 
     // No verification step required for mobile or email right now --
     // both are collected as plain fields (email is optional, under
@@ -2510,11 +2344,11 @@ app.post('/api/signup', async (req, res) => {
       INSERT INTO organizations (
         id, boat_name, owner_name, contact_number, gmail, mobile, passkey_hash,
         bank_account_name, bank_account_number, tracking_link, viber_link,
-        social_links, routes, totp_secret, plan_limits_enabled
+        social_links, routes, totp_secret, plan_limits_enabled, owner_type
       ) VALUES (
         ${orgId}, ${b.boatName}, ${b.ownerName}, ${effectiveContactNumber}, ${b.gmail || null}, ${b.mobile}, ${passkeyHash},
         ${b.bankAccountName ? encryptField(b.bankAccountName, orgId) : null}, ${b.bankAccountNumber ? encryptField(b.bankAccountNumber, orgId) : null}, ${b.trackingLink || null}, ${b.viberLink || null},
-        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, ${totpSecret}, true
+        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, ${totpSecret}, true, ${ownerType}
       )
     `;
 
@@ -2550,7 +2384,7 @@ app.post('/api/signup', async (req, res) => {
       `;
     }
 
-    res.json({ ok:true, organizationId: orgId, boatId, totpSecret });
+    res.json({ ok:true, token: await auth.createSession({ role:'owner', organizationId: orgId }), organizationId: orgId, ownerType, boatId, totpSecret });
   }catch(e){
     console.error(e);
     res.status(500).json({ ok:false, error:'Could not create your account. Try again.' });
@@ -2562,17 +2396,33 @@ app.post('/api/signup', async (req, res) => {
 // against that organization's own authenticator secret (set at signup),
 // then issues a token scoped to resetting THAT organization's login
 // passkey -- distinct from the older per-boat ownerPin reset flow.
+app.post('/api/speedboat-interest', limit('interest', 10, 60), async (req, res) => {
+  try{
+    const mobile = parseNumbers(req.body && req.body.mobile)[0];
+    if(!mobile || !/^[79]\d{6}$/.test(mobile)) return res.status(400).json({ ok:false, error:'Enter a 7-digit mobile number that starts with 7 or 9.' });
+    const rows = await sql`INSERT INTO speedboat_interest (mobile) VALUES (${mobile}) ON CONFLICT (mobile) DO NOTHING RETURNING mobile`;
+    if(rows.length) await notifyAdmin('speedboat_interest', `${mobile} wants to hear when speedboat booking opens.`);
+    res.json({ ok:true });
+  }catch(e){
+    console.error(e);
+    res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
+  }
+});
+
 app.post('/api/org-reset/totp-verify', async (req, res) => {
   const boatName = (req.body && req.body.boatName || '').trim();
   const code = (req.body && req.body.code || '').trim();
   const generic = { ok: false, error: 'Incorrect boat name or code.' };
   if (!boatName || !code || !/^\d{6}$/.test(code)) return res.status(400).json(generic);
   try {
+    const right = await startAttempt(req, res, `reset:${boatName.toLowerCase()}`);
+    if (!right) return;
     const rows = await sql`SELECT id, totp_secret FROM organizations WHERE lower(boat_name) = lower(${boatName})`;
     const org = rows[0];
     if (!org || !org.totp_secret) return res.status(400).json(generic);
     const valid = authenticator.verify({ token: code, secret: org.totp_secret });
     if (!valid) return res.status(400).json(generic);
+    await right();
 
     await sql`DELETE FROM pin_resets WHERE expires_at < now() - interval '1 day'`;
 
@@ -2597,12 +2447,13 @@ app.post('/api/org-reset/confirm', async (req, res) => {
   try {
     const rows = await sql`SELECT * FROM pin_resets WHERE token = ${token}`;
     const record = rows[0];
-    if (!record || record.used || new Date(record.expires_at) < new Date() || !record.organization_id) {
+    if (!record || record.role !== 'org-owner' || record.used || new Date(record.expires_at) < new Date() || !record.organization_id) {
       return res.status(400).json({ ok: false, error: 'That link is invalid or expired. Request a new one.' });
     }
     const passkeyHash = hashPasskey(newPasskey);
     await sql`UPDATE organizations SET passkey_hash = ${passkeyHash} WHERE id = ${record.organization_id}`;
     await sql`UPDATE pin_resets SET used = true WHERE token = ${token}`;
+    await auth.endOwnerSessions(record.organization_id);
     res.json({ ok: true });
   } catch (e) {
     console.error(e);
@@ -2610,39 +2461,56 @@ app.post('/api/org-reset/confirm', async (req, res) => {
   }
 });
 
+// What the owner's "My boats" screen shows.
+async function ownerAccount(org){
+  const boats = await sql`SELECT id, name, kind, is_primary, status, suspension_note, suspended_at FROM boats WHERE organization_id = ${org.id} ORDER BY created_at ASC`;
+  return {
+    ok:true,
+    organization: {
+      id: org.id, boatName: org.boat_name, ownerName: org.owner_name, ownerType: org.owner_type,
+      contactNumber: org.contact_number, gmail: org.gmail, mobile: org.mobile,
+      bankAccountName: decryptField(org.bank_account_name, org.id), bankAccountNumber: decryptField(org.bank_account_number, org.id),
+      trackingLink: org.tracking_link, viberLink: org.viber_link,
+      socialLinks: org.social_links, routes: org.routes,
+      isPro: org.is_pro, proExpiresAt: org.pro_expires_at,
+    },
+    boats,
+  };
+}
 app.post('/api/org-login', async (req, res) => {
   try{
-    const { mobile, passkey } = req.body || {};
+    const mobile = String((req.body && req.body.mobile) || '').trim();
+    const passkey = String((req.body && req.body.passkey) || '');
     if(!mobile || !passkey) return res.status(400).json({ ok:false, error:'Username and PIN are required.' });
-    const rows = await sql`SELECT * FROM organizations WHERE trim(mobile) = trim(${mobile})`;
+    const right = await startAttempt(req, res, `owner:${mobile.toLowerCase()}`);
+    if(!right) return;
+    const rows = await sql`SELECT * FROM organizations WHERE trim(mobile) = ${mobile}`;
     const org = rows[0];
     if(!org || !verifyPasskey(passkey, org.passkey_hash)){
       return res.status(401).json({ ok:false, error:'Incorrect username or PIN.' });
     }
+    await right();
     if(org.status === 'suspended'){
       return res.status(403).json({ ok:false, error:'This account has been suspended. Contact support for help.', note: org.suspension_note || null, suspendedAt: org.suspended_at || null });
     }
-    const boats = await sql`SELECT id, name, is_primary, status, suspension_note, suspended_at FROM boats WHERE organization_id = ${org.id} ORDER BY created_at ASC`;
-    res.json({
-      ok:true,
-      organization: {
-        id: org.id, boatName: org.boat_name, ownerName: org.owner_name,
-        contactNumber: org.contact_number, gmail: org.gmail, mobile: org.mobile,
-        bankAccountName: decryptField(org.bank_account_name, org.id), bankAccountNumber: decryptField(org.bank_account_number, org.id),
-        trackingLink: org.tracking_link, viberLink: org.viber_link,
-        socialLinks: org.social_links, routes: org.routes,
-        isPro: org.is_pro, proExpiresAt: org.pro_expires_at,
-      },
-      boats,
-    });
+    const account = await ownerAccount(org);
+    res.json({ ...account, token: await auth.createSession({ role:'owner', organizationId: org.id }) });
+  }catch(e){
+    console.error(e);
+    res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
+  }
+});
+app.get('/api/org/me', requireOwner, async (req, res) => {
+  try{
+    const rows = await sql`SELECT * FROM organizations WHERE id = ${req.session.organizationId}`;
+    res.json(await ownerAccount(rows[0]));
   }catch(e){
     console.error(e);
     res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
   }
 });
 
-// Owner requests an additional boat. Re-verifies the org's own passkey so
-// this can't be called by anyone who merely knows the organizationId.
+// Owner requests an additional boat.
 //
 // Payment + admin approval is a non-Pro-only gate. A Pro org already pays
 // for its subscription, so any boat it asks for is created immediately --
@@ -2650,17 +2518,15 @@ app.post('/api/org-login', async (req, res) => {
 // admin's Boat Requests queue. Non-Pro orgs are unchanged: their request
 // still lands in boat_requests as 'pending' and waits on
 // /api/admin/boat-requests/:id/approve.
-app.post('/api/boat-requests', async (req, res) => {
+app.post('/api/boat-requests', requireOwner, async (req, res) => {
   try{
-    const { organizationId, passkey, requestedBoatName, paymentScreenshot } = req.body || {};
-    if(!organizationId || !passkey || !requestedBoatName){
+    const { organizationId } = req.session;
+    const { requestedBoatName, paymentScreenshot } = req.body || {};
+    if(!requestedBoatName){
       return res.status(400).json({ ok:false, error:'Missing required fields.' });
     }
-    const rows = await sql`SELECT passkey_hash, boat_name, is_pro FROM organizations WHERE id = ${organizationId}`;
+    const rows = await sql`SELECT boat_name, is_pro FROM organizations WHERE id = ${organizationId}`;
     const org = rows[0];
-    if(!org || !verifyPasskey(passkey, org.passkey_hash)){
-      return res.status(401).json({ ok:false, error:'Could not verify your account.' });
-    }
 
     if(org.is_pro){
       if(await boatCapReached(organizationId)){
@@ -2692,16 +2558,15 @@ app.post('/api/boat-requests', async (req, res) => {
 // recorded on the boat's own settings (proRequestPending/proRequestScreenshot,
 // visible in the admin's Pro Requests tab); this just puts it in the
 // notification queue too, same as every other notifyAdmin call.
-app.post('/api/pro-requests', async (req, res) => {
+app.post('/api/pro-requests', requireBoat('owner'), async (req, res) => {
   try{
-    const { boatId, boatName } = req.body || {};
-    if(!boatId) return res.status(400).json({ ok:false, error:'boatId is required.' });
+    const { boatId } = req;
     const rows = await sql`
       SELECT o.id AS organization_id, o.boat_name AS org_boat_name, o.owner_name FROM boats b
       JOIN organizations o ON o.id = b.organization_id
       WHERE b.id = ${boatId}
     `;
-    const label = rows.length ? `${rows[0].owner_name} (${rows[0].org_boat_name})` : (boatName || boatId);
+    const label = rows.length ? `${rows[0].owner_name} (${rows[0].org_boat_name})` : boatId;
     await notifyAdmin('pro_request', `${label} submitted a Pro upgrade payment for review.`, rows.length ? { type:'organization', id: rows[0].organization_id } : undefined);
     res.json({ ok:true });
   }catch(e){
@@ -2715,17 +2580,15 @@ app.post('/api/pro-requests', async (req, res) => {
 // deleted, an org can be left with zero boats. In that specific case, adding
 // a boat is free and immediate, same as signup, with no request/approval/
 // payment step -- it only becomes a paid request once they already have one.
-app.post('/api/boats/first-free', async (req, res) => {
+app.post('/api/boats/first-free', requireOwner, async (req, res) => {
   try{
-    const { organizationId, passkey, boatName } = req.body || {};
-    if(!organizationId || !passkey || !boatName){
+    const { organizationId } = req.session;
+    const { boatName } = req.body || {};
+    if(!boatName){
       return res.status(400).json({ ok:false, error:'Missing required fields.' });
     }
-    const rows = await sql`SELECT passkey_hash, contact_number, bank_account_name, bank_account_number FROM organizations WHERE id = ${organizationId}`;
+    const rows = await sql`SELECT contact_number, bank_account_name, bank_account_number FROM organizations WHERE id = ${organizationId}`;
     const org = rows[0];
-    if(!org || !verifyPasskey(passkey, org.passkey_hash)){
-      return res.status(401).json({ ok:false, error:'Could not verify your account.' });
-    }
     const existing = await sql`SELECT id FROM boats WHERE organization_id = ${organizationId} LIMIT 1`;
     if(existing.length > 0){
       return res.status(400).json({ ok:false, error:'This organization already has a boat. Additional boats require a request and approval.' });
@@ -2756,15 +2619,8 @@ app.post('/api/boats/first-free', async (req, res) => {
 });
 
 // Owner-initiated deletion of one of their own boats (Settings -> Owner
-// Settings -> Permanent Deletion, in the dispatch app). Two auth paths,
-// matching the app's two sign-in systems:
-//   - Multi-boat organizations: verified against the organization's own
-//     passkey (body.organizationId + body.passkey), the same check
-//     /api/org-login and /api/boats/first-free already use.
-//   - Legacy single-boat direct logins (#owner/<boatId> links, no
-//     organization involved from the client's point of view): verified
-//     against that boat's own owner PIN in its settings (body.pin), the
-//     same check /api/owner-pin-login uses.
+// Settings -> Permanent Deletion, in the dispatch app). Needs the owner's
+// session and the account password typed again.
 // Deliberately lighter-touch than the Super Admin delete route above --
 // this is an owner voluntarily removing one of their own boats, not a
 // moderation action, so their numbers are NOT added to the blocked list
@@ -2772,30 +2628,17 @@ app.post('/api/boats/first-free', async (req, res) => {
 // "previously deleted" warning/blocklist shown on new signups, which
 // only makes sense for an account-level closure, not one boat being
 // removed from an organization that may still have others).
-app.delete('/api/boats/:id', async (req, res) => {
+app.delete('/api/boats/:id', requireBoat('owner'), async (req, res) => {
   try{
     const { id } = req.params;
-    const { passkey, organizationId, pin } = req.body || {};
-    const boatRows = await sql`SELECT id, organization_id FROM boats WHERE id = ${id}`;
-    const boat = boatRows[0];
-    if(!boat) return res.status(404).json({ ok:false, error:'Unknown boat.' });
-
-    if(organizationId){
-      if(String(boat.organization_id) !== String(organizationId)){
-        return res.status(403).json({ ok:false, error:'This boat does not belong to that account.' });
-      }
-      const orgRows = await sql`SELECT passkey_hash FROM organizations WHERE id = ${organizationId}`;
-      const org = orgRows[0];
-      if(!org || !passkey || !verifyPasskey(passkey, org.passkey_hash)){
-        return res.status(401).json({ ok:false, error:'Incorrect password.' });
-      }
-    } else {
-      const settingsRows = await sql`SELECT value FROM app_data WHERE boat_id = ${id} AND key = 'settings'`;
-      const settings = settingsRows.length ? settingsRows[0].value : {};
-      if(!settings.ownerPin || !pin || !verifySecret(pin, settings.ownerPin)){
-        return res.status(401).json({ ok:false, error:'Incorrect PIN.' });
-      }
+    const { organizationId } = req.session;
+    const right = await startAttempt(req, res, `delete:${organizationId}`);
+    if(!right) return;
+    const orgRows = await sql`SELECT passkey_hash FROM organizations WHERE id = ${organizationId}`;
+    if(!verifyPasskey((req.body && req.body.passkey) || '', orgRows[0] && orgRows[0].passkey_hash)){
+      return res.status(400).json({ ok:false, error:'Incorrect password.' });
     }
+    await right();
 
     await sql`DELETE FROM app_data WHERE boat_id = ${id}`;
     // Clears any lingering suspended-reason block record tied to this
@@ -2806,9 +2649,7 @@ app.delete('/api/boats/:id', async (req, res) => {
     // manage elsewhere.
     await liftBoatNumbers(id);
     await sql`DELETE FROM boats WHERE id = ${id}`;
-    if(boat.organization_id){
-      await notifyAdmin('boat_deleted', `A boat was deleted by its owner.`, { type:'organization', id: boat.organization_id });
-    }
+    await notifyAdmin('boat_deleted', `A boat was deleted by its owner.`, { type:'organization', id: organizationId });
     res.json({ ok:true });
   }catch(e){
     console.error(e);
@@ -2862,28 +2703,40 @@ function shipmentToSheetRow(s){
   ];
 }
 
-// Start the connect flow -- boatId travels through as the OAuth "state" so
-// the callback knows which boat's organization to attach the token to.
-app.get('/api/google/auth-url', (req, res) => {
+// Start the connect flow. Google hands `state` back to the callback below,
+// which has no session of its own -- so it is a one-time code, made here for
+// a signed-in owner, that says which boat to go back to.
+app.get('/api/google/auth-url', requireBoat('owner'), async (req, res) => {
   if(!googleConfigured()) return res.status(503).json({ error: 'Google integration is not configured yet.' });
-  const boatId = req.query.boatId;
-  if(!boatId) return res.status(400).json({ error: 'boatId is required.' });
-  const client = makeGoogleOAuthClient();
-  const url = client.generateAuthUrl({
-    access_type: 'offline',
-    prompt: 'consent', // forces a refresh_token every time, not just the first connect
-    scope: GOOGLE_SCOPES,
-    state: boatId,
-  });
-  res.json({ url });
+  try{
+    const state = crypto.randomBytes(24).toString('hex');
+    await sql`
+      INSERT INTO pin_resets (token, role, expires_at, boat_id)
+      VALUES (${state}, 'google-connect', ${new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString()}, ${req.boatId})
+    `;
+    const url = makeGoogleOAuthClient().generateAuthUrl({
+      access_type: 'offline',
+      prompt: 'consent', // forces a refresh_token every time, not just the first connect
+      scope: GOOGLE_SCOPES,
+      state,
+    });
+    res.json({ url });
+  }catch(e){ console.error(e); res.status(500).json({ error: 'Could not start the Google connection.' }); }
 });
 
 app.get('/api/google/oauth-callback', async (req, res) => {
-  const { code, state: boatId } = req.query;
-  if(!googleConfigured() || !code || !boatId){
+  const { code, state } = req.query;
+  if(!googleConfigured() || typeof code !== 'string' || typeof state !== 'string'){
     return res.status(400).send('Missing information. Close this tab and try connecting again.');
   }
   try{
+    const started = await sql`
+      UPDATE pin_resets SET used = true
+      WHERE token = ${state} AND role = 'google-connect' AND used = false AND expires_at > now()
+      RETURNING boat_id
+    `;
+    if(!started.length) return res.status(400).send('This link has expired. Close this tab and try connecting again.');
+    const boatId = started[0].boat_id;
     const client = makeGoogleOAuthClient();
     const { tokens } = await client.getToken(code);
     if(!tokens.refresh_token){
@@ -2909,9 +2762,8 @@ app.get('/api/google/oauth-callback', async (req, res) => {
   }
 });
 
-app.get('/api/google/status', async (req, res) => {
-  const boatId = req.query.boatId;
-  if(!boatId) return res.status(400).json({ connected:false });
+app.get('/api/google/status', requireBoat('owner'), async (req, res) => {
+  const { boatId } = req;
   try{
     const rows = await sql`
       SELECT o.google_connected_email FROM boats b
@@ -2923,9 +2775,8 @@ app.get('/api/google/status', async (req, res) => {
   }catch(e){ console.error(e); res.status(500).json({ connected:false }); }
 });
 
-app.post('/api/google/disconnect', async (req, res) => {
-  const { boatId } = req.body || {};
-  if(!boatId) return res.status(400).json({ ok:false });
+app.post('/api/google/disconnect', requireBoat('owner'), async (req, res) => {
+  const { boatId } = req;
   try{
     const boatRows = await sql`SELECT organization_id FROM boats WHERE id = ${boatId}`;
     const orgId = boatRows[0] && boatRows[0].organization_id;
@@ -2937,7 +2788,7 @@ app.post('/api/google/disconnect', async (req, res) => {
 // Create a new sheet for a trip, with a header row already in place.
 // Silently no-ops with { ok:false, error:'not_connected' } if this boat's
 // organization hasn't connected Google -- trips still work fine without it.
-app.post('/api/google/sheets/create', async (req, res) => {
+app.post('/api/google/sheets/create', requireBoat('owner', 'manager'), async (req, res) => {
   const { boatId, title } = req.body || {};
   try{
     const client = await getGoogleClientForBoat(boatId);
@@ -2976,35 +2827,39 @@ app.post('/api/google/sheets/create', async (req, res) => {
 // Live row sync -- called on every shipment change (check-in, loaded,
 // delivered, paid). Upserts by tracking code: updates the existing row if
 // found, appends a new one if not.
-app.post('/api/google/sheets/sync-row', async (req, res) => {
-  const { boatId, sheetId, shipment } = req.body || {};
+async function syncSheetRow(boatId, sheetId, shipment){
+  const client = await getGoogleClientForBoat(boatId);
+  if(!client) return false;
+  const sheets = google.sheets({ version:'v4', auth: client });
+  const colA = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: `${SHEET_TAB}!A:A` });
+  const rows = colA.data.values || [];
+  const rowIndex = rows.findIndex(r => r[0] === shipment.id);
+  const row = shipmentToSheetRow(shipment);
+  if(rowIndex === -1){
+    await sheets.spreadsheets.values.append({
+      spreadsheetId: sheetId,
+      range: `${SHEET_TAB}!A:L`,
+      valueInputOption: 'RAW',
+      insertDataOption: 'INSERT_ROWS',
+      requestBody: { values: [row] },
+    });
+  } else {
+    const rowNum = rowIndex + 1;
+    await sheets.spreadsheets.values.update({
+      spreadsheetId: sheetId,
+      range: `${SHEET_TAB}!A${rowNum}:L${rowNum}`,
+      valueInputOption: 'RAW',
+      requestBody: { values: [row] },
+    });
+  }
+  return true;
+}
+app.post('/api/google/sheets/sync-row', requireBoat('owner', 'manager', 'staff'), async (req, res) => {
+  const { sheetId, shipment } = req.body || {};
   if(!sheetId || !shipment || !shipment.id) return res.json({ ok:false });
   try{
-    const client = await getGoogleClientForBoat(boatId);
-    if(!client) return res.json({ ok:false, error:'not_connected' });
-    const sheets = google.sheets({ version:'v4', auth: client });
-    const colA = await sheets.spreadsheets.values.get({ spreadsheetId: sheetId, range: `${SHEET_TAB}!A:A` });
-    const rows = colA.data.values || [];
-    const rowIndex = rows.findIndex(r => r[0] === shipment.id);
-    const row = shipmentToSheetRow(shipment);
-    if(rowIndex === -1){
-      await sheets.spreadsheets.values.append({
-        spreadsheetId: sheetId,
-        range: `${SHEET_TAB}!A:L`,
-        valueInputOption: 'RAW',
-        insertDataOption: 'INSERT_ROWS',
-        requestBody: { values: [row] },
-      });
-    } else {
-      const rowNum = rowIndex + 1;
-      await sheets.spreadsheets.values.update({
-        spreadsheetId: sheetId,
-        range: `${SHEET_TAB}!A${rowNum}:L${rowNum}`,
-        valueInputOption: 'RAW',
-        requestBody: { values: [row] },
-      });
-    }
-    res.json({ ok:true });
+    const done = await syncSheetRow(req.boatId, sheetId, shipment);
+    res.json(done ? { ok:true } : { ok:false, error:'not_connected' });
   }catch(e){
     console.error(e);
     res.status(500).json({ ok:false });
@@ -3013,7 +2868,7 @@ app.post('/api/google/sheets/sync-row', async (req, res) => {
 
 // Trip end: rename the sheet to mark it closed out, and save a PDF export
 // alongside it in the same Drive.
-app.post('/api/google/sheets/finalize', async (req, res) => {
+app.post('/api/google/sheets/finalize', requireBoat('owner', 'manager'), async (req, res) => {
   const { boatId, sheetId, tripTitle } = req.body || {};
   if(!sheetId) return res.json({ ok:false });
   try{
@@ -3041,5 +2896,110 @@ app.post('/api/google/sheets/finalize', async (req, res) => {
   }
 });
 
+// --- Customers: no sign-in -----------------------------------------------------
+// Everything a boat's customer link or QR code needs, and nothing more.
+async function publicBoat(req, res){
+  const rows = await sql`SELECT name, status, suspension_note FROM boats WHERE id = ${req.params.id}`;
+  if(!rows.length){ res.status(404).json({ ok:false, error:'Unknown boat.' }); return null; }
+  if(rows[0].status === 'suspended'){
+    res.status(403).json({ ok:false, suspended:true, error:'This boat has been suspended.', note: rows[0].suspension_note || null });
+    return null;
+  }
+  return rows[0];
+}
+async function readDoc(boatId, key){
+  const rows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = ${key}`;
+  return rows.length ? rows[0].value : null;
+}
+const publicRoute = handler => async (req, res) => {
+  try{ await handler(req, res); }
+  catch(e){ console.error(e); res.status(500).json({ ok:false, error:'Something went wrong. Try again.' }); }
+};
+const field = (body, name, max) => String((body && body[name]) ?? '').trim().slice(0, max);
+const goodMobile = text => { const m = access.mobileKeys(text); return m.length === 1 && /^[79]\d{6}$/.test(m[0]) ? m[0] : null; };
+
+app.get('/api/public/boats/:id', limit('boat', 300, 10), publicRoute(async (req, res) => {
+  const boat = await publicBoat(req, res);
+  if(!boat) return;
+  const settings = (await readDoc(req.params.id, 'settings')) || {};
+  const contacts = settings.tripDefaults || {};
+  res.json({
+    ok:true, name: boat.name,
+    language: settings.language === 'dv' ? 'dv' : 'en', darkTheme: !!settings.darkTheme,
+    contacts: { boatContacts: contacts.boatContacts || '', trackingLink: contacts.trackingLink || '', viberLink: contacts.viberLink || '' },
+    trip: access.publicTrip(await readDoc(req.params.id, 'trips')),
+  });
+}));
+
+const CODE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
+function newTrackingCode(){
+  const day = new Date(Date.now() + 5 * 3600000).toISOString().slice(2, 10).replace(/-/g, ''); // Maldives date
+  return `CF-${day}-${Array.from(crypto.randomBytes(6), n => CODE_LETTERS[n % 32]).join('')}`;
+}
+app.post('/api/public/boats/:id/shipments', limit('send', 30, 10), publicRoute(async (req, res) => {
+  const boatId = req.params.id, b = req.body;
+  if(!(await publicBoat(req, res))) return;
+  const trips = await readDoc(boatId, 'trips');
+  const trip = access.publicTrip(trips);
+  if(!trip || trip.departed || (b && b.tripId && b.tripId !== trip.id)){
+    return res.status(409).json({ ok:false, tripClosed:true, error:'This trip is no longer taking cargo.' });
+  }
+  const shipment = {
+    id: newTrackingCode(), name: field(b, 'name', 100), mobile: goodMobile(b && b.mobile), island: field(b, 'island', 100),
+    receiverName: field(b, 'receiverName', 100), receiverMobile: goodMobile(b && b.receiverMobile), note: field(b, 'note', 500),
+    status: 'pending', items: [], total: 0, tripId: trip.id, createdAt: new Date().toISOString(),
+  };
+  if(!shipment.name || !shipment.mobile || !shipment.island || !shipment.receiverName || !shipment.receiverMobile){
+    return res.status(400).json({ ok:false, error:'Please fill in every box.' });
+  }
+  // Added inside the database, so two people sending at once are both kept.
+  const json = JSON.stringify([shipment]);
+  await sql`
+    INSERT INTO app_data AS d (boat_id, key, value, updated_at) VALUES (${boatId}, 'shipments', ${json}::jsonb, clock_timestamp())
+    ON CONFLICT (boat_id, key) DO UPDATE SET
+      value = CASE WHEN jsonb_typeof(d.value) = 'array' THEN d.value ELSE '[]'::jsonb END || ${json}::jsonb,
+      updated_at = clock_timestamp()
+  `;
+  res.status(201).json({ ok:true, id: shipment.id });
+  const sheetId = (trips.find(t => t.id === trip.id) || {}).googleSheetId;
+  if(sheetId) syncSheetRow(boatId, sheetId, shipment).catch(e => console.error('sheet row failed', e));
+}));
+
+app.get('/api/public/boats/:id/track', limit('track', 60, 10), publicRoute(async (req, res) => {
+  if(!(await publicBoat(req, res))) return;
+  const rows = await sql`
+    SELECT COALESCE((SELECT jsonb_agg(elem - 'photo' ORDER BY ord) FROM jsonb_array_elements(value) WITH ORDINALITY AS t(elem, ord)), '[]'::jsonb) AS value
+    FROM app_data WHERE boat_id = ${req.params.id} AND key = 'shipments' AND jsonb_typeof(value) = 'array'
+  `;
+  const found = access.findShipments(rows.length ? rows[0].value : [], typeof req.query.q === 'string' ? req.query.q : '');
+  const trips = found.length ? (await readDoc(req.params.id, 'trips')) || [] : [];
+  const over = new Set(trips.filter(t => t.finished).map(t => t.id));
+  res.json({ ok:true, shipments: found.map(s => ({ ...access.publicShipment(s), tripEnded: over.has(s.tripId) })) });
+}));
+
+// "Request Access" on the staff sign-in page.
+app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60), publicRoute(async (req, res) => {
+  const boatId = req.params.id, b = req.body;
+  if(!(await publicBoat(req, res))) return;
+  const request = { id: 'req-' + crypto.randomBytes(8).toString('hex'), name: field(b, 'name', 100), email: field(b, 'email', 200), mobile: goodMobile(b && b.mobile), requestedAt: new Date().toISOString() };
+  if(!request.name || !request.email || !request.mobile) return res.status(400).json({ ok:false, error:'Please fill in every box.' });
+  const json = JSON.stringify([request]);
+  const rows = await sql`
+    INSERT INTO app_data AS d (boat_id, key, value, updated_at) VALUES (${boatId}, 'settings', jsonb_build_object('pendingStaff', ${json}::jsonb), clock_timestamp())
+    ON CONFLICT (boat_id, key) DO UPDATE SET
+      value = jsonb_set(d.value, '{pendingStaff}', COALESCE(d.value->'pendingStaff', '[]'::jsonb) || ${json}::jsonb),
+      updated_at = clock_timestamp()
+    WHERE jsonb_array_length(COALESCE(d.value->'pendingStaff', '[]'::jsonb)) < 50
+    RETURNING boat_id
+  `;
+  if(!rows.length) return res.status(429).json({ ok:false, error:'This boat has too many requests waiting. Ask the owner to look at them first.' });
+  res.status(201).json({ ok:true });
+}));
+
 const port = process.env.PORT || 3000;
-app.listen(port, () => console.log(`Cargo API listening on :${port}`));
+// The database is brought up to date first. If that fails the server stops,
+// and the host keeps the previous version running.
+auth.ensureSchema().then(
+  () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
+  e => { console.error('Could not prepare the database', e); process.exit(1); }
+);

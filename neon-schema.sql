@@ -259,3 +259,65 @@ ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS notify_pro_payments BOOLEAN 
 -- signup flow (POST /api/signup) as real owners sign up. There's nothing
 -- to pre-seed at the database level anymore.
 -- ---------------------------------------------------------------------------
+
+-- ---------------------------------------------------------------------------
+-- Tables and columns the server uses that were missing from this file.
+-- Every statement is safe to run again on a database that already has them.
+-- ---------------------------------------------------------------------------
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS plan_limits_enabled BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS due_amount NUMERIC;
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS due_currency TEXT;
+ALTER TABLE boats ADD COLUMN IF NOT EXISTS suspended_at TIMESTAMPTZ;
+ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS mib_account_name TEXT;
+ALTER TABLE admin_settings ADD COLUMN IF NOT EXISTS mib_account_number TEXT;
+
+ALTER TABLE pro_payments ADD COLUMN IF NOT EXISTS organization_id TEXT;
+ALTER TABLE pro_payments ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'pro';
+ALTER TABLE pro_payments ADD COLUMN IF NOT EXISTS resolved BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE pro_payments ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'swipe';
+ALTER TABLE pro_payments ADD COLUMN IF NOT EXISTS redotpay_order_sn TEXT;
+ALTER TABLE pro_payments ALTER COLUMN boat_id DROP NOT NULL;
+ALTER TABLE pro_payments ALTER COLUMN swipe_payment_id DROP NOT NULL;
+
+CREATE TABLE IF NOT EXISTS blocked_numbers (
+  id               TEXT PRIMARY KEY,
+  mobile           TEXT NOT NULL,
+  organization_id  TEXT,
+  boat_id          TEXT,
+  boat_name        TEXT,
+  owner_name       TEXT,
+  source_label     TEXT,
+  reason           TEXT NOT NULL,
+  status           TEXT NOT NULL DEFAULT 'blocked',   -- 'blocked' | 'lifted'
+  created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  resolved_at      TIMESTAMPTZ
+);
+CREATE UNIQUE INDEX IF NOT EXISTS blocked_numbers_active_idx
+  ON blocked_numbers (mobile, organization_id, reason) WHERE status = 'blocked';
+
+CREATE TABLE IF NOT EXISTS signup_otps (
+  mobile        TEXT PRIMARY KEY,
+  code_hash     TEXT NOT NULL,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  verified      BOOLEAN NOT NULL DEFAULT false,
+  last_sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at    TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS signup_email_otps (
+  email         TEXT PRIMARY KEY,
+  code_hash     TEXT NOT NULL,
+  attempts      INTEGER NOT NULL DEFAULT 0,
+  verified      BOOLEAN NOT NULL DEFAULT false,
+  last_sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  expires_at    TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS external_swipe_references (
+  reference   TEXT PRIMARY KEY,
+  source      TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- The server also adds what sign-in needs each time it starts, if missing
+-- (see ensureSchema in auth.js): organizations.owner_type, boats.kind, and
+-- the tables sessions, sign_in_attempts and speedboat_interest.
