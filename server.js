@@ -222,7 +222,8 @@ app.put('/api/data/:boatId/:key', async (req, res) => {
           }
         }
       }
-      storedValue = hashRawPinsInSettings({ ...storedValue });
+      const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
+      storedValue = hashRawPinsInSettings(keepStoredPins(storedValue, currentRows.length ? currentRows[0].value : null));
       if (storedValue.bankAccountName) storedValue.bankAccountName = encryptField(storedValue.bankAccountName, boatId);
       if (storedValue.bankAccountNumber) storedValue.bankAccountNumber = encryptField(storedValue.bankAccountNumber, boatId);
     }
@@ -1317,6 +1318,30 @@ function hashRawPinsInSettings(settings){
   if(settings.staffPin) settings.staffPin = hashIfRaw(settings.staffPin);
   if(settings.ownerPin) settings.ownerPin = hashIfRaw(settings.ownerPin);
   return settings;
+}
+
+// Clients never receive PINs (see sanitizeSettingsForClient below), so every
+// settings save comes back without them. Put the stored hash back wherever
+// the save doesn't carry a new PIN -- otherwise changing anything at all in
+// Settings would lock out every staff member and manager on the boat.
+// ownerPin/staffPin have no editor in the app: what a client sends there is
+// only its built-in default, so an already stored value always wins.
+function keepStoredPins(incoming, stored){
+  const out = { ...incoming };
+  const old = stored && typeof stored === 'object' ? stored : {};
+  for(const key of ['staffUsers', 'managerUsers']){
+    if(!Array.isArray(out[key])) continue;
+    const oldPins = new Map((Array.isArray(old[key]) ? old[key] : []).filter(u => u && u.id && u.pin).map(u => [u.id, u.pin]));
+    out[key] = out[key].map(u => {
+      if(!u || typeof u !== 'object') return u;
+      const { hasPin, ...user } = u; // hasPin is only ever computed for clients
+      return !user.pin && oldPins.has(user.id) ? { ...user, pin: oldPins.get(user.id) } : user;
+    });
+  }
+  for(const key of ['ownerPin', 'staffPin']){
+    if(old[key]) out[key] = old[key];
+  }
+  return out;
 }
 
 // Strips PIN hashes out of a settings object entirely before it's sent to
