@@ -49,7 +49,7 @@ putOnSide();
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="SeaFare">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0A5FB4">
+<meta name="theme-color" content="#2FD1C5">
 <link rel="manifest" id="webapp-manifest-link" href="/manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500&display=swap" rel="stylesheet">
@@ -1479,24 +1479,25 @@ body.admin-mode{
    Everything here deliberately comes last so it overrides the older rules.
    ========================================================================= */
 :root{
-  --brand:#0A5FB4; --brand-press:#084C91; --brand-soft:#E6F0FA; --on-brand:#fff;
-  --page:#F3F6F9; --card:#FFFFFF;
-  --navy-deep:#10324F; --navy-mid:#0A5FB4; --teal:#0A5FB4; --teal-light:#084C91; --amber:#B45309;
-  --paper:#FFFFFF; --paper-dark:#EEF2F6; --surface:#FFFFFF;
-  --ink:#14212E; --ink-soft:#526577; --line:#D8E0E8;
+  /* Bright turquoise fills buttons, with dark text; the deep one is for words and lines. */
+  --fill:#2FD1C5; --fill-press:#22BFB3; --on-fill:#04302F; --brand:#08645F; --brand-press:#064E4A; --brand-soft:#D3F4F0;
+  --page:#FFFFFF; --card:#FFFFFF;
+  --navy-deep:#0B3B40; --navy-mid:#08645F; --teal:#08645F; --teal-light:#064E4A; --amber:#B45309;
+  --paper:#FFFFFF; --paper-dark:#E6F1F1; --surface:#FFFFFF;
+  --ink:#10272B; --ink-soft:#43585F; --line:#CFDFE1;
   --red:#C62828; --green:#15803D;
   --ok-bg:#E3F4E8; --ok-ink:#146634; --warn-bg:#FFF0D6; --warn-ink:#8A4B00;
   --bad-bg:#FCE6E6; --bad-ink:#A61E1E; --info-bg:#E6F0FA; --info-ink:#0A4C8F;
   --en-scale-base:1;
-  --adm-bg:#F3F6F9; --adm-cyan:#0A5FB4; --adm-border:#D8E0E8; --adm-border-strong:#0A5FB4;
-  --adm-text:#14212E; --adm-text-soft:#526577; --adm-panel-raised:#FFFFFF;
+  --adm-bg:#FFFFFF; --adm-cyan:#08645F; --adm-border:#CFDFE1; --adm-border-strong:#08645F;
+  --adm-text:#10272B; --adm-text-soft:#43585F; --adm-panel-raised:#FFFFFF;
 }
 html[data-theme="dark"]{
-  --brand:#5AA9F2; --brand-press:#83C0F7; --brand-soft:#17304A; --on-brand:#06192B;
-  --page:#0E161F; --card:#18232F; --body-bg:#0E161F; --nav-bg:#18232F;
-  --navy-deep:#E8F1FA; --navy-mid:#5AA9F2; --teal:#5AA9F2; --teal-light:#83C0F7; --amber:#F3B35B;
-  --paper:#18232F; --paper-dark:#22303E; --surface:#18232F;
-  --ink:#E8F1FA; --ink-soft:#A3B5C6; --line:#33455A;
+  --brand:#5CE3D8; --brand-press:#8AEEE6; --brand-soft:#124245;
+  --page:#08191C; --card:#14292E; --body-bg:#08191C; --nav-bg:#14292E;
+  --navy-deep:#E8F1FA; --navy-mid:#5CE3D8; --teal:#5CE3D8; --teal-light:#8AEEE6; --amber:#F3B35B;
+  --paper:#14292E; --paper-dark:#1C373D; --surface:#14292E;
+  --ink:#E8F1FA; --ink-soft:#A6BFC3; --line:#2C4A50;
   --red:#FF8A80; --green:#6FD594;
   --ok-bg:#153524; --ok-ink:#8BE0A9; --warn-bg:#3B2A10; --warn-ink:#FFCB80;
   --bad-bg:#401C1C; --bad-ink:#FFB0A9; --info-bg:#17304A; --info-ink:#A6D2FB;
@@ -1512,8 +1513,8 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{ outline:3px solid
 /* Header */
 header.app-head{ color:var(--ink);background:var(--card);border-bottom:1px solid var(--line);padding:12px 16px; }
 .brand{ gap:10px; }
-.brand-mark{ background:var(--brand);border-radius:10px; }
-.brand-mark svg{ stroke:var(--on-brand);width:66%;height:66%; }
+.brand-mark{ background:var(--fill);border-radius:10px; }
+.brand-mark svg{ stroke:var(--on-fill);width:66%;height:66%; }
 .brand h1{ color:var(--ink);font-size:calc(16px * var(--en-scale));font-weight:500;line-height:1.2; }
 .brand span#clock{ color:var(--ink-soft);font-size:calc(12px * var(--en-scale));margin-top:0;max-width:62vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .brand span#clock:empty{ display:none; }
@@ -1564,7 +1565,7 @@ input:focus,select:focus,textarea:focus{ outline:3px solid var(--brand-soft);out
 
 /* Buttons: one filled main button, everything else quiet */
 .btn{ min-height:50px;padding:12px 18px;border-radius:12px;font-size:calc(14.5px * var(--en-scale));font-weight:500;line-height:1.2;text-align:center; }
-.btn-primary,.btn-amber{ background:var(--brand);color:var(--on-brand); }
+.btn-primary,.btn-amber{ background:var(--fill);color:var(--on-fill); }
 .btn-primary:hover,.btn-amber:hover{ background:var(--brand-press);filter:none; }
 .btn-ghost{ background:var(--card);color:var(--brand);border:1.5px solid var(--line); }
 .btn-ghost:hover{ border-color:var(--brand); }
@@ -1602,14 +1603,14 @@ input:focus,select:focus,textarea:focus{ outline:3px solid var(--brand-soft);out
 .filter-scroll-row{ gap:8px;margin:0 -16px 14px;padding:2px 16px; }
 .panel .panel .filter-scroll-row{ margin-inline:0;padding-inline:0; }
 .filter-chip{ min-height:44px;padding:8px 14px;border-radius:22px;font-size:calc(13.5px * var(--en-scale));color:var(--ink);background:var(--card); }
-.filter-chip.active{ background:var(--brand);border-color:var(--brand);color:var(--on-brand); }
+.filter-chip.active{ background:var(--fill);border-color:var(--brand);color:var(--on-fill); }
 .confirm-code{ background:var(--card);color:var(--ink);border-radius:18px;margin:0; }
 .confirm-code .big{ color:var(--brand) !important;font-size:calc(23px * var(--en-scale)) !important; }
 .themed-modal-panel,.custom-select-menu,.search-popup-panel{ background-image:none;background:var(--card); }
 .custom-select-title{ font-size:calc(13px * var(--en-scale)); }
 .custom-select-option{ min-height:50px;text-align:start; }
 .custom-select-option.selected,.custom-select-option svg{ color:var(--brand); }
-.dp-day.dp-selected{ background:var(--brand);color:var(--on-brand); }
+.dp-day.dp-selected{ background:var(--fill);color:var(--on-fill); }
 .tp-highlight{ background:var(--brand-soft);border-color:var(--brand); }
 .tp-item.tp-center{ color:var(--brand); }
 .app-toast{ background:var(--ink);color:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none; }
@@ -1645,9 +1646,9 @@ input:focus,select:focus,textarea:focus{ outline:3px solid var(--brand-soft);out
 .sf-choice .ic svg{ width:26px;height:26px; }
 .sf-choice b{ display:block;font-size:calc(17px * var(--en-scale));line-height:1.25; }
 .sf-choice small{ display:block;color:var(--ink-soft);font-size:calc(13px * var(--en-scale));margin-top:3px; }
-.sf-choice.main{ background:var(--brand);border-color:var(--brand);color:var(--on-brand); }
+.sf-choice.main{ background:var(--fill);border-color:var(--brand);color:var(--on-fill); }
 .sf-choice.main small{ color:inherit;opacity:.92; }
-.sf-choice.main .ic{ background:var(--on-brand);color:var(--brand); }
+.sf-choice.main .ic{ background:rgba(255,255,255,.5);color:var(--on-fill); }
 .sf-or{ text-align:center;border-top:1px solid var(--line);margin:14px 0 10px;padding-top:14px;color:var(--ink-soft);font-size:calc(14px * var(--en-scale)); }
 .sf-group{ font-size:calc(13.5px * var(--en-scale));font-weight:500;color:var(--ink-soft);margin:22px 4px 8px; }
 .sf-list{ background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden; }
@@ -1669,9 +1670,9 @@ input:focus,select:focus,textarea:focus{ outline:3px solid var(--brand-soft);out
 .trip-steps li{ flex:1;text-align:center;font-size:calc(12px * var(--en-scale));font-weight:500;color:var(--ink-soft);position:relative;padding-top:24px; }
 .trip-steps li::before{ content:"";position:absolute;top:0;left:50%;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:var(--card);border:3px solid var(--line);box-sizing:border-box;z-index:1; }
 .trip-steps li + li::after{ content:"";position:absolute;top:7px;inset-inline-end:50%;width:100%;height:3px;background:var(--line); }
-.trip-steps li.done::before,.trip-steps li.now::before{ border-color:var(--brand);background:var(--brand); }
+.trip-steps li.done::before,.trip-steps li.now::before{ border-color:var(--fill);background:var(--fill); }
 .trip-steps li.now::before{ background:var(--card);border-width:5px; }
-.trip-steps li.done + li::after{ background:var(--brand); }
+.trip-steps li.done + li::after{ background:var(--fill); }
 .trip-steps li.now{ color:var(--brand);font-weight:500; }
 .trip-say{ font-size:calc(15px * var(--en-scale));margin:0 0 14px; }
 .trip-main{ display:flex;flex-direction:column;gap:10px; }
@@ -1718,7 +1719,7 @@ input:focus,select:focus,textarea:focus{ outline:3px solid var(--brand-soft);out
 /* Send-cargo steps */
 .step-bar{ display:flex;gap:6px;margin:0 0 8px; }
 .step-bar i{ flex:1;height:6px;border-radius:3px;background:var(--line); }
-.step-bar i.on{ background:var(--brand); }
+.step-bar i.on{ background:var(--fill); }
 .step-count{ color:var(--ink-soft);font-size:calc(13px * var(--en-scale));font-weight:500;margin-bottom:14px; }
 .step-nav{ display:flex;gap:10px;margin-top:6px; }
 .step-nav .btn{ flex:1; }
@@ -1767,8 +1768,8 @@ header.app-head{ padding-bottom:10px; }
 .page-head h2{ margin:0 !important; }
 .page-head .btn{ min-height:46px;padding:8px 14px; }
 .pref-chip{ flex:1;min-height:48px;border-radius:12px;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-weight:500;font-size:calc(13px * var(--en-scale));padding:6px 4px;cursor:pointer; }
-.pref-chip.on{ background:var(--brand);border-color:var(--brand);color:var(--on-brand); }
-.plan-ribbon{ background:var(--brand) !important;color:var(--on-brand) !important;font-weight:500; }
+.pref-chip.on{ background:var(--fill);border-color:var(--brand);color:var(--on-fill); }
+.plan-ribbon{ background:var(--fill) !important;color:var(--on-fill) !important;font-weight:500; }
 .admin-shell .pin-box{ box-shadow:none !important;border-color:var(--line) !important; }
 .admin-shell .pin-box .rname::before{ display:none !important; }
 .boat-tab-row.is-disabled{ opacity:1; }
@@ -1829,15 +1830,16 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=18">
-<script src="/fleet/fleet.js?v=18"></script>
-<script src="/fleet/area.js?v=18"></script>
-<script src="/fleet/staff.js?v=18"></script>
-<script src="/fleet/crew.js?v=18"></script>
-<script src="/fleet/signin.js?v=18"></script>
-<script src="/fleet/booking.js?v=18"></script>
-<script src="/fleet/money.js?v=18"></script>
-<script src="/fleet/public.js?v=18"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=19">
+<link rel="stylesheet" href="/fleet/glass.css?v=19">
+<script src="/fleet/fleet.js?v=19"></script>
+<script src="/fleet/area.js?v=19"></script>
+<script src="/fleet/staff.js?v=19"></script>
+<script src="/fleet/crew.js?v=19"></script>
+<script src="/fleet/signin.js?v=19"></script>
+<script src="/fleet/booking.js?v=19"></script>
+<script src="/fleet/money.js?v=19"></script>
+<script src="/fleet/public.js?v=19"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -2917,11 +2919,11 @@ function buildInvoiceImageNode(s){
   node.style.cssText = 'position:fixed;left:-9999px;top:0;width:380px;background:#ffffff;font-family:Figtree,sans-serif;color:#16283A;padding:24px;';
   node.innerHTML = `
     <div style="text-align:center;margin-bottom:18px;">
-      <div style="font-family:'Figtree',sans-serif;font-size:calc(18px * var(--en-scale));font-weight:500;color:#0B72C4;">${escapeHtml(boatName)}</div>
+      <div style="font-family:'Figtree',sans-serif;font-size:calc(18px * var(--en-scale));font-weight:500;color:#08645F;">${escapeHtml(boatName)}</div>
       <div style="font-size:calc(12px * var(--en-scale));color:#8A8A8A;">Invoice</div>
     </div>
-    <div style="border-top:2px solid #0B72C4;padding-top:14px;font-size:calc(13px * var(--en-scale));line-height:1.7;">
-      <div style="font-family:'Figtree',sans-serif;font-weight:500;font-size:calc(15px * var(--en-scale));color:#0B72C4;">${escapeHtml(s.invoiceId || s.id)}</div>
+    <div style="border-top:2px solid #2FD1C5;padding-top:14px;font-size:calc(13px * var(--en-scale));line-height:1.7;">
+      <div style="font-family:'Figtree',sans-serif;font-weight:500;font-size:calc(15px * var(--en-scale));color:#08645F;">${escapeHtml(s.invoiceId || s.id)}</div>
       <div>Tracking: ${escapeHtml(s.id)}</div>
       <div style="margin-top:8px;"><strong>Sender:</strong> ${escapeHtml(s.name)} \u00b7 ${escapeHtml(s.mobile)}</div>
       ${s.receiverName ? `<div><strong>Receiver:</strong> ${escapeHtml(s.receiverName)} \u00b7 ${escapeHtml(s.receiverMobile||'')}</div>` : ''}
@@ -2947,7 +2949,7 @@ function buildInvoiceImageNode(s){
         `).join('')}
       </tbody>
     </table>
-    <div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid #0B72C4;padding-top:10px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-top:2px solid #2FD1C5;padding-top:10px;">
       <span style="font-family:'Figtree',sans-serif;font-size:calc(15px * var(--en-scale));">Total Due</span>
       <span style="font-family:'Figtree',sans-serif;font-weight:500;font-size:calc(18px * var(--en-scale));">${fmtMoney(s.total)}</span>
     </div>
@@ -2976,7 +2978,7 @@ function openInvoicePopup(shipmentId){
   const overlay = document.createElement('div');
   overlay.id = 'invoice-popup-overlay';
   overlay.dataset.shipmentId = shipmentId;
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="invoice-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:440px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       ${renderInvoicePopupContent(s)}
@@ -3768,7 +3770,7 @@ function openCashPopup(shipmentId){
   state.cashDraft[shipmentId] = { received: '' };
   const overlay = document.createElement('div');
   overlay.id = 'cash-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="cash-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:400px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;">
@@ -3857,7 +3859,7 @@ function openDeliverOtherPopup(shipmentId){
   const routeIslands = ((trip && trip.destinations) || []).filter(isl => isl !== s.island);
   const overlay = document.createElement('div');
   overlay.id = 'deliver-other-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="deliver-other-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:440px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       ${renderDeliverOtherPopupContent(s, routeIslands, arrived)}
@@ -3891,7 +3893,7 @@ function openDestinationPickerPopup(selectedOrigin, allKnownIslands, boatRoutes)
   const originIslands = allKnownIslands.filter(isl => isl !== selectedOrigin && routeOrigins.has(isl));
   const overlay = document.createElement('div');
   overlay.id = 'dest-picker-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   const checkboxRow = (isl) => `
     <label style="display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer;">
       <input type="checkbox" value="${escapeHtml(isl)}" style="width:18px;height:18px;">
@@ -3992,7 +3994,7 @@ function openInvoiceListPopup(title, invoiceList, regenerateFn){
   _invoiceListRegenerate = regenerateFn || null;
   const overlay = document.createElement('div');
   overlay.id = 'invoice-list-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `<div class="panel" id="invoice-list-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:440px;margin:0;animation:invoice-pop-in 0.18s ease-out;"></div>`;
   overlay.addEventListener('click', (e) => { if(e.target === overlay) closeInvoiceListPopup(); });
   document.body.appendChild(overlay);
@@ -4145,7 +4147,7 @@ function openFinishTripPopup(tripId){
   const notLoaded = tripShipments.filter(s => s.status === 'pending').length;
   const overlay = document.createElement('div');
   overlay.id = 'finish-trip-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="finish-trip-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:440px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;">
@@ -4215,7 +4217,7 @@ function openAnnouncementPopup(tripId){
   const currentText = (typeof t.announcementText === 'string' && t.announcementText.length) ? t.announcementText : buildAnnouncement(t);
   const overlay = document.createElement('div');
   overlay.id = 'announcement-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="announcement-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:440px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;">
@@ -4408,7 +4410,7 @@ function openAddNewItemPopup(sid){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'add-new-item-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2200;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2200;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="add-new-item-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:420px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px;">
@@ -4752,7 +4754,7 @@ function showTransferSlipErrorPopup(reason, onDismiss){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'slip-error-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-width:380px;width:100%;margin:0;position:relative;animation:invoice-pop-in 0.18s ease-out;">
       <button type="button" class="btn btn-ghost" id="slip-error-close-btn" style="position:absolute;top:10px;right:10px;padding:6px 11px;">\u2715</button>
@@ -5215,7 +5217,7 @@ function openProFeatureRequiredPopup(featureText){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'pro-feature-required-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2200;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2200;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-width:380px;width:100%;margin:0;animation:invoice-pop-in 0.18s ease-out;position:relative;text-align:center;">
       <button type="button" class="btn btn-ghost" id="pro-feature-required-close-btn" style="position:absolute;top:14px;right:14px;padding:6px 11px;">\u2715</button>
@@ -5262,7 +5264,7 @@ function openUpgradeToProPopup(){
   const alreadyRequested = !!(state.settings && state.settings.proRequestPending);
   const overlay = document.createElement('div');
   overlay.id = 'upgrade-pro-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2200;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2200;display:flex;align-items:center;justify-content:center;padding:20px;';
   // Single card, not the separate plan-summary card from the Choose-a-Plan
   // screen (see planCard()) -- just this one payment card, reusing its
   // ".pro" amber-outline treatment and adding the small crown badge on top,
@@ -5699,7 +5701,7 @@ function showProActivatedAnimation(){
     lockBodyScroll();
     const overlay = document.createElement('div');
     overlay.id = 'pro-activated-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
+    overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.innerHTML = `
       <div class="panel" style="max-width:320px;width:100%;text-align:center;animation:invoice-pop-in 0.18s ease-out;">
         <svg viewBox="0 0 64 64" width="72" height="72" style="margin:0 auto 14px;display:block;">
@@ -5739,7 +5741,7 @@ function showProPendingReviewPopup(){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'pro-pending-review-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-width:400px;width:100%;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <h3 style="margin-bottom:6px;">${t('Payment Noted')}</h3>
@@ -5848,7 +5850,7 @@ function openProExpiryWarningPopup(daysLeft){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'pro-expiry-warning-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
   const timeLeftLabel = daysLeft <= 0
     ? t('Your Pro subscription has expired.')
     : (daysLeft < 1
@@ -6082,7 +6084,7 @@ function openMarkDeliveredPromptPopup(shipmentId){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'mark-delivered-prompt-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-width:380px;width:100%;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <h3 style="margin-bottom:6px;">${t('Mark as Delivered?')}</h3>
@@ -6131,7 +6133,7 @@ function openMarkPaidPromptPopup(shipmentId){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'mark-paid-prompt-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-width:380px;width:100%;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <h3 style="margin-bottom:6px;">${t('Payment Collected Too?')}</h3>
@@ -6348,7 +6350,7 @@ function openTrackDetailPopup(shipmentId){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'track-detail-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="track-detail-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:440px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px;">
@@ -6409,7 +6411,7 @@ function openTrackItemsPopup(s){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'track-items-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-height:80vh;overflow-y:auto;width:100%;max-width:400px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px;">
@@ -7177,7 +7179,7 @@ function openGeneratedReportPopup(from, to){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'generated-report-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="generated-report-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:440px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:4px;">
@@ -7402,7 +7404,7 @@ function renderStaffManagement(){
       lockBodyScroll();
       const overlay = document.createElement('div');
       overlay.id = 'add-manager-popup-overlay';
-      overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2200;display:flex;align-items:center;justify-content:center;padding:20px;';
+      overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2200;display:flex;align-items:center;justify-content:center;padding:20px;';
       overlay.innerHTML = `
         <div class="panel" style="max-width:400px;width:100%;margin:0;animation:invoice-pop-in 0.18s ease-out;">
           <h3 style="margin-bottom:12px;">${t("Add Manager")}</h3>
@@ -7526,7 +7528,7 @@ function renderOwnerSettings(){
 function openDeleteBoatPopup(){
   const overlay = document.createElement('div');
   overlay.id = 'delete-boat-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-width:380px;width:100%;margin:0;border:1.5px solid var(--red);">
       <h3 style="margin-bottom:6px;color:var(--red);">${t("Delete This Boat?")}</h3>
@@ -7897,7 +7899,7 @@ function openRatesDownloadFormatPopup(){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'rates-download-format-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:360px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:12px;">
@@ -8240,7 +8242,7 @@ function askChoice(title, message, choices){
   return new Promise(resolve => {
     lockBodyScroll();
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(8,20,32,0.55);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
+    overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.innerHTML = `
       <div class="panel" role="dialog" aria-modal="true" style="max-width:400px;width:100%;max-height:88vh;overflow-y:auto;margin:0;">
         <h3 style="font-size:calc(18px * var(--en-scale));">${escapeHtml(title)}</h3>
@@ -8715,7 +8717,7 @@ function syncLoadSheet(){
   if(!host){ host = document.createElement('div'); lockBodyScroll(); }
   host.id = 'load-modal-overlay';
   host.dataset.sid = id;
-  host.style.cssText = 'position:fixed;inset:0;background:rgba(8,20,32,0.55);z-index:2000;display:flex;align-items:flex-end;justify-content:center;';
+  host.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2000;display:flex;align-items:flex-end;justify-content:center;';
   host.innerHTML = `
     <div class="panel load-sheet" role="dialog" aria-modal="true" aria-label="${t('Load')}">
       <div class="cargo-top" style="margin-bottom:10px;">
@@ -8994,7 +8996,7 @@ function openTrackingCodePopup(code, receiverName){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'tracking-code-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(8,20,32,0.55);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" role="dialog" aria-modal="true" style="width:100%;max-width:400px;text-align:center;margin:0;">
       <h3 style="font-size:calc(18px * var(--en-scale));">${t('Your cargo is registered')}</h3>
@@ -9701,7 +9703,7 @@ function renderBoatSuspendedPage(boat){
 
 function showMessageBox(title, message){
   const overlay = document.createElement('div');
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2600;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2600;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-width:360px;width:100%;">
       <h3 style="margin-bottom:8px;color:var(--red);">${escapeHtml(title)}</h3>
@@ -9724,7 +9726,7 @@ function showMessageBox(title, message){
 // one.
 function themedAlert(message){
   const overlay = document.createElement('div');
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2600;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2600;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" style="max-width:360px;width:100%;">
       <p style="margin:0 0 16px;line-height:1.5;white-space:pre-line;">${escapeHtml(message)}</p>
@@ -9745,7 +9747,7 @@ window.alert = themedAlert;
 function themedConfirm(message){
   return new Promise((resolve) => {
     const overlay = document.createElement('div');
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2600;display:flex;align-items:center;justify-content:center;padding:20px;';
+    overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2600;display:flex;align-items:center;justify-content:center;padding:20px;';
     overlay.innerHTML = `
       <div class="panel" style="max-width:360px;width:100%;">
         <p style="margin:0 0 16px;line-height:1.5;white-space:pre-line;">${escapeHtml(message)}</p>
@@ -9765,7 +9767,7 @@ function themedConfirm(message){
 
 function confirmAdminAction(label, onConfirm, withNote, withAmount){
   const overlay = document.createElement('div');
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel admin-popup-panel" style="max-width:360px;width:100%;">
       <h3 style="margin-bottom:6px;">Confirm: ${escapeHtml(label)}</h3>
@@ -9882,7 +9884,7 @@ function openAdminOrgPopup(orgId){
   if(!o) return;
   const overlay = document.createElement('div');
   overlay.id = 'admin-org-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel admin-popup-panel" id="admin-org-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:460px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
@@ -10027,7 +10029,7 @@ function openAdminProRequestPopup(orgId){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'admin-pro-request-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="plan-card pro" id="admin-pro-request-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:420px;margin:0;animation:invoice-pop-in 0.18s ease-out;position:relative;">
       <button type="button" class="btn btn-ghost" id="admin-pro-request-popup-close-btn" style="position:absolute;top:14px;right:14px;padding:6px 11px;">\u2715</button>
@@ -10079,7 +10081,7 @@ function openBlockedGroupPopup(boatName, ownerName){
   if(!g) return;
   const overlay = document.createElement('div');
   overlay.id = 'admin-blocked-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel admin-popup-panel" id="admin-blocked-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:460px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
@@ -10145,7 +10147,7 @@ function openAdminSettingsPopup(){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'admin-settings-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel admin-popup-panel" id="admin-settings-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:460px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
@@ -10832,7 +10834,7 @@ function openSignupExtrasPopup(){
   const x = state.signupExtras || defaultSignupExtras();
   const overlay = document.createElement('div');
   overlay.id = 'signup-extras-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" id="signup-extras-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:460px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
@@ -11257,7 +11259,7 @@ function openBlockedNumberPopup(info){
   _blockedDuePaymentOrgId = info.organizationId || null;
   const overlay = document.createElement('div');
   overlay.id = 'blocked-number-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
   const canPay = info.organizationId && info.reason === 'suspended';
   overlay.innerHTML = `
     <div class="panel" id="blocked-number-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:440px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
@@ -11614,7 +11616,7 @@ function showMaxBoatsPopup(){
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'max-boats-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="max-boats-popup">
       <button type="button" class="btn btn-ghost" id="max-boats-popup-close-btn" style="position:absolute;top:10px;right:10px;padding:6px 11px;">\u2715</button>
@@ -12311,7 +12313,7 @@ function scrollFieldToTop(field){
   if(!scrollable) return;
   const fieldRect = field.getBoundingClientRect();
   const scrollableRect = scrollable.getBoundingClientRect();
-  const offset = fieldRect.top - scrollableRect.top - 14;
+  const offset = fieldRect.top - scrollableRect.top - Math.max(14, parseFloat(getComputedStyle(scrollable).scrollPaddingTop) || 0); // below the top bar
   if(Math.abs(offset) > 2) scrollable.scrollTop += offset;
 }
 let _anchoredDropdownMenu = null;
@@ -12856,5 +12858,6 @@ applyStaticTranslations();
 
 init();
 </script>
+<script src="/fleet/motion.js?v=19"></script>
 </body>
 </html>

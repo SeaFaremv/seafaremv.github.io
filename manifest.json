@@ -4,8 +4,8 @@
   "start_url": "/fleet/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0B72C4",
-  "theme_color": "#0B72C4",
+  "background_color": "#2FD1C5",
+  "theme_color": "#2FD1C5",
   "icons": [
     {
       "src": "icon-192.png",

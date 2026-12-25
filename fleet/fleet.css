@@ -50,7 +50,7 @@ button.fl-line{ cursor:pointer; }
 .sf-stepper svg{ width:20px;height:20px; }
 .sf-days{ display:grid;grid-template-columns:repeat(7,1fr);gap:5px;margin-bottom:16px; }
 .sf-days button{ min-height:44px;padding:0;border-radius:10px;border:1.5px solid var(--line);background:var(--card);color:var(--ink-soft);font-size:calc(12.5px * var(--en-scale));cursor:pointer; }
-.sf-days button[aria-pressed="true"]{ background:var(--brand);border-color:var(--brand);color:var(--on-brand); }
+.sf-days button[aria-pressed="true"]{ background:var(--fill);border-color:var(--brand);color:var(--on-fill); }
 .sf-person{ border-bottom:1px solid var(--line);margin-bottom:14px; }
 .sf-person > b{ display:block;margin-bottom:8px;color:var(--brand); }
 .week{ display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:10px; }
@@ -74,7 +74,7 @@ button.fl-line{ cursor:pointer; }
 .seat.none{ border-color:transparent;background:none; }
 .seat.off{ border-style:dashed;border-color:var(--line);color:var(--ink-soft); }
 .seat.taken{ background:var(--paper-dark);border-color:var(--line);color:var(--ink-soft);cursor:default; }
-.seat.picked{ background:var(--brand);color:var(--on-brand); }
+.seat.picked{ background:var(--fill);color:var(--on-fill); }
 .seat-key{ display:flex;justify-content:center;gap:16px;margin-top:12px;font-size:calc(12.5px * var(--en-scale));color:var(--ink-soft); }
 .seat-key span{ display:flex;align-items:center;gap:6px; }
 .seat-key .seat{ width:20px;min-width:20px;height:19px;flex:none;border-radius:5px; }
@@ -102,8 +102,8 @@ button.fl-line{ cursor:pointer; }
 .list-table th,.list-table td{ padding:7px 6px;border-bottom:1px solid var(--line);overflow-wrap:anywhere; }
 /* The payslip: paper, also when the app is dark */
 .payslip{ background:#fff;color:#0f1b2a;border:1px solid var(--line);border-radius:12px;padding:20px 18px;margin-bottom:14px;font-size:14px;line-height:1.4; }
-.payslip-top{ display:flex;justify-content:space-between;gap:14px;padding-bottom:14px;border-bottom:2px solid #0b5cb5; }
-.payslip-top h3{ margin:0;font-size:20px;font-weight:500;color:#0b5cb5; }
+.payslip-top{ display:flex;justify-content:space-between;gap:14px;padding-bottom:14px;border-bottom:2px solid #2fd1c5; }
+.payslip-top h3{ margin:0;font-size:20px;font-weight:500;color:#08645f; }
 .payslip-top span{ color:#4d5f73; }
 .payslip-top b{ font-weight:500;text-align:end;min-width:0;overflow-wrap:anywhere; }
 .payslip dl{ margin:14px 0 0; }
@@ -153,7 +153,7 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .fl-trip .status-pill{ flex:none; }
 .sf-switch > i{ position:relative;flex:none;width:46px;height:28px;border-radius:14px;background:var(--ink-soft);transition:background .15s; }
 .sf-switch > i::after{ content:'';position:absolute;top:3px;inset-inline-start:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:inset-inline-start .15s; }
-.sf-switch[aria-checked=true] > i{ background:var(--brand); }
+.sf-switch[aria-checked=true] > i{ background:var(--fill); }
 .sf-switch[aria-checked=true] > i::after{ inset-inline-start:21px; }
 .sf-switch:disabled{ opacity:.5; }
 .btn.btn-whatsapp{ background:#0B7A3B;border-color:#0B7A3B;color:#fff; }
