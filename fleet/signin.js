@@ -38,7 +38,7 @@ function renderPhoneGate(body){
       const res = await fetch(`${API_BASE}/api/staff-signin/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: g.mobile, boatId, ...more }) });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok) return data;
-      el('error').textContent = res.status === 404 && !data.error ? t('The app is being updated. Try again in a few minutes.') : data.waitSeconds ? signInError(data) : t(data.error || 'Something went wrong. Try again.');
+      el('error').textContent = res.status === 404 && !data.error ? t('The app is being updated. Try again in a few minutes.') : data.waitSeconds ? signInError(data) : t(data.error || 'Something went wrong. Try again.') + (data.reason ? ` (${data.reason})` : '');
     }catch(e){ console.error('staff sign-in failed', e); el('error').textContent = t('Something went wrong. Try again.'); }
     go.disabled = false;
     return null;

@@ -389,6 +389,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await add('phone-fail', { name: 'Fail', mobile: '7800000' });
       const f = { mobile: '7800000', boatId: E.boatId };
       assert.deepEqual([(await post(at + 'start', f)).status, (await post(at + 'start', f)).status], [502, 502]);
+      assert.equal((await post(at + 'start', f)).reason, 'code: 422, message: 422');
       await call('PUT', base + '/people/phone-fail', { token: E.token, body: { name: 'Fail', mobile: '7805555', job: 'crew', boatId: E.boatId } });
       await setSettings(E, s => { s.staffUsers.push({ id: 'old2', name: 'Two', pin: '8765' }); });
       await q('UPDATE organizations SET is_pro = false, plan_limits_enabled = true WHERE id = $1', [E.organizationId]);

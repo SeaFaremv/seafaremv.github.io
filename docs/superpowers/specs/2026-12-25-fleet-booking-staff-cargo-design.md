@@ -224,7 +224,7 @@ The live map, which needs location from each boat, is considered after step 5.
 - One person can book several seats under one name. The other seats stay closed
   in the form; opening one adds that passenger's own details.
 - Staff sign in with the mobile number the owner added. The first time a code
-  goes to that number (MsgOwl: MSGOWL_ACCESS_KEY, and MSGOWL_SENDER_ID once a
-  sender name is approved) and they choose a PIN; then number and PIN. They
+  goes to that number (MsgOwl: MSGOWL_ACCESS_KEY, and optionally MSGOWL_SENDER_ID, a
+  sender name MsgOwl approved) and they choose a PIN; then number and PIN. They
   always come in on the boat they are assigned to. One minute between codes,
   five an hour. PINs given by an owner before this keep working.

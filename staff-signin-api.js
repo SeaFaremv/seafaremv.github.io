@@ -97,7 +97,7 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
         console.error('staff code not sent', e.message);
         // They may ask again at once, and it doesn't count.
         await sql`UPDATE staff_codes SET code_hash = '', sends = sends - 1, sent_at = now() - make_interval(secs => ${WAIT_SECONDS}) WHERE person_id = ${w.p.id} AND code_hash = ${hash}`;
-        return no(res, 502, 'The code could not be sent. Try again in a moment.');
+        return res.status(502).json({ ok:false, error: 'The code could not be sent. Try again in a moment.', reason: e.reason });
       }
       res.json({ ok:true, next: 'code', waitSeconds: WAIT_SECONDS });
     }));
