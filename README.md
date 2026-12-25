@@ -9,6 +9,9 @@ shipments, and settings, all sharing one API + database.
 ```
 index.html          <- the whole front-end app (deploy via GitHub Pages)
 server.js            <- the API layer (Express + Neon serverless driver)
+auth.js               <- sign-in sessions and who may use which address
+access.js              <- what each role may see and change (no database)
+test/                   <- checks for the API
 package.json          <- dependencies for the API
 neon-schema.sql        <- run once against your new Neon database
 env.example              <- copy to .env and fill in real values
@@ -31,8 +34,8 @@ everything else about the app the same.
 2. Create a new project. Note the region -- pick one close to where your API
    server (Render, etc.) will run, to keep latency low.
 3. Open the **SQL Editor** for the new project and paste in the entire
-   contents of `neon-schema.sql`, then run it. This creates five tables:
-   `organizations`, `boats`, `app_data`, `pin_resets`, `boat_requests`.
+   contents of `neon-schema.sql`, then run it. The server adds what sign-in
+   needs by itself the first time it starts.
 4. Go to **Connection Details** and copy the connection string (the pooled
    one, if Neon shows both a pooled and direct option). This is your new
    `DATABASE_URL`.
@@ -42,20 +45,19 @@ If you're keeping your existing Render service and just swapping databases:
 1. Go to your service on [Render](https://dashboard.render.com) -> **Environment**.
 2. Update `DATABASE_URL` to the new Neon connection string from step 1.
 3. Save -- Render will automatically redeploy with the new value.
-4. While you're there, upload the latest `server.js` and `package.json`
+4. While you're there, upload the latest `server.js`, `auth.js`, `access.js` and `package.json`
    (replace the files in your GitHub repo that Render deploys from, then
    push).
 
 If you're setting up a **new** Render service too:
-1. Push `server.js`, `package.json`, and `neon-schema.sql` to a GitHub repo.
+1. Push `server.js`, `auth.js`, `access.js`, `package.json`, and `neon-schema.sql` to a GitHub repo.
 2. On Render, **New -> Web Service**, connect that repo.
 3. Build command: `npm install`. Start command: `npm start`.
 4. Under **Environment**, add every variable from `env.example` that applies
    to you (see the comments in that file for what each one does and which
    are optional). At minimum you need `DATABASE_URL` and `APP_URL`;
    `ADMIN_USERNAME`/`ADMIN_PASSWORD` if you want the Super Admin dashboard;
-   the Gmail/Twilio ones only if you want automatic PIN-reset delivery
-   (the reset link still works without them, just isn't auto-sent).
+   the Gmail/Twilio ones only if you want sign-up codes sent by email or SMS.
 5. Deploy. Note the service's public URL (e.g.
    `https://your-service.onrender.com`) -- you need it for step 3.
 
@@ -107,22 +109,38 @@ simpler -- every organization just signs up again through the app's normal
 
 ## Using the app
 
-- **Owner** signs in at `#org` with the boat name (used as username) and
-  passkey chosen at signup.
+- **Owner** signs in at `#org` with the mobile number and PIN chosen at
+  signup. Sign-up starts with "What do you own?": cargo boats, speedboats
+  (coming soon) or both.
 - **Boat Staff / Manager** sign in with a PIN set by the Owner under
   Settings > Staff Management.
-- **Sender / Receiver** open the app with no hash (or the boat's specific
-  link) -- no login needed, just "I'm Sending" / "I'm Receiving".
+- **Sender / Receiver** open the boat's own link or QR code (`#c/<boat>`) --
+  no login needed to send cargo or follow it.
 - **Super Admin** (you) signs in at `#admin` with `ADMIN_USERNAME`/
   `ADMIN_PASSWORD` to manage every organization and boat.
 
 ## Notes
 
-- PINs and passkeys are a light gate, not full security -- see the low-auth
-  model described inline in `server.js`. Don't rely on this for
-  highly-sensitive data.
+- Signing in gives the phone a session. Every request carries it, and the
+  server checks the role and the boat each time. A session ends on log out,
+  after 60 quiet days, when a PIN or password changes, or when the person is
+  removed. Too many wrong PINs lead to a wait.
+- Staff receive only what they need to load, deliver and collect. Customers
+  receive the boat's name, contacts and open trip, and only the cargo that
+  matches the tracking code or mobile number they type.
+- The page and the API must be updated together. After this update everyone
+  signs in once more with the same PIN.
 - All roles for a given boat share the same live data, refreshed via polling
   every 8-45 seconds depending on connection quality.
 - Shipment photos are compressed client-side before upload and excluded
   from routine polling (only fetched in full when actually needed) to keep
   data transfer well within Neon's free-tier quota.
+
+## Checks
+
+`npm install`, then `npm test`. The role rules run anywhere. The API checks
+need an empty Postgres database on your own computer, which they wipe:
+
+```
+TEST_DATABASE_URL=postgres://user:password@127.0.0.1/sftest npm test
+```

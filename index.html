@@ -1974,17 +1974,14 @@ const DEFAULT_RATES = [
   {id:'item-bandhu-foshi', name:"Bandhu Foshi (box)", price:10},
   {id:'item-baspar-fathi', name:"Baspar Fathi (pcs)", price:10},
 ];
-const DEFAULT_SETTINGS = {qrUrl:'', ownerPin:'1234', staffPin:'0000', ownerEmail:'', ownerPhone:'', staffUsers:[], pendingStaff:[], managerUsers:[], tripDefaults:{boatContacts:'',trackingLink:'',viberLink:''}, bankAccountName:'', bankAccountNumber:'', routes:[], language:'en', darkTheme:false};
+const DEFAULT_SETTINGS = {qrUrl:'', ownerEmail:'', ownerPhone:'', staffUsers:[], pendingStaff:[], managerUsers:[], tripDefaults:{boatContacts:'',trackingLink:'',viberLink:''}, bankAccountName:'', bankAccountNumber:'', routes:[], language:'en', darkTheme:false};
 const INTERNAL_HASH = 'staff';
 const OWNER_HASH = 'owner';
 const MANAGER_HASH = 'manager';
 
 /* ---------------- API layer (Neon-backed, via your own serverless endpoint) ----------------
    EDIT THIS to your deployed API's base URL, e.g. "https://cargo-api.yourname.workers.dev"
-   The API must implement:
-     GET  /api/data/:key   -> { value: <any JSON> }   (404 or {value:null} if missing)
-     PUT  /api/data/:key   body {value: <any JSON>}   -> upserts the row
-   See neon-schema.sql and api-example/server.js for a ready-made reference implementation. */
+   See server.js for the addresses this page uses. */
 const API_BASE = 'https://seafare.onrender.com';
 
 // Phase 3: every shipments/rates/trips/settings read & write in this app
@@ -1993,152 +1990,142 @@ const API_BASE = 'https://seafare.onrender.com';
 // functions to a boat_id is enough to make the entire existing app
 // boat-private without touching any of the dozens of screens that call them.
 //
-// !! REPLACE THIS after completing phase3-migration.sql Steps 1-2 !!
-// This is the boat_id for GreenLine Cargo's migrated account.
-// !! This is the default fallback (GreenLine Cargo's migrated boat), used
-// when no boat is specified in the URL or session -- keeps old bookmarked
-// #owner/#staff links working exactly as before. Owners of OTHER boats are
-// routed in via #owner/<boatId> or #staff/<boatId> (see handleHash), which
-// overrides this at runtime.
-let CURRENT_BOAT_ID = '0385fa720a791a89';
+// Which boat is open. Links (#staff/<boatId>, #c/<boatId>...) and saved
+// sessions set it; see handleHash and init.
+let CURRENT_BOAT_ID = null;
 
 function sleepMs(ms){ return new Promise(resolve => setTimeout(resolve, ms)); }
 
-// Render's free tier puts the backend to sleep after inactivity -- the
-// first request after that can take 30-50+ seconds to wake it up. A single
-// short timeout treated that exactly like "the server has no data", which
-// silently showed empty dashboards/trips instead of what was actually
-// happening (the server was still waking up). Retrying with a real per-
-// attempt timeout gives a cold start a genuine chance to finish, while
-// still eventually giving up rather than hanging forever on a truly dead
-// connection.
+// Who this page is asking as right now, and the session it sends along.
+// Customers and signed-out screens have none and use /api/public/ instead.
+const _tokens = {}; // role -> session, for this visit (also saved, see saveSession)
+function authRole(){
+  if(state.entryMode === 'admin') return 'admin';
+  if(state.entryMode === 'org') return 'owner';
+  if(state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role)) return state.role;
+  return null;
+}
+function authToken(){ return _tokens[authRole()] || null; }
+async function api(path, opts){
+  const o = opts || {};
+  const role = authRole(), token = authToken();
+  const headers = {};
+  if(o.body !== undefined) headers['Content-Type'] = 'application/json';
+  if(token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE}${path}`, { method: o.method || 'GET', headers, signal: o.signal, body: o.body !== undefined ? JSON.stringify(o.body) : undefined });
+  if(token && (res.status === 401 || res.status === 403)){
+    const info = await res.clone().json().catch(() => ({}));
+    if(info.signedOut && _tokens[role] === token) onSignedOut(role);
+    else if(info.suspended && role !== 'admin') onSuspended(info);
+    else if(res.status === 403 && role === 'owner' && state.entryMode === 'internal' && !o.method) goToMyBoats(); // not one of their boats
+  }
+  return res;
+}
+function requestError(res, data){
+  return Object.assign(new Error((data && data.error) || `HTTP ${res.status}`), { status: res.status });
+}
+// The host puts the server to sleep when it's quiet, and waking it takes
+// 30-50 seconds -- so every request gets a real timeout and more tries. An
+// answer that says "no" (4xx) is final and is never retried.
+async function withRetries(ask, opts){
+  const timeoutMs = (opts && opts.timeoutMs) || 20000;
+  const retries = (opts && opts.retries != null) ? opts.retries : 2;
+  for(let attempt = 0; ; attempt++){
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try{
+      const res = await ask(controller.signal);
+      const data = await res.json().catch(() => null);
+      if(res.ok && data) return data;
+      throw requestError(res, data);
+    }catch(e){
+      if(attempt >= retries || (e.status >= 400 && e.status < 500)) throw e;
+      await sleepMs(1500);
+    }finally{ clearTimeout(timer); }
+  }
+}
+// One of the open boat's records, with the version the server gave it.
+// Throws when it can't be loaded: "couldn't load" and "nothing saved yet"
+// must never look the same to code that is about to save.
+async function loadDoc(key, opts){
+  const data = await withRetries(signal => api(`/api/data/${CURRENT_BOAT_ID}/${key}`, { signal }), opts);
+  return { value: data.value === undefined ? null : data.value, version: data.version === undefined ? null : data.version };
+}
 async function apiGet(key, fallback, opts){
-  const timeoutMs = (opts && opts.timeoutMs) || 20000;
-  const retries = (opts && opts.retries != null) ? opts.retries : 2;
-  let lastError = null;
-  for(let attempt = 0; attempt <= retries; attempt++){
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try{
-      const res = await fetch(`${API_BASE}/api/data/${CURRENT_BOAT_ID}/${key}`, { signal: controller.signal });
-      clearTimeout(timer);
-      if(!res.ok){ lastError = new Error(`HTTP ${res.status}`); if(attempt < retries){ await sleepMs(1500); continue; } return fallback; }
-      const data = await res.json();
-      return (data && data.value !== undefined && data.value !== null) ? data.value : fallback;
-    }catch(e){
-      clearTimeout(timer);
-      lastError = e;
-      if(attempt < retries){ await sleepMs(1500); continue; }
-    }
+  try{
+    const { value } = await loadDoc(key, opts);
+    return value === null ? fallback : value;
+  }catch(e){
+    console.error('apiGet failed for', key, e);
+    return fallback;
   }
-  console.error('apiGet failed for', key, 'after', retries + 1, 'attempts:', lastError);
-  return fallback;
 }
-// Same reliability gap as apiGet had -- writes had no timeout at all, so a
-// save could hang indefinitely on a slow connection or a sleeping Render
-// instance, leaving buttons stuck on "Saving..." with no way to know if it
-// actually went through. This is a full-document PUT, so it's safe to
-// retry as many times as needed -- retrying just re-sends the same value.
+// Passing the version means "only if nobody saved since I loaded this"
+// (the server answers 409 otherwise). saveId lets the server recognise a
+// retry of a save that already worked.
 async function apiSet(key, value, opts){
-  const timeoutMs = (opts && opts.timeoutMs) || 20000;
-  const retries = (opts && opts.retries != null) ? opts.retries : 2;
-  let lastError = null;
-  for(let attempt = 0; attempt <= retries; attempt++){
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try{
-      const res = await fetch(`${API_BASE}/api/data/${CURRENT_BOAT_ID}/${key}`, {
-        method: 'PUT',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({ value }),
-        signal: controller.signal
-      });
-      clearTimeout(timer);
-      if(!res.ok){
-        const err = await res.json().catch(() => ({}));
-        lastError = new Error(err.error || `Save failed (HTTP ${res.status})`);
-        if(attempt < retries){ await sleepMs(1500); continue; }
-        throw lastError;
-      }
-      return;
-    }catch(e){
-      clearTimeout(timer);
-      lastError = e;
-      if(attempt < retries){ await sleepMs(1500); continue; }
-      throw lastError;
-    }
-  }
-}
-
-// Used by the new #org starter dashboard, which manages a boat chosen at
-// login/runtime rather than the fixed CURRENT_BOAT_ID above.
-async function orgApiGet(boatId, key, fallback){
-  try{
-    const res = await fetch(`${API_BASE}/api/data/${boatId}/${key}`);
-    if(!res.ok) return fallback;
-    const data = await res.json();
-    return (data && data.value !== undefined && data.value !== null) ? data.value : fallback;
-  }catch(e){ console.error('orgApiGet failed for', key, e); return fallback; }
-}
-async function orgApiSet(boatId, key, value){
-  try{
-    await fetch(`${API_BASE}/api/data/${boatId}/${key}`, {
-      method: 'PUT',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({ value })
-    });
-  }catch(e){ console.error('orgApiSet failed for', key, e); }
+  const saveId = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  await withRetries(signal => api(`/api/data/${CURRENT_BOAT_ID}/${key}`, { method: 'PUT', signal, body: { value, version: opts && opts.version, saveId } }), opts);
 }
 
 async function loadShipments(){ return await apiGet('shipments', []); }
 // Lighter-weight version for routine polling only -- strips each
 // shipment's embedded photo at the database query level (see server.js),
 // so a routine "did anything change" check doesn't repeatedly
-// re-transfer every photo ever taken, which is what was driving up data
-// transfer against Neon's quota. NEVER use this for anything that saves
-// data back (withFreshShipments, the initial full load, etc.) -- doing
-// so would silently wipe every photo from the database on the next save.
-async function loadShipmentsLite(){ return await apiGet('shipments?photos=exclude', []); }
-async function saveShipments(list){ await apiSet('shipments', list); }
+// re-transfer every photo ever taken. NEVER use this for anything that
+// saves data back -- it would wipe every photo on the next save.
+// null means it couldn't be loaded.
+async function loadShipmentsLite(){ return await apiGet('shipments?photos=exclude', null); }
 async function loadRates(){ return await apiGet('rates', DEFAULT_RATES.slice()); }
-async function saveRates(list){ await apiSet('rates', list); }
 async function loadTrips(){ return await apiGet('trips', []); }
-async function saveTrips(list){ await apiSet('trips', list); }
-async function loadSettings(){
-  const s = await apiGet('settings', {});
-  return Object.assign({}, DEFAULT_SETTINGS, s);
-}
-async function saveSettings(s){ await apiSet('settings', s); }
+async function loadSettings(){ return Object.assign({}, DEFAULT_SETTINGS, await apiGet('settings', {})); }
 
-// Always re-fetch the current settings from the database right before changing
-// them, so a stale in-memory copy (e.g. an old tab, or a page left open) can
-// never overwrite changes someone else made in the meantime.
-async function withFreshSettings(mutate){
-  const fresh = await loadSettings();
-  await mutate(fresh);
-  await saveSettings(fresh);
-  state.settings = fresh;
-  return fresh;
+// Every change loads the record fresh, changes it and saves it back. If
+// another phone saved in between, it starts again from the newer copy, so
+// two people working at once never undo each other. `mutate` can therefore
+// run more than once.
+async function saveFresh(key, prepare, mutate){
+  for(let attempt = 0; ; attempt++){
+    const { value, version } = await loadDoc(key);
+    const fresh = prepare(value);
+    await mutate(fresh);
+    try{ await apiSet(key, fresh, { version }); return fresh; }
+    catch(e){
+      if(e.status !== 409 || attempt >= 5) throw e;
+      await sleepMs(100 + Math.random() * 400);
+    }
+  }
 }
-// Same fix as withFreshSettings, applied to shipments: re-fetch the live list
-// right before every change instead of trusting whatever's sitting in local
-// memory. Without this, two quick actions (e.g. adding a photo to one
-// shipment right after another) can race with each other or with the
-// 5-second background poll, and whichever save lands last silently wipes out
-// the other's change.
+async function withFreshSettings(mutate){
+  return state.settings = await saveFresh('settings', v => Object.assign({}, DEFAULT_SETTINGS, v), mutate);
+}
+async function withFreshRates(mutate){
+  return state.rates = await saveFresh('rates', v => v || DEFAULT_RATES.map(r => Object.assign({}, r)), mutate);
+}
 async function withFreshShipments(mutate){
-  const fresh = await loadShipments();
-  mutate(fresh);
-  await saveShipments(fresh);
-  state.shipments = fresh;
-  return fresh;
+  return state.shipments = await saveFresh('shipments', v => v || [], mutate);
 }
 async function withFreshTrips(mutate){
-  const fresh = await loadTrips();
-  mutate(fresh);
-  await saveTrips(fresh);
-  state.trips = fresh;
-  return fresh;
+  return state.trips = await saveFresh('trips', v => v || [], mutate);
+}
+// What a customer's page (or a sign-in screen) may know about the boat.
+async function loadPublicBoat(){
+  state.shipments = []; state.trips = []; state.settings = Object.assign({}, DEFAULT_SETTINGS);
+  state.loadFailed = false; state.unknownBoat = false;
+  const id = CURRENT_BOAT_ID;
+  try{
+    const boat = await withRetries(signal => fetch(`${API_BASE}/api/public/boats/${encodeURIComponent(id)}`, { signal }).then(async res => {
+      if(res.status === 403){ const info = await res.clone().json().catch(() => ({})); if(info.suspended) state.suspended = info; }
+      return res;
+    }));
+    _boatNameCache[id] = boat.name;
+    state.trips = boat.trip ? [boat.trip] : [];
+    Object.assign(state.settings, { tripDefaults: boat.contacts, language: boat.language, darkTheme: boat.darkTheme });
+  }catch(e){
+    console.error('loadPublicBoat failed', e);
+    state.unknownBoat = e.status === 404 && e.message !== 'HTTP 404'; // our own answer, not a server without this address
+    state.loadFailed = !state.unknownBoat && !state.suspended;
+  }
 }
 
 /* ---------------- Google Sheets trip logging ---------------- */
@@ -2150,10 +2137,7 @@ function tripSheetTitle(trip){
 }
 async function createGoogleSheetForTrip(trip){
   try{
-    const res = await fetch(`${API_BASE}/api/google/sheets/create`, {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ boatId: CURRENT_BOAT_ID, title: tripSheetTitle(trip) })
-    });
+    const res = await api('/api/google/sheets/create', { method:'POST', body: { boatId: CURRENT_BOAT_ID, title: tripSheetTitle(trip) } });
     const data = await res.json().catch(() => ({}));
     if(data.ok && data.sheetId){
       await withFreshTrips(list => {
@@ -2168,18 +2152,12 @@ function syncShipmentToSheet(shipment){
   if(!shipment || !shipment.tripId) return;
   const trip = (state.trips||[]).find(t => t.id === shipment.tripId);
   if(!trip || !trip.googleSheetId) return;
-  fetch(`${API_BASE}/api/google/sheets/sync-row`, {
-    method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ boatId: CURRENT_BOAT_ID, sheetId: trip.googleSheetId, shipment })
-  }).catch(e => console.error('syncShipmentToSheet failed', e));
+  api('/api/google/sheets/sync-row', { method:'POST', body: { boatId: CURRENT_BOAT_ID, sheetId: trip.googleSheetId, shipment } }).catch(e => console.error('syncShipmentToSheet failed', e));
 }
 async function finalizeGoogleSheetForTrip(trip){
   if(!trip || !trip.googleSheetId) return;
   try{
-    await fetch(`${API_BASE}/api/google/sheets/finalize`, {
-      method:'POST', headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({ boatId: CURRENT_BOAT_ID, sheetId: trip.googleSheetId, tripTitle: tripSheetTitle(trip) })
-    });
+    await api('/api/google/sheets/finalize', { method:'POST', body: { boatId: CURRENT_BOAT_ID, sheetId: trip.googleSheetId, tripTitle: tripSheetTitle(trip) } });
   }catch(e){ console.error('finalizeGoogleSheetForTrip failed', e); }
 }
 
@@ -2905,6 +2883,36 @@ const TR = {
   "Send cargo, follow it, or run your boat.": "މުދާ ފޮނުވާ، ޓްރެކްކުރޭ، ނުވަތަ ދޯނި ހިންގާ.",
   "Send or find cargo": "މުދާ ފޮނުވާ ނުވަތަ ހޯދާ",
   "Scan the QR code on the boat": "ދޯނީގެ ކިޔުއާރް ކޯޑު ސްކޭންކުރޭ",
+  "Too many wrong tries. Try again in {n} min.": "ގިނަ ފަހަރު ކުށްވެއްޖެ. {n} މިނެޓް ފަހުން އަލުން މަސައްކަތްކުރައްވާ.",
+  "The app is being updated. Try again in a few minutes.": "އެޕް އަޕްޑޭޓްކުރަނީ. ކުޑައިރުކޮޅަކުން އަލުން މަސައްކަތްކުރައްވާ.",
+  "Please sign in again.": "އަލުން ސައިން އިން ވެވަޑައިގަންނަވާ.",
+  "Only the boat owner can upgrade. Ask them to do it from their phone.": "އަޕްގްރޭޑް ކުރެވޭނީ ދޯނީގެ ވެރިޔާއަށް އެކަނި. އެމީހެއްގެ ފޯނުން ހެއްދެވުމަށް އެދިވަޑައިގަންނަވާ.",
+  "Searching…": "ހޯދަނީ…",
+  "Type the whole tracking code or the whole mobile number.": "މުޅި ޓްރެކިންގ ކޯޑު ނުވަތަ މުޅި މޯބައިލް ނަންބަރު ޖައްސަވާ.",
+  "Could not load. Check your connection and try again.": "ލޯޑެއް ނުކުރެވުނު. އިންޓަނެޓް ޗެކްކުރައްވާފައި އަލުން މަސައްކަތްކުރައްވާ.",
+  "Try again": "އަލުން މަސައްކަތްކުރޭ",
+  "What do you own?": "އަމިއްލަކުރައްވަނީ ކޮންކަހަލަ އުޅަނދެއް؟",
+  "We set the app up for your boats.": "އެޕް ތައްޔާރުކޮށްދޭނީ ތިޔަބޭފުޅާގެ އުޅަނދުތަކަށް ގުޅޭގޮތަށް.",
+  "Speedboats": "ސްޕީޑްބޯޓު",
+  "Passengers, seats and tickets": "ފަސިންޖަރުން، ސީޓު އަދި ޓިކެޓު",
+  "Cargo boats": "މުދާ އުފުލާ ދޯނި",
+  "Cargo, loading and delivery": "މުދާ، ބަރުކުރުން އަދި ޑެލިވަރީ",
+  "Both": "ދެބާވަތް",
+  "Speedboats and cargo boats": "ސްޕީޑްބޯޓާއި މުދާ އުފުލާ ދޯނި",
+  "Speedboats are coming soon": "ސްޕީޑްބޯޓު ހިދުމަތް އަންނަނީ",
+  "Seats, bookings and tickets are being built now. Leave your number and we will tell you when it opens.": "ސީޓު، ބުކިންގ އަދި ޓިކެޓުގެ މަސައްކަތް ދަނީ. ނަންބަރު ދެއްވާ، ހުޅުވުމުން އަންގާނަން.",
+  "Tell me when it opens": "ހުޅުވުމުން އަންގަވާ",
+  "Thank you": "ޝުކުރިއްޔާ",
+  "We will contact you when speedboat booking opens.": "ސްޕީޑްބޯޓު ބުކިންގ ހުޅުވުމުން ގުޅާނަން.",
+  "What kind of boat is your first one?": "ފުރަތަމަ އުޅަނދަކީ ކޮންކަހަލަ އުޅަނދެއް؟",
+  "Cargo boat": "މުދާ އުފުލާ ދޯނި",
+  "Speedboat (coming soon)": "ސްޕީޑްބޯޓު (އަންނަނީ)",
+  "Someone else just saved a change. Try again.": "އެހެން މީހަކު މިހާރު ބަދަލެއް ގެނެއްޖެ. އަލުން މަސައްކަތްކުރައްވާ.",
+  "This boat has been suspended.": "މި ދޯނި ވަގުތީގޮތުން ހުއްޓުވާފައި.",
+  "Too many requests. Try again in a few minutes.": "ގިނަ ފަހަރު އެދިއްޖެ. ކުޑައިރުކޮޅަކުން އަލުން މަސައްކަތްކުރައްވާ.",
+  "Enter a 7-digit mobile number that starts with 7 or 9.": "7 ނުވަތަ 9 އިން ފެށޭ 7 ޑިޖިޓުގެ މޯބައިލް ނަންބަރެއް ޖައްސަވާ.",
+  "This boat has too many requests waiting. Ask the owner to look at them first.": "މި ދޯންޏަށް ގިނަ އެދުންތަކެއް މަޑުކޮށްގެން އެބަހުރި. ފުރަތަމަ އެއަށް ބެއްލެވުމަށް ވެރިޔާއަށް ދަންނަވާ.",
+  "Incorrect password.": "ޕާސްވޯޑު ނުބައި.",
   "Boat owners": "ދޯނީގެ ވެރިން",
   "Open your boat": "ތިޔަބޭފުޅާގެ ދޯނި ހުޅުވާ",
   "Register a boat": "ދޯންޏެއް ރަޖިސްޓްރީކުރޭ",
@@ -2947,9 +2955,8 @@ function applyTheme(){
 function setDarkTheme(on){
   state.darkTheme = !!on;
   applyTheme();
-  if(INTERNAL_ROLES.includes(state.role)){
-    withFreshSettings(s => { s.darkTheme = state.darkTheme; }).catch(e => console.error('Could not save theme preference', e));
-  }
+  if(authRole() === 'owner') withFreshSettings(s => { s.darkTheme = state.darkTheme; }).catch(e => console.error('Could not save theme preference', e));
+  else savePhonePref('dark', state.darkTheme);
 }
 // Bare line-icon moon/sun -- no fill, no circle/backdrop behind either one,
 // just the stroke, per how the header toggle button itself is styled
@@ -3235,7 +3242,8 @@ function openAdminMenu(btn){
   menu.querySelector('[data-admin-menu-action="logout"]').addEventListener('mousedown', (e) => {
     e.preventDefault();
     closeAdminMenu();
-    state.adminAuthed = false; state.adminUsername=''; state.adminPasskey=''; state.adminOrgs=null; state.adminRequests=null; state.adminOrgDetailId=null; state.adminBlockedNumbers=null; state.adminPushSubscribed=null;
+    signOut('admin');
+    state.adminAuthed = false; state.adminUsername=''; state.adminOrgs=null; state.adminRequests=null; state.adminOrgDetailId=null; state.adminBlockedNumbers=null; state.adminPushSubscribed=null;
     clearAdminSession();
     stopAdminNotificationPolling();
     renderAdmin();
@@ -3297,13 +3305,11 @@ function setLang(lang){
   applyLangDirection();
   applyStaticTranslations();
   handleHash();
-  // Persist to this boat's own settings so it's the boat/account that
-  // remembers Dhivehi, not the device -- a logout resets the display to
-  // English (see logoutInternal), and the next login re-reads this same
-  // value via refreshData().
-  if(INTERNAL_ROLES.includes(state.role)){
-    withFreshSettings(s => { s.language = state.lang; }).catch(e => console.error('Could not save language preference', e));
-  }
+  // The owner's choice is saved on the boat: customers and new staff see it.
+  // Staff and managers change it for their own phone only. A logout resets
+  // the display to English (see logoutInternal); refreshData() reads it back.
+  if(authRole() === 'owner') withFreshSettings(s => { s.language = state.lang; }).catch(e => console.error('Could not save language preference', e));
+  else savePhonePref('lang', state.lang);
 }
 function isFirstDaySinceSignup(){
   const createdAt = state.settings && state.settings.boatCreatedAt;
@@ -3416,9 +3422,19 @@ function lastActivityTime(s){
 // Used to auto-fill the receiver fields from whoever this sender last sent
 // cargo to -- looked up by mobile number (the reliable unique identifier),
 // most recent shipment first.
+// Staff look through the boat's cargo; a customer only through what was
+// sent from this phone.
+const MY_RECEIVERS_KEY = 'cfl_my_receivers_v1';
+function myReceivers(){ try{ return JSON.parse(localStorage.getItem(MY_RECEIVERS_KEY)) || []; }catch(e){ return []; } }
+function rememberReceiver(s){
+  const list = [{ mobile: s.mobile, island: s.island, receiverName: s.receiverName, receiverMobile: s.receiverMobile, createdAt: new Date().toISOString() }]
+    .concat(myReceivers().filter(r => !(r.mobile === s.mobile && r.island === s.island && r.receiverMobile === s.receiverMobile)));
+  try{ localStorage.setItem(MY_RECEIVERS_KEY, JSON.stringify(list.slice(0, 40))); }catch(e){}
+}
+function pastCargo(){ return state.entryMode === 'customer' ? myReceivers() : (state.shipments || []); }
 function findLatestShipmentBySenderMobile(mobile, island){
   if(!mobile) return null;
-  let matches = (state.shipments||[]).filter(s => s.mobile === mobile && s.receiverName);
+  let matches = pastCargo().filter(s => s.mobile === mobile && s.receiverName);
   if(island) matches = matches.filter(s => s.island === island);
   if(!matches.length) return null;
   return matches.sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt))[0];
@@ -3452,7 +3468,7 @@ function runReceiverAutofillForIsland(senderMobileId, islandSelectId, islandOthe
 function getSenderReceiverHistory(mobile){
   if(!mobile) return [];
   const seen = new Map();
-  (state.shipments||[]).filter(s => s.mobile === mobile && s.receiverName)
+  pastCargo().filter(s => s.mobile === mobile && s.receiverName)
     .sort((a,b) => new Date(b.createdAt) - new Date(a.createdAt))
     .forEach(s => {
       const key = (s.receiverMobile || '') + '|' + s.receiverName;
@@ -3593,25 +3609,78 @@ const SESSION_KEYS = { owner: 'cfl_session_owner_v1', staff: 'cfl_session_staff_
 // role (e.g. #dashboard, #settings) -- direct role links/hashes never
 // consult this, they always check their own role's session only.
 const LAST_ACTIVE_ROLE_KEY = 'cfl_last_active_role_v1';
-function saveSession(gateRole, role, staffName, boatId){
-  const key = SESSION_KEYS[gateRole] || SESSION_KEYS[role];
-  if(!key) return;
+// boatId null means signed in as an owner with no boat open (My boats).
+function saveSession(role, staffName, boatId, token){
+  if(token) _tokens[role] = token;
   try{
-    localStorage.setItem(key, JSON.stringify({ gateRole, role, staffName, boatId: boatId || CURRENT_BOAT_ID }));
-    localStorage.setItem(LAST_ACTIVE_ROLE_KEY, gateRole || role);
+    localStorage.setItem(SESSION_KEYS[role], JSON.stringify({ role, staffName, boatId, token: _tokens[role] }));
+    localStorage.setItem(LAST_ACTIVE_ROLE_KEY, role);
   }catch(e){ /* localStorage unavailable (private mode etc) -- session just won't persist */ }
 }
 // forRole is required -- there is no "just give me whatever's saved"
 // lookup anymore, since that's exactly the cross-role bleed this was
 // changed to prevent. Pass the specific role the current hash implies.
 function loadSession(forRole){
-  const key = SESSION_KEYS[forRole];
-  if(!key) return null;
-  try{
-    const raw = localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : null;
-  }catch(e){ return null; }
+  const saved = readSavedSession(forRole);
+  return saved && saved.token ? saved : null;
 }
+function readSavedSession(role){
+  try{ return JSON.parse(localStorage.getItem(SESSION_KEYS[role])) || null; }catch(e){ return null; }
+}
+// Picks a saved sign-in back up. A manager or staff session belongs to one
+// boat; an owner's works for any of their boats.
+function resumeSession(role, boatId){
+  const saved = loadSession(role);
+  if(!saved || (role !== 'owner' && boatId && saved.boatId !== boatId)) return false;
+  _tokens[role] = saved.token;
+  state.gateRole = role;
+  CURRENT_BOAT_ID = boatId || saved.boatId || null;
+  if(role === 'owner'){ state.orgAuthed = true; }
+  if(CURRENT_BOAT_ID) resumeSessionState(role, saved.staffName || null);
+  else { state.entryMode = 'org'; state.role = null; }
+  return true;
+}
+function gateHash(role, boatId){ return role === 'owner' ? 'org' : `${role === 'manager' ? MANAGER_HASH : INTERNAL_HASH}/${boatId}`; }
+// The server says this session is over (signed out elsewhere, new PIN,
+// removed, or 60 quiet days). Starting the page again also clears
+// everything that was loaded with it.
+const NOTICE_KEY = 'cfl_notice_v1';
+function onSignedOut(role){
+  delete _tokens[role];
+  if(role === 'admin'){
+    state.adminAuthed = false; clearAdminSession(); stopAdminNotificationPolling();
+    state.adminError = 'Session expired. Log in again.';
+    renderAdmin();
+    return;
+  }
+  clearSession(role);
+  try{ sessionStorage.setItem(NOTICE_KEY, '1'); }catch(e){}
+  history.replaceState(null, '', '#' + gateHash(role, CURRENT_BOAT_ID));
+  location.reload();
+}
+function onSuspended(info){
+  if(state.suspended) return;
+  state.suspended = info;
+  if(state.entryMode === 'org') renderOrgArea(); else render();
+}
+// Signs this phone out, on the server as well.
+function signOut(role){
+  const token = _tokens[role];
+  if(token) fetch(`${API_BASE}/api/logout`, { method:'POST', keepalive:true, headers:{ Authorization:`Bearer ${token}` } }).catch(e => console.error('sign-out failed', e));
+  delete _tokens[role];
+  if(role === 'admin'){ clearAdminSession(); return; }
+  clearSession(role);
+  Object.assign(state, { shipments: [], trips: [], rates: [], settings: Object.assign({}, DEFAULT_SETTINGS), orgAuthed: false, orgData: null, orgBoats: null });
+  _loadedFor = null;
+}
+function signInError(data){
+  if(data.ok) return t('The app is being updated. Try again in a few minutes.'); // right PIN, but the server is older than this page
+  if(data.waitSeconds) return tf('Too many wrong tries. Try again in {n} min.', { n: Math.ceil(data.waitSeconds / 60) });
+  return t(data.error || 'Incorrect PIN. Try again.');
+}
+const PHONE_PREF_KEY = 'cfl_phone_prefs_v1';
+function phonePrefs(){ try{ return JSON.parse(localStorage.getItem(PHONE_PREF_KEY)) || {}; }catch(e){ return {}; } }
+function savePhonePref(name, value){ try{ localStorage.setItem(PHONE_PREF_KEY, JSON.stringify(Object.assign(phonePrefs(), { [name]: value }))); }catch(e){} }
 function loadLastActiveRole(){
   try{ return localStorage.getItem(LAST_ACTIVE_ROLE_KEY); }catch(e){ return null; }
 }
@@ -3627,15 +3696,18 @@ function clearSession(forRole){
 }
 
 const ADMIN_SESSION_KEY = 'cfl_admin_session_v1';
-function saveAdminSession(username, passkey){
-  try{ localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ username, passkey })); }
+function saveAdminSession(token){
+  _tokens.admin = token;
+  try{ localStorage.setItem(ADMIN_SESSION_KEY, JSON.stringify({ token })); }
   catch(e){ /* localStorage unavailable -- session just won't persist */ }
 }
 function loadAdminSession(){
   try{
-    const raw = localStorage.getItem(ADMIN_SESSION_KEY);
-    return raw ? JSON.parse(raw) : null;
-  }catch(e){ return null; }
+    const saved = JSON.parse(localStorage.getItem(ADMIN_SESSION_KEY));
+    if(saved && saved.token) return saved;
+    localStorage.removeItem(ADMIN_SESSION_KEY); // older versions kept a password here
+  }catch(e){}
+  return null;
 }
 function clearAdminSession(){
   try{ localStorage.removeItem(ADMIN_SESSION_KEY); }catch(e){}
@@ -4048,7 +4120,6 @@ let state = {
   entryMode: 'customer', // 'customer' | 'internal' | 'admin'
   adminAuthed: false,
   adminUsername: '',
-  adminPasskey: '',
   adminError: '',
   adminTab: 'organizations',
   adminSearchQuery: '',
@@ -4067,7 +4138,6 @@ let state = {
   orgAuthed: false,
   orgData: null,
   orgBoats: null,
-  orgPasskey: '',
   orgError: '',
   orgBusy: false,
   orgSignupTotpSecret: null,
@@ -4088,14 +4158,11 @@ let state = {
   gateRole: null, // 'owner' | 'staff' | null (which link they entered through)
   gateMode: 'signin', // for staff gate: 'signin' | 'request'
   role: null,
-  gateStage: 'pick',
-  pinTargetRole: null,
-  pinError: '',
-  resetToken: null,
-  forgotMsg: '',
-  forgotError: '',
-  resetMsg: '',
-  resetError: '',
+  notice: '',
+  suspended: null,
+  loadFailed: false,
+  unknownBoat: false,
+  signupOwns: null,
   tab: null,
   staffName: null,
   settingsTab: 'menu',
@@ -4158,11 +4225,21 @@ applyFontScale(loadFontScalePref());
 
 
 
+let _loadedFor = null;
 async function refreshData(){
-  // These four used to run one after another -- on a slow connection that's
-  // four separate round trips stacked in series before anything can render.
-  // Running them together cuts startup time roughly to the slowest single
-  // request instead of the sum of all four.
+  state.suspended = null;
+  _loadedFor = `${authToken() ? authRole() : 'public'}:${CURRENT_BOAT_ID}`;
+  if(!authToken()){
+    await loadPublicBoat();
+    state.lang = state.settings.language === 'dv' ? 'dv' : 'en';
+    applyLangDirection();
+    applyStaticTranslations();
+    state.darkTheme = !!state.settings.darkTheme;
+    applyTheme();
+    return;
+  }
+  // Loaded together: on a slow connection the wait is then the slowest
+  // single request instead of all four added up.
   const [shipments, rates, trips, settings] = await Promise.all([
     loadShipments(), loadRates(), loadTrips(), loadSettings()
   ]);
@@ -4170,14 +4247,21 @@ async function refreshData(){
   state.rates = rates;
   state.trips = trips;
   state.settings = settings;
-  state.lang = (settings.language === 'dv') ? 'dv' : 'en';
+  const mine = authRole() === 'owner' ? {} : phonePrefs();
+  state.lang = ((mine.lang || settings.language) === 'dv') ? 'dv' : 'en';
   applyLangDirection();
   applyStaticTranslations();
   // Dark theme only actually applies if the boat is still Pro right now --
   // a lapsed Pro boat that had it on falls back to light rather than
   // staying dark for free, same spirit as the GPS/Dhivehi Pro gates.
-  state.darkTheme = !!settings.darkTheme && isProAccount();
+  state.darkTheme = !!(mine.dark !== undefined ? mine.dark : settings.darkTheme) && isProAccount();
   applyTheme();
+}
+// Draws the open boat, loading it first if what's loaded belongs to another
+// boat or was loaded as somebody else.
+async function openBoat(){
+  if(_loadedFor !== `${authToken() ? authRole() : 'public'}:${CURRENT_BOAT_ID}`) await refreshData();
+  if(state.entryMode === 'internal' || state.entryMode === 'customer') render(); // else: sent to My boats meanwhile
 }
 
 /* ---------------- Icons ---------------- */
@@ -4199,186 +4283,8 @@ function renderGate(){
   document.getElementById('header-settings-btn').style.display='none';
   document.getElementById('gate-area').style.display='block';
   document.body.classList.remove('plan-choice-screen');
-  const area = document.getElementById('gate-area');
 
-  if(state.gateStage === 'pin' && state.pinTargetRole){
-    const r = getRoles()[state.pinTargetRole];
-    area.innerHTML = `
-      <div class="gate-wrap">
-        <div class="pin-box">
-          <div class="rname">${state.pinTargetRole === 'owner' ? t('Owner PIN') : r.name + ' PIN'}</div>
-          <input type="password" inputmode="numeric" id="pin-input" maxlength="6" placeholder="&bull;&bull;&bull;&bull;">
-          <div class="pin-error">${state.pinError}</div>
-          <button class="btn btn-primary" id="pin-submit" style="width:100%;margin-bottom:10px;">${t("Enter")}</button>
-          ${state.pinTargetRole === 'owner' ? `<button class="btn btn-ghost" id="forgot-pin-link" style="width:100%;margin-bottom:10px;">${t("Forgot PIN?")}</button>` : ''}
-          <button class="btn btn-ghost" id="pin-back" style="width:100%;">${t("Back")}</button>
-        </div>
-      </div>
-    `;
-    const input = document.getElementById('pin-input');
-    input.focus();
-    if(state.pinTargetRole === 'owner'){
-      document.getElementById('forgot-pin-link').addEventListener('click', () => {
-        state.gateStage = 'forgot'; state.forgotError = ''; state.forgotMsg = '';
-        renderGate();
-      });
-    }
-    const grant = (staffName) => {
-      state.role = state.pinTargetRole;
-      state.staffName = staffName || null;
-      state.gateStage = 'pick';
-      state.pinError = '';
-      state.tab = DEFAULT_TAB[state.role];
-      saveSession(state.gateRole, state.role, state.staffName, CURRENT_BOAT_ID);
-      location.hash = state.tab;
-      render();
-    };
-    const fail = (msg) => { state.pinError = msg || t('Incorrect PIN. Try again.'); renderGate(); };
-    const tryPin = async () => {
-      const entered = input.value;
-      const submitBtn = document.getElementById('pin-submit');
-      submitBtn.disabled = true;
-      try{
-        const endpoint = state.pinTargetRole === 'staff' ? 'staff-login' : 'owner-pin-login';
-        const res = await fetch(`${API_BASE}/api/${endpoint}/${CURRENT_BOAT_ID}`, {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ pin: entered })
-        });
-        const data = await res.json().catch(() => ({}));
-        if(res.ok && data.ok){ grant(data.name || null); return; }
-        fail(data.error);
-      }catch(e){
-        console.error('PIN sign-in failed', e);
-        fail(t('Something went wrong. Try again.'));
-      }finally{
-        submitBtn.disabled = false;
-      }
-    };
-    document.getElementById('pin-submit').addEventListener('click', tryPin);
-    input.addEventListener('keydown', e => { if(e.key==='Enter') tryPin(); });
-    document.getElementById('pin-back').addEventListener('click', () => {
-      if(state.gateRole){ state.gateStage='signin'; } else { state.gateStage='pick'; }
-      state.pinError=''; renderGate();
-    });
-    return;
-  }
-
-  if(state.gateStage === 'forgot'){
-    area.innerHTML = `
-      <div class="gate-wrap">
-        <div class="pin-box">
-          <div class="rname">Reset Owner PIN</div>
-          <p class="note" style="margin-top:0;text-align:left;">Enter the 6-digit code currently shown in your authenticator app.</p>
-          <input type="text" inputmode="numeric" maxlength="6" id="forgot-totp-input" placeholder="123456" style="text-align:center;font-family:'Inter',sans-serif;font-size:calc(20px * var(--en-scale));letter-spacing:4px;" ${state.forgotMsg ? 'disabled' : ''}>
-          <div class="pin-error">${state.forgotError || ''}</div>
-          ${state.forgotMsg ? `<div class="note" style="text-align:left;">${state.forgotMsg}</div>` : ''}
-          <button class="btn btn-primary" id="forgot-totp-submit" style="width:100%;margin:10px 0;" ${state.forgotMsg ? 'disabled' : ''}>${t("Verify Code")}</button>
-          <button class="btn btn-ghost" id="forgot-back" style="width:100%;">${t("Back to PIN")}</button>
-        </div>
-      </div>
-    `;
-    const totpInput = document.getElementById('forgot-totp-input');
-    totpInput.focus();
-    document.getElementById('forgot-totp-submit').addEventListener('click', async () => {
-      const code = totpInput.value.trim();
-      if(!/^\d{6}$/.test(code)){
-        state.forgotError = 'Enter the 6-digit code from your authenticator app.'; renderGate(); return;
-      }
-      state.forgotError = ''; state.forgotMsg = 'Verifying\u2026';
-      renderGate();
-      try{
-        const res = await fetch(`${API_BASE}/api/reset-pin/totp-verify`, {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ code, boatId: CURRENT_BOAT_ID })
-        });
-        const data = await res.json().catch(() => ({}));
-        if(res.ok && data.ok && data.token){
-          state.gateStage = 'reset-confirm'; state.resetToken = data.token;
-          state.forgotMsg = ''; state.forgotError = '';
-          renderGate();
-        } else {
-          state.forgotError = (data && data.error) || 'That code is incorrect or expired. Try again.';
-          state.forgotMsg = '';
-          renderGate();
-        }
-      }catch(e){
-        console.error('totp-verify failed', e);
-        state.forgotError = 'Something went wrong. Try again.';
-        state.forgotMsg = '';
-        renderGate();
-      }
-    });
-    document.getElementById('forgot-back').addEventListener('click', () => {
-      state.gateStage = 'pin'; state.pinTargetRole = 'owner';
-      state.forgotMsg = ''; state.forgotError = '';
-      renderGate();
-    });
-    return;
-  }
-
-  if(state.gateStage === 'reset-confirm'){
-    area.innerHTML = `
-      <div class="gate-wrap">
-        <div class="pin-box">
-          <div class="rname">Set New Owner PIN</div>
-          <input type="password" inputmode="numeric" id="reset-pin-input" maxlength="6" placeholder="${t("New PIN")}" ${state.resetMsg ? 'disabled' : ''}>
-          <div class="pin-error">${state.resetError || ''}</div>
-          ${state.resetMsg ? `<div class="note" style="text-align:left;">${state.resetMsg}</div>` : ''}
-          <button class="btn btn-primary" id="reset-submit" style="width:100%;margin-top:10px;" ${state.resetMsg ? 'disabled' : ''}>${t("Set New PIN")}</button>
-        </div>
-      </div>
-    `;
-    const pinInput = document.getElementById('reset-pin-input');
-    pinInput.focus();
-    document.getElementById('reset-submit').addEventListener('click', async () => {
-      const newPin = pinInput.value.trim();
-      if(!/^\d{4,6}$/.test(newPin)){
-        state.resetError = 'PIN must be 4\u20136 digits.'; renderGate(); return;
-      }
-      state.resetError = ''; state.resetMsg = 'Saving\u2026';
-      renderGate();
-      try{
-        const res = await fetch(`${API_BASE}/api/reset-pin/confirm`, {
-          method: 'POST',
-          headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ token: state.resetToken, newPin })
-        });
-        const data = await res.json().catch(() => ({}));
-        if(res.ok && data.ok){
-          state.resetMsg = 'PIN updated. Taking you to sign in\u2026';
-          renderGate();
-          setTimeout(() => {
-            state.gateStage = 'pin'; state.pinTargetRole = 'owner';
-            state.resetMsg = ''; state.resetError = ''; state.resetToken = null;
-            location.hash = OWNER_HASH;
-            renderGate();
-          }, 1400);
-        } else {
-          state.resetError = data.error || 'That link is invalid or expired. Request a new one.';
-          state.resetMsg = '';
-          renderGate();
-        }
-      }catch(e){
-        console.error('reset-pin confirm failed', e);
-        state.resetError = 'Something went wrong. Try again.';
-        state.resetMsg = '';
-        renderGate();
-      }
-    });
-    return;
-  }
-
-  // Owner-specific link: go straight to the Owner PIN box, no picker.
-  if(state.gateRole === 'owner'){
-    state.pinTargetRole = 'owner';
-    state.gateStage = 'pin';
-    renderGate();
-    return;
-  }
-
-  // Staff-specific link: Sign In / Request Access toggle, no Owner card.
+  // Staff link: sign in or ask for access.
   if(state.gateRole === 'staff'){
     renderStaffGate();
     return;
@@ -4390,35 +4296,20 @@ function renderGate(){
     renderManagerGate();
     return;
   }
-
-  // Fallback (shouldn't normally be reached, kept for safety): generic picker.
-  area.innerHTML = `
-    <div class="gate-wrap">
-      <div class="gate-card">
-        <div class="gate-title">
-          <h1>${t("Staff Sign-In")}</h1>
-          <p>This link is for internal use only</p>
-        </div>
-        <div class="role-grid">
-          ${INTERNAL_ROLES.map(key => {
-            const r = getRoles()[key];
-            return `
-              <div class="role-card" data-role="${key}">
-                <div class="ricon"><svg viewBox="0 0 24 24" fill="none" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[r.icon]}</svg></div>
-                <div class="rname">${r.name}</div>
-                <div class="rdesc">${r.desc}</div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </div>
-    </div>
-  `;
-  area.querySelectorAll('.role-card').forEach(c => c.addEventListener('click', () => {
-    state.pinTargetRole = c.dataset.role; state.gateStage = 'pin'; state.pinError=''; renderGate();
-  }));
+  location.hash = 'org';
 }
 
+// The PIN was right: load the boat as this person, then show it.
+async function enterBoat(role, data){
+  state.notice = '';
+  saveSession(role, data.name || null, CURRENT_BOAT_ID, data.token);
+  resumeSessionState(role, data.name || null);
+  await openBoat();
+  history.replaceState(null, '', '#' + state.tab);
+}
+function resumeSessionState(role, name){
+  state.entryMode = 'internal'; state.gateRole = role; state.role = role; state.staffName = name; state.tab = DEFAULT_TAB[role];
+}
 function renderStaffGate(){
   const area = document.getElementById('gate-area');
   const mode = state.gateMode || 'signin';
@@ -4468,7 +4359,7 @@ function renderStaffGate(){
       <div class="pin-box">
         <div class="rname">${t("Enter your PIN")}</div>
         <input type="password" inputmode="numeric" id="staffgate-pin" maxlength="6" placeholder="&bull;&bull;&bull;&bull;">
-        <div class="pin-error" id="staffgate-error"></div>
+        <div class="pin-error" id="staffgate-error">${escapeHtml(t(state.notice))}</div>
         <button class="btn btn-primary" id="staffgate-submit" style="width:100%;">${t("Enter")}</button>
       </div>
     `;
@@ -4485,16 +4376,11 @@ function renderStaffGate(){
           body: JSON.stringify({ pin: entered })
         });
         const data = await res.json().catch(() => ({}));
-        if(res.ok && data.ok){
-          state.role = 'staff';
-          state.staffName = data.name || null;
-          state.tab = DEFAULT_TAB.staff;
-          saveSession('staff', 'staff', state.staffName, CURRENT_BOAT_ID);
-          location.hash = state.tab;
-          render();
+        if(res.ok && data.token){
+          await enterBoat('staff', data);
           return;
         }
-        document.getElementById('staffgate-error').textContent = data.error || t('Incorrect PIN. Try again.');
+        document.getElementById('staffgate-error').textContent = signInError(data);
       }catch(e){
         console.error('Staff sign-in failed', e);
         document.getElementById('staffgate-error').textContent = t('Something went wrong. Try again.');
@@ -4524,10 +4410,17 @@ function renderStaffGate(){
       const mobile = document.getElementById('req-mobile').value.trim();
       if(!name || !email){ alert(t('Enter your name and email address.')); return; }
       if(!checkReqMobile()) return;
-      await withFreshSettings(fresh => {
-        const list = fresh.pendingStaff || (fresh.pendingStaff = []);
-        list.push({id:'req-'+Date.now(), name, email, mobile, requestedAt:new Date().toISOString()});
-      });
+      const btn = document.getElementById('req-submit');
+      btn.disabled = true;
+      try{
+        const res = await api(`/api/public/boats/${CURRENT_BOAT_ID}/staff-requests`, { method:'POST', body:{ name, email, mobile } });
+        if(!res.ok) throw requestError(res, await res.json().catch(() => null));
+      }catch(e){
+        console.error('staff request failed', e);
+        btn.disabled = false;
+        alert(e.status ? t(e.message) : t('Something went wrong. Try again.'));
+        return;
+      }
       state.gateMode = 'submitted';
       renderStaffGate();
     });
@@ -4546,7 +4439,7 @@ function renderManagerGate(){
         <div class="pin-box">
           <div class="rname">${t("Enter your PIN")}</div>
           <input type="password" inputmode="numeric" id="managergate-pin" maxlength="6" placeholder="&bull;&bull;&bull;&bull;">
-          <div class="pin-error" id="managergate-error"></div>
+          <div class="pin-error" id="managergate-error">${escapeHtml(t(state.notice))}</div>
           <button class="btn btn-primary" id="managergate-submit" style="width:100%;">${t("Enter")}</button>
         </div>
       </div>
@@ -4565,16 +4458,11 @@ function renderManagerGate(){
         body: JSON.stringify({ pin: entered })
       });
       const data = await res.json().catch(() => ({}));
-      if(res.ok && data.ok){
-        state.role = 'manager';
-        state.staffName = data.name || null;
-        state.tab = DEFAULT_TAB.manager;
-        saveSession('manager', 'manager', data.name || null, CURRENT_BOAT_ID);
-        location.hash = state.tab;
-        render();
+      if(res.ok && data.token){
+        await enterBoat('manager', data);
         return;
       }
-      document.getElementById('managergate-error').textContent = data.error || t('Incorrect PIN. Try again.');
+      document.getElementById('managergate-error').textContent = signInError(data);
     }catch(e){
       console.error('Manager sign-in failed', e);
       document.getElementById('managergate-error').textContent = t('Something went wrong. Try again.');
@@ -4586,24 +4474,30 @@ function renderManagerGate(){
   input.addEventListener('keydown', e => { if(e.key==='Enter') tryPin(); });
 }
 
-function logoutInternal(){
-  clearSession(state.gateRole);
-  state.role = null; state.gateStage='pick'; state.pinTargetRole=null; state.pinError=''; state.tab=null; state.staffName=null; state.gateMode='signin';
+function resetToEnglish(){
   state.lang = 'en';
   applyLangDirection();
   applyStaticTranslations();
   state.darkTheme = false;
   applyTheme();
-  if(state.gateRole === 'owner'){
-    history.replaceState(null,'','#org');
-    state.entryMode = 'org';
-    if(!state.orgAuthed) state.orgScreen = 'login';
-    renderOrgArea();
-    return;
-  }
-  const backHash = (state.gateRole === 'manager' ? MANAGER_HASH : INTERNAL_HASH) + '/' + CURRENT_BOAT_ID;
-  history.replaceState(null,'','#'+backHash);
-  render();
+}
+function logoutInternal(){
+  const role = state.gateRole;
+  stopGpsTracking();
+  signOut(role);
+  Object.assign(state, { role: null, tab: null, staffName: null, gateMode: 'signin', notice: '', suspended: null });
+  resetToEnglish();
+  history.replaceState(null, '', '#' + gateHash(role, CURRENT_BOAT_ID));
+  if(role === 'owner'){ state.entryMode = 'org'; state.orgScreen = 'login'; renderOrgArea(); return; }
+  openBoat();
+}
+// Leaves the open boat but stays signed in.
+function goToMyBoats(){
+  Object.assign(state, { role: null, tab: null, staffName: null, entryMode: 'org', orgAuthed: true, suspended: null });
+  saveSession('owner', null, null);
+  history.replaceState(null, '', '#org');
+  renderOrgArea();
+  loadOrg().then(ok => { if(ok && state.entryMode === 'org') renderOrgArea(); });
 }
 
 /* ---------------- Mode toggle (Sender / Receiver) ---------------- */
@@ -5353,8 +5247,10 @@ function openAddNewItemPopup(sid){
     let rate = state.rates.find(r => r.name.trim().toLowerCase() === name.toLowerCase());
     if(!rate){
       rate = { id: 'rate-'+Date.now()+'-'+Math.random().toString(36).slice(2,8), name, price, uploadedAt: Date.now() };
-      state.rates.unshift(rate);
-      await saveRates(state.rates);
+      await withFreshRates(fresh => {
+        const same = fresh.find(r => r.name.trim().toLowerCase() === name.toLowerCase());
+        if(same) rate = same; else fresh.unshift(rate);
+      });
     }
     const existing = d.items.find(i => i.id === rate.id);
     if(existing){ existing.qty += 1; }
@@ -6088,14 +5984,7 @@ async function submitProRequest(screenshotDataUrl){
   });
   markProAckPending();
   try{
-    await fetch(`${API_BASE}/api/pro-requests`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        boatId: CURRENT_BOAT_ID,
-        boatName: _boatNameCache[CURRENT_BOAT_ID] || null
-      })
-    });
+    await api('/api/pro-requests', { method: 'POST', body: { boatId: CURRENT_BOAT_ID } });
   }catch(e){
     console.error('pro-request notification call failed (backend endpoint may not exist yet)', e);
   }
@@ -6108,6 +5997,7 @@ async function submitProRequest(screenshotDataUrl){
 // call site is the sentence naming that specific feature. "Upgrade to
 // Pro" here just closes this and opens the real payment popup above.
 function openProFeatureRequiredPopup(featureText){
+  const canUpgrade = authRole() === 'owner';
   lockBodyScroll();
   const overlay = document.createElement('div');
   overlay.id = 'pro-feature-required-overlay';
@@ -6120,14 +6010,15 @@ function openProFeatureRequiredPopup(featureText){
       </div>
       <h3 style="margin-bottom:8px;">${t('Pro Feature')}</h3>
       <p class="sub" style="margin-bottom:18px;">${escapeHtml(featureText)}</p>
-      <button class="btn btn-primary" id="pro-feature-required-upgrade-btn" style="width:100%;">${t('Upgrade to Pro')}</button>
+      ${canUpgrade ? `<button class="btn btn-primary" id="pro-feature-required-upgrade-btn" style="width:100%;">${t('Upgrade to Pro')}</button>`
+        : `<div class="note">${t('Only the boat owner can upgrade. Ask them to do it from their phone.')}</div>`}
     </div>
   `;
   document.body.appendChild(overlay);
   const close = () => { overlay.remove(); unlockBodyScroll(); };
   overlay.addEventListener('click', (e) => { if(e.target === overlay) close(); });
   document.getElementById('pro-feature-required-close-btn').addEventListener('click', close);
-  document.getElementById('pro-feature-required-upgrade-btn').addEventListener('click', () => {
+  document.getElementById('pro-feature-required-upgrade-btn')?.addEventListener('click', () => {
     close();
     openUpgradeToProPopup();
   });
@@ -6353,11 +6244,7 @@ async function renderSwipeAccountBody(){
   if(!body) return;
   body.innerHTML = `<div class="note">${t('Generating a payment link\u2026')}</div>`;
   try{
-    const res = await fetch(`${API_BASE}/api/pro/payment-link`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ boatId: CURRENT_BOAT_ID }),
-    });
+    const res = await api('/api/pro/payment-link', { method: 'POST', body: { boatId: CURRENT_BOAT_ID } });
     const data = await res.json().catch(() => ({}));
     if(!res.ok || !data.ok || !data.paymentUrl){
       body.innerHTML = `<div class="note" style="border-color:var(--red);color:var(--ink-soft);">${t('Could not create a payment link right now. Use the bank transfer option instead, or try again in a moment.')}</div>`;
@@ -6477,11 +6364,7 @@ async function renderRedotPayAccountBody(){
   body.innerHTML = `${renderRedotPayWalletIcons()}<div class="note">${t('Generating a payment link\u2026')}</div>`;
   wireRedotPayWalletTooltips(body);
   try{
-    const res = await fetch(`${API_BASE}/api/pro/redotpay-payment-link`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ boatId: CURRENT_BOAT_ID }),
-    });
+    const res = await api('/api/pro/redotpay-payment-link', { method: 'POST', body: { boatId: CURRENT_BOAT_ID } });
     const data = await res.json().catch(() => ({}));
     if(!res.ok || !data.ok || !data.paymentUrl){
       body.innerHTML = `${renderRedotPayWalletIcons()}<div class="note" style="border-color:var(--red);color:var(--ink-soft);">${t('Could not create a payment link right now. Use the bank transfer option instead, or try again in a moment.')}</div>`;
@@ -6559,16 +6442,7 @@ async function handleProPaymentConfirmed(){
   closeUpgradeToProPopup();
   await showProActivatedAnimation();
   if(returnContext.entryMode === 'org' && state.orgData){
-    try{
-      const refreshed = await fetch(`${API_BASE}/api/org-login`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ mobile: state.orgData.mobile, passkey: state.orgPasskey })
-      }).then(r => r.json()).catch(() => null);
-      if(refreshed && refreshed.ok){
-        state.orgData = refreshed.organization;
-        state.orgBoats = refreshed.boats || [];
-      }
-    }catch(e){ console.error('org refresh after Pro payment failed', e); }
+    await loadOrg();
     state.boatRequestOpen = true;
     state.orgError = '';
     renderOrgDashboard();
@@ -6894,8 +6768,7 @@ async function cleanupCompletedShipments(){
   let contributions = null;
   await withFreshShipments(list => {
     const due = list.filter(isDueForCleanup);
-    if(due.length === 0) return;
-    contributions = {};
+    contributions = due.length ? {} : null;
     due.forEach(s => {
       const key = monthKeyFor(s.loadedAt || s.createdAt);
       if(!contributions[key]) contributions[key] = { revenue: 0, shipmentCount: 0, byIsland: {} };
@@ -7116,18 +6989,33 @@ function renderTrack(){
     </div>
     <div id="track-results"></div>
   `;
-  const renderResults = () => {
+  const isCustomer = !INTERNAL_ROLES.includes(state.role);
+  // Customers' phones hold no cargo list: the server looks it up, and
+  // answers only to a whole code or a whole mobile number.
+  const findForCustomer = async (q, box) => {
+    if(!q){ box.innerHTML = ''; return null; }
+    if(!box.querySelector('.tag')) box.innerHTML = `<div class="empty">${t('Searching\u2026')}</div>`;
+    try{
+      const data = await withRetries(signal => api(`/api/public/boats/${CURRENT_BOAT_ID}/track?q=${encodeURIComponent(q)}`, { signal }));
+      return state.trackQuery === q ? data.shipments : null;
+    }catch(e){
+      console.error('track failed', e);
+      box.innerHTML = `<div class="empty">${t('Something went wrong. Try again.')}</div>`;
+      return null;
+    }
+  };
+  const renderResults = async () => {
     const q = document.getElementById('track-input').value.trim().toLowerCase();
     state.trackQuery = q;
-    const results = state.shipments.filter(s =>
+    const results = isCustomer ? await findForCustomer(q, document.getElementById('track-results')) : state.shipments.filter(s =>
       s.id.toLowerCase() === q ||
       (s.mobile||'').toLowerCase().includes(q) ||
       (s.receiverMobile||'').toLowerCase().includes(q)
     );
     const box = document.getElementById('track-results');
+    if(!results || !box) return;
     if(!q){ box.innerHTML = ''; return; }
-    if(results.length === 0){ box.innerHTML = `<div class="empty">${t('No shipment found for')} "${escapeHtml(q)}".</div>`; return; }
-    const isCustomer = !INTERNAL_ROLES.includes(state.role);
+    if(results.length === 0){ box.innerHTML = `<div class="empty">${t('No shipment found for')} "${escapeHtml(q)}".${isCustomer ? `<br>${t('Type the whole tracking code or the whole mobile number.')}` : ''}</div>`; return; }
     if(isCustomer){
       box.innerHTML = results.map(renderTrackResult).join('');
       wireShareEvents(box, results);
@@ -7172,7 +7060,7 @@ function trackTimelineHtml(s){
   const idx = steps.indexOf(s.status);
   const dates = { pending: s.createdAt, loaded: s.loadedAt, in_transit: s.inTransitAt, delivered: s.deliveredAt };
   const labels = statusStepLabels();
-  const tripEnded = isTripFinished(s.tripId) && s.status !== 'delivered';
+  const tripEnded = (s.tripEnded || isTripFinished(s.tripId)) && s.status !== 'delivered';
   return steps.map((step,i) => {
     let label = labels[step];
     let redLabel = false;
@@ -8613,22 +8501,9 @@ function renderOwnerSettings(){
   byId('delete-boat-btn')?.addEventListener('click', () => { openDeleteBoatPopup(); });
 
 }
-// Owner-facing "delete this boat" confirmation -- same re-enter-your-
-// password pattern as confirmAdminAction, but verifies this boat's own
-// owner PIN (via /api/owner-pin-login, the same endpoint the sign-in
-// gate uses) rather than an admin passkey, since the person doing this
-// is the boat owner, not Super Admin. A deliberately heavy, hard-to-
-// misclick action: red panel, explicit warning, and the PIN re-entry is
-// the only thing that unlocks the Confirm button actually doing anything.
+// Owner-facing "delete this boat" confirmation: a red panel, an explicit
+// warning, and the account password typed again -- the server checks it.
 function openDeleteBoatPopup(){
-  // A boat opened via the org dashboard ("Open App") is authenticated
-  // with the org account's own password (state.orgPasskey), not the
-  // legacy per-boat 4-6 digit "owner PIN" -- a boat added through that
-  // newer flow may never have had a separate PIN set at all, so
-  // verifying against /api/owner-pin-login would reject every attempt
-  // regardless of what's typed. Use whichever credential this session
-  // actually holds.
-  const usingOrgPasskey = state.orgAuthed && !!state.orgPasskey;
   const overlay = document.createElement('div');
   overlay.id = 'delete-boat-popup-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.5);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
@@ -8636,8 +8511,8 @@ function openDeleteBoatPopup(){
     <div class="panel" style="max-width:380px;width:100%;margin:0;border:1.5px solid var(--red);">
       <h3 style="margin-bottom:6px;color:var(--red);">${t("Delete This Boat?")}</h3>
       <p class="sub" style="margin-bottom:12px;">${t("This permanently deletes this boat and everything on it \u2014 trips, shipments, invoices, and staff/manager access. This cannot be undone.")}</p>
-      <label>${usingOrgPasskey ? t("Enter your account password to confirm") : t("Enter your owner PIN to confirm")}</label>
-      <input type="password" ${usingOrgPasskey ? '' : 'inputmode="numeric" maxlength="6"'} id="delete-boat-pin" placeholder="${usingOrgPasskey ? '' : '&bull;&bull;&bull;&bull;'}">
+      <label>${t("Enter your account password to confirm")}</label>
+      <input type="password" id="delete-boat-pin">
       <div class="pin-error" id="delete-boat-error"></div>
       <div style="display:flex;gap:8px;margin-top:8px;">
         <button class="btn btn-ghost" id="delete-boat-cancel" style="flex:1;">${t("Cancel")}</button>
@@ -8655,78 +8530,20 @@ function openDeleteBoatPopup(){
     const errorEl = document.getElementById('delete-boat-error');
     const btn = document.getElementById('delete-boat-confirm');
     const entered = input.value;
-    if(!entered){ errorEl.textContent = usingOrgPasskey ? t('Enter your account password.') : t('Enter your owner PIN.'); return; }
+    if(!entered){ errorEl.textContent = t('Enter your account password.'); return; }
     errorEl.textContent = '';
-    btn.disabled = true; btn.textContent = t('Verifying\u2026');
+    btn.disabled = true; btn.textContent = t('Deleting\u2026');
     try{
-      if(usingOrgPasskey){
-        // The org passkey is already held in state from org sign-in --
-        // this session's own actions (add boat, boat requests, etc) all
-        // resend it the same way and let the server be the actual judge,
-        // so a local match against the value that got this session
-        // authenticated in the first place is a legitimate check here.
-        if(entered !== state.orgPasskey){
-          errorEl.textContent = t('Incorrect password.');
-          btn.disabled = false; btn.textContent = t('Delete Boat');
-          return;
-        }
-      } else {
-        // Legacy single-boat sign-in: the real owner PIN only ever lives
-        // server-side (see the sign-in gate's /api/owner-pin-login call,
-        // the same endpoint used here), never held in plain text on the
-        // client, so it has to be verified the same way normal owner
-        // sign-in verifies it rather than compared locally.
-        const verifyRes = await fetch(`${API_BASE}/api/owner-pin-login/${CURRENT_BOAT_ID}`, {
-          method: 'POST', headers: {'Content-Type':'application/json'},
-          body: JSON.stringify({ pin: entered })
-        });
-        const verifyData = await verifyRes.json().catch(() => ({}));
-        if(!verifyRes.ok || !verifyData.ok){
-          errorEl.textContent = (verifyData && verifyData.error) || t('Incorrect PIN.');
-          btn.disabled = false; btn.textContent = t('Delete Boat');
-          return;
-        }
-      }
-      btn.textContent = t('Deleting\u2026');
-      const res = await fetch(`${API_BASE}/api/boats/${CURRENT_BOAT_ID}`, {
-        method: 'DELETE', headers: {'Content-Type':'application/json'},
-        body: JSON.stringify(usingOrgPasskey ? { passkey: entered, organizationId: state.orgData ? state.orgData.id : undefined } : { pin: entered })
-      });
+      const res = await api(`/api/boats/${CURRENT_BOAT_ID}`, { method: 'DELETE', body: { passkey: entered } });
       const data = await res.json().catch(() => ({}));
       if(!res.ok || !data.ok){
-        errorEl.textContent = (data && data.error) || t('Could not delete this boat. Try again.');
+        errorEl.textContent = data.waitSeconds ? signInError(data) : t(data.error || 'Could not delete this boat. Try again.');
         btn.disabled = false; btn.textContent = t('Delete Boat');
         return;
       }
       close();
-      if(usingOrgPasskey){
-        // Came from the org dashboard's boat list -- drop straight back
-        // to it with this boat already gone from state.orgBoats, instead
-        // of a full logout. The dashboard re-fetches nothing here; the
-        // deleted boat is removed from the in-memory list immediately so
-        // it can't still be tapped while a fresh org-login round trip is
-        // pending.
-        state.orgBoats = (state.orgBoats || []).filter(b => b.id !== CURRENT_BOAT_ID);
-        state.role = null; state.gateStage = 'pick'; state.tab = null; state.staffName = null;
-        state.entryMode = 'org';
-        history.replaceState(null, '', '#org');
-        renderOrgArea();
-        // Best-effort refresh in the background in case anything else
-        // about the org (boat count vs Pro limits, etc) changed as a
-        // result -- doesn't block the list from already looking right.
-        fetch(`${API_BASE}/api/org-login`, {
-          method:'POST', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({ mobile: state.orgData.mobile, passkey: state.orgPasskey })
-        }).then(r => r.json()).then(refreshed => {
-          if(refreshed && refreshed.ok){ state.orgBoats = refreshed.boats || []; if(state.orgAuthed) renderOrgArea(); }
-        }).catch(() => {});
-      } else {
-        // Legacy single-boat sign-in has no boat list to return to -- the
-        // boat this session was pointed at no longer exists, so send the
-        // owner back to the sign-in gate instead of leaving them sitting
-        // on a now-deleted boat's dashboard.
-        logoutInternal();
-      }
+      state.orgBoats = (state.orgBoats || []).filter(b => b.id !== CURRENT_BOAT_ID);
+      goToMyBoats();
     }catch(e){
       console.error('delete boat failed', e);
       errorEl.textContent = t('Something went wrong. Try again.');
@@ -8957,7 +8774,7 @@ async function loadGoogleSheetsStatus(){
   const el = document.getElementById('google-sheets-status');
   if(!el) return;
   try{
-    const res = await fetch(`${API_BASE}/api/google/status?boatId=${encodeURIComponent(CURRENT_BOAT_ID)}`);
+    const res = await api(`/api/google/status?boatId=${encodeURIComponent(CURRENT_BOAT_ID)}`);
     const data = await res.json().catch(() => ({}));
     if(!document.getElementById('google-sheets-status')) return; // navigated away
     if(!data.configured){
@@ -8971,14 +8788,12 @@ async function loadGoogleSheetsStatus(){
       `;
       document.getElementById('google-disconnect-btn').addEventListener('click', async () => {
         if(!await themedConfirm(t('Disconnect this Google account? New trips will stop getting sheets until you reconnect.'))) return;
-        fetch(`${API_BASE}/api/google/disconnect`, {
-          method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ boatId: CURRENT_BOAT_ID })
-        }).then(() => loadGoogleSheetsStatus());
+        api('/api/google/disconnect', { method:'POST', body: { boatId: CURRENT_BOAT_ID } }).then(() => loadGoogleSheetsStatus());
       });
     } else {
       el.innerHTML = `<button class="btn btn-primary" id="google-connect-btn" style="width:100%;">${t("Connect Google Account")}</button>`;
       document.getElementById('google-connect-btn').addEventListener('click', async () => {
-        const r = await fetch(`${API_BASE}/api/google/auth-url?boatId=${encodeURIComponent(CURRENT_BOAT_ID)}`);
+        const r = await api(`/api/google/auth-url?boatId=${encodeURIComponent(CURRENT_BOAT_ID)}`);
         const d = await r.json().catch(() => ({}));
         if(d.url) location.href = d.url;
         else alert(t('Could not start Google connection. Try again.'));
@@ -9182,22 +8997,17 @@ function renderRatesSetup(){
         renderRatesList();
       });
     }
-    const findIdx = (id) => state.rates.findIndex(r => r.id === id);
     document.querySelectorAll('[data-rate-name]').forEach(inp => inp.addEventListener('change', async () => {
-      const idx = findIdx(inp.dataset.rateName);
-      if(idx > -1){ state.rates[idx].name = inp.value; await saveRates(state.rates); }
+      await withFreshRates(fresh => { const r = fresh.find(x => x.id === inp.dataset.rateName); if(r) r.name = inp.value; });
     }));
     document.querySelectorAll('[data-rate-price]').forEach(inp => inp.addEventListener('change', async () => {
-      const idx = findIdx(inp.dataset.ratePrice);
-      if(idx > -1){ state.rates[idx].price = parseFloat(inp.value) || 0; await saveRates(state.rates); }
+      await withFreshRates(fresh => { const r = fresh.find(x => x.id === inp.dataset.ratePrice); if(r) r.price = parseFloat(inp.value) || 0; });
     }));
     document.querySelectorAll('[data-rate-del]').forEach(b => b.addEventListener('click', async () => {
-      const idx = findIdx(b.dataset.rateDel);
-      const item = state.rates[idx];
+      const item = state.rates.find(r => r.id === b.dataset.rateDel);
       if(!item) return;
       if(!await themedConfirm(`Remove "${item.name}" from the item list? This can't be undone.`)) return;
-      state.rates.splice(idx,1);
-      await saveRates(state.rates);
+      await withFreshRates(fresh => { const i = fresh.findIndex(r => r.id === item.id); if(i > -1) fresh.splice(i, 1); });
       renderRatesList();
     }));
   };
@@ -9244,8 +9054,7 @@ function renderRatesSetup(){
         .filter(r => r && typeof r.name === 'string' && r.name.trim())
         .map((r, i) => ({ id: `rate-${Date.now()}-${i}`, name: String(r.name).trim(), price: Number(r.price) || 0, uploadedAt: Date.now() }));
       if(!cleaned.length) throw new Error('empty list');
-      state.rates = [...cleaned, ...state.rates];
-      await saveRates(state.rates);
+      await withFreshRates(fresh => { fresh.unshift(...cleaned); });
       renderRatesList();
       noteEl.style.display = 'block';
       noteEl.textContent = t("Added {n} new item(s) to this boat's list \u2014 your existing items were kept. Edit freely, it won't affect any other boat.").replace('{n}', cleaned.length);
@@ -9260,15 +9069,15 @@ function renderRatesSetup(){
     const name = document.getElementById('new-rate-name').value.trim();
     const price = parseFloat(document.getElementById('new-rate-price').value) || 0;
     if(!name) return;
-    state.rates.push({id:'rate-'+Date.now(), name, price});
-    await saveRates(state.rates);
+    const rate = { id:'rate-'+Date.now(), name, price };
+    await withFreshRates(fresh => { fresh.push(rate); });
     document.getElementById('new-rate-name').value=''; document.getElementById('new-rate-price').value='';
     renderRatesList();
   });
 
   document.getElementById('save-qr-btn').addEventListener('click', async () => {
-    state.settings.qrUrl = document.getElementById('qr-url-input').value.trim();
-    await saveSettings(state.settings);
+    const qrUrl = document.getElementById('qr-url-input').value.trim();
+    await withFreshSettings(fresh => { fresh.qrUrl = qrUrl; });
     renderSettings();
   });
 }
@@ -9280,6 +9089,8 @@ const CARGO_TABS = ['dashboard', 'shipments'];
 let lastDrawnTab = null;
 function render(){
   updateHeaderProBadge();
+  if(state.suspended){ renderBoatSuspendedPage({ name: _boatNameCache[CURRENT_BOAT_ID] || '', suspension_note: state.suspended.note }); return; }
+  if(state.unknownBoat && state.entryMode !== 'org'){ renderInvalidLinkScreen('This boat is no longer here. Ask the boat owner for a new link.'); return; }
   if(state.entryMode === 'internal' && !INTERNAL_ROLES.includes(state.role)){
     renderGate();
     return;
@@ -9353,6 +9164,7 @@ const UI_ICONS = {
   trip:'<path d="M3 17l1.5-6h15L21 17"/><path d="M5 17v2a1 1 0 001 1h12a1 1 0 001-1v-2"/><path d="M12 3v8"/><path d="M8 6l4-3 4 3"/>',
   cargo:'<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
   more:'<path d="M4 7h16M4 12h16M4 17h16"/>',
+  speed:'<path d="M2 14h20l-3 5H6z"/><path d="M7 14l3-5h5l3 5"/><path d="M2 9h4M3 6h5"/>',
   search:'<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>',
   chev:'<path d="M9 6l6 6-6 6"/>', back:'<path d="M15 6l-6 6 6 6"/>',
   money:'<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/>',
@@ -9964,13 +9776,13 @@ function renderMore(){
       ${owner && !isProAccount() ? moreRow('star','Upgrade to Pro','data-act="pro"') : ''}
     </div>
     <div class="sf-list" style="margin-top:22px;">
-      ${owner && state.orgAuthed ? moreRow('trip','My boats','data-act="logout"') : ''}
+      ${owner && state.orgAuthed ? moreRow('trip','My boats','data-act="boats"') : ''}
       ${moreRow('out','Log out','data-act="logout"','','danger')}
     </div>`;
   panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
   panel.querySelectorAll('[data-sub]').forEach(b => b.addEventListener('click', () => { document.getElementById('panel').scrollTop = 0; navigateToSettingsSubtab(b.dataset.sub); }));
   panel.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click', () => switchLanguage(b.dataset.lang)));
-  const acts = { prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { prefs:openPreferencesPopup, pro:openUpgradeToProPopup, boats:goToMyBoats, logout:logoutInternal };
   panel.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => acts[b.dataset.act]()));
 }
 function switchLanguage(lang){
@@ -10000,6 +9812,11 @@ function renderSettings(){
 function customerHash(tab){ return `c/${CURRENT_BOAT_ID}/${tab}`; }
 function renderCustomerStart(){
   const panel = document.getElementById('panel');
+  if(state.loadFailed){
+    panel.innerHTML = `<div class="empty" style="padding:48px 20px;">${t('Could not load. Check your connection and try again.')}<br><button type="button" class="btn btn-primary" id="public-retry-btn" style="margin-top:16px;">${t('Try again')}</button></div>`;
+    document.getElementById('public-retry-btn').addEventListener('click', async e => { e.currentTarget.disabled = true; await refreshData(); render(); });
+    return;
+  }
   const trip = activeTrip(state.trips);
   const open = trip && !trip.departed;
   panel.innerHTML = `
@@ -10081,16 +9898,19 @@ function renderCheckin(){
     if(step < 2){ step++; show(); return; }
     const btn = byId('ci-next');
     btn.disabled = true; btn.textContent = t('Sending\u2026');
-    const shipment = { id:trackingCode(), name:val('f-name'), mobile:val('f-mobile'), island:island(), receiverName:val('f-rname'), receiverMobile:val('f-rmobile'), note:val('f-note'), status:'pending', items:[], total:0, tripId:trip.id, createdAt:new Date().toISOString() };
+    const cargo = { tripId:trip.id, name:val('f-name'), mobile:val('f-mobile'), island:island(), receiverName:val('f-rname'), receiverMobile:val('f-rmobile'), note:val('f-note') };
     try{
-      await withFreshShipments(list => { list.push(shipment); });
-      syncShipmentToSheet(shipment);
-      openTrackingCodePopup(shipment.id, shipment.receiverName);
+      const res = await api(`/api/public/boats/${CURRENT_BOAT_ID}/shipments`, { method:'POST', body:cargo });
+      const data = await res.json().catch(() => ({}));
+      if(data.tripClosed){ await refreshData(); renderCheckin(); return; }
+      if(!res.ok || !data.id) throw requestError(res, data);
+      rememberReceiver(cargo);
+      openTrackingCodePopup(data.id, cargo.receiverName);
       renderCheckin();
     }catch(err){
       console.error('check-in failed', err);
       btn.disabled = false; btn.textContent = t('Send cargo');
-      byId('ci-error').textContent = t('Something went wrong. Try again.');
+      byId('ci-error').textContent = t(err.status ? err.message : 'Something went wrong. Try again.');
     }
   });
   show();
@@ -10451,9 +10271,9 @@ function renderAdminLogin(){
         body: JSON.stringify({ username, passkey })
       });
       const data = await res.json().catch(() => ({}));
-      if(res.ok && data.ok){
-        state.adminAuthed = true; state.adminUsername = username; state.adminPasskey = passkey;
-        saveAdminSession(username, passkey);
+      if(res.ok && data.token){
+        state.adminAuthed = true; state.adminUsername = username;
+        saveAdminSession(data.token);
         renderAdmin();
         startAdminNotificationPolling();
       } else {
@@ -10476,20 +10296,11 @@ function renderAdminLogin(){
 }
 
 async function adminFetch(path, opts){
-  opts = opts || {};
-  const method = opts.method || 'GET';
-  const creds = { username: state.adminUsername, passkey: state.adminPasskey };
-  let url = `${API_BASE}${path}`;
-  let body;
-  if(method === 'GET'){
-    url += (path.includes('?') ? '&' : '?') + `username=${encodeURIComponent(creds.username)}&passkey=${encodeURIComponent(creds.passkey)}`;
-  } else {
-    body = JSON.stringify(Object.assign({}, opts.body || {}, creds));
-  }
-  const res = await fetch(url, { method, headers:{'Content-Type':'application/json'}, body });
-  const data = await res.json().catch(() => ({}));
-  if(res.status === 401){ state.adminAuthed = false; clearAdminSession(); stopAdminNotificationPolling(); state.adminError = 'Session expired. Log in again.'; renderAdmin(); throw new Error('unauthorized'); }
-  return data;
+  const o = opts || {};
+  const method = o.method || 'GET';
+  const res = await api(path, { method, body: method === 'GET' ? undefined : (o.body || {}) });
+  if(res.status === 401) throw new Error('unauthorized'); // api() has already shown the login
+  return await res.json().catch(() => ({}));
 }
 
 async function loadAdminOrgs(){
@@ -10649,7 +10460,7 @@ function createAdminBannerStack(){
   return stack;
 }
 function showAdminNotificationBanner(n){
-  const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
+  const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
   const title = typeLabels[n.type] || n.type || 'New notification';
   if(typeof Notification !== 'undefined' && Notification.permission === 'granted'){
     try{
@@ -10733,11 +10544,7 @@ async function subscribeAdminToPush(){
         applicationServerKey: urlBase64ToUint8Array(ADMIN_PUSH_VAPID_PUBLIC_KEY)
       });
     }
-    await fetch(`${API_BASE}/api/admin/push-subscribe`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ username: state.adminUsername, passkey: state.adminPasskey, subscription: sub.toJSON() })
-    });
+    await adminFetch('/api/admin/push-subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
     return true;
   }catch(e){
     console.error('subscribeAdminToPush failed', e);
@@ -10771,11 +10578,7 @@ async function unsubscribeAdminFromPush(){
     if(sub){
       const endpoint = sub.endpoint;
       await sub.unsubscribe();
-      await fetch(`${API_BASE}/api/admin/push-unsubscribe`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: state.adminUsername, passkey: state.adminPasskey, endpoint })
-      });
+      await adminFetch('/api/admin/push-unsubscribe', { method: 'POST', body: { endpoint } });
     }
     return true;
   }catch(e){
@@ -10808,9 +10611,9 @@ function renderBoatSuspendedPage(boat){
       </div>
     </div>
   `;
-  document.getElementById('boat-suspended-back-btn').addEventListener('click', () => {
-    renderOrgArea();
-  });
+  const back = document.getElementById('boat-suspended-back-btn');
+  if(authRole() === 'owner') back.addEventListener('click', goToMyBoats);
+  else back.remove();
 }
 
 function showMessageBox(title, message){
@@ -10915,12 +10718,14 @@ function confirmAdminAction(label, onConfirm, withNote, withAmount){
   overlay.addEventListener('click', (e) => { if(e.target === overlay) close(); });
   const go = async () => {
     const errorEl = document.getElementById('admin-confirm-error');
-    if(input.value !== state.adminPasskey){
-      errorEl.textContent = 'Incorrect password.';
-      return;
-    }
     const btn = document.getElementById('admin-confirm-go');
     btn.disabled = true; btn.textContent = 'Working\u2026';
+    const check = await adminFetch('/api/admin/check-password', { method:'POST', body:{ passkey: input.value } }).catch(() => ({}));
+    if(!check.ok){
+      errorEl.textContent = check.error || 'Something went wrong. Try again.';
+      btn.disabled = false; btn.textContent = t('Confirm');
+      return;
+    }
     const note = withNote ? document.getElementById('admin-confirm-note').value.trim() : undefined;
     const amount = withAmount ? document.getElementById('admin-confirm-amount').value.trim() : undefined;
     try{
@@ -11321,12 +11126,7 @@ async function renderAdminSettingsPopupBody(){
     try{
       const data = await adminFetch('/api/admin/settings/credentials', { method:'POST', body:{ newUsername, newPassword } });
       if(!data.ok) throw new Error(data.error || 'Could not save.');
-      // The password just changed -- this device's saved admin session
-      // needs the new one too, or the next request gets rejected as
-      // unauthorized.
       state.adminUsername = newUsername;
-      state.adminPasskey = newPassword;
-      saveAdminSession(newUsername, newPassword);
       statusEl.textContent = 'Saved.';
       document.getElementById('as-password').value = '';
     }catch(e){
@@ -11626,7 +11426,7 @@ function renderAdminTabBody(){
       if(!document.getElementById('admin-body')) return;
       const notes = state.adminNotifications || [];
       const unreadCount = notes.filter(n => !n.read).length;
-      const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
+      const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
       body.innerHTML = `
         <button type="button" class="btn btn-ghost" id="admin-enable-push-btn" style="width:100%;margin-bottom:12px;">${state.adminPushSubscribed ? t('\u2713 Push Notifications Enabled \u2014 tap to disable') : t('\ud83d\udd14 Enable Push Notifications on This Device')}</button>
         ${unreadCount ? `<button type="button" class="btn btn-ghost" id="admin-notif-mark-all-btn" style="width:100%;margin-bottom:12px;">Mark all ${unreadCount} as read</button>` : ''}
@@ -11680,8 +11480,29 @@ function renderAdminTabBody(){
 }
 
 /* ---------------- Owner signup / org login (Phase 2) ---------------- */
+// Reads the owner's account and boats again. False if it couldn't.
+async function loadOrg(){
+  try{
+    const data = await withRetries(signal => api('/api/org/me', { signal }));
+    state.orgData = data.organization; state.orgBoats = data.boats || [];
+    return true;
+  }catch(e){ console.error('loadOrg failed', e); return false; }
+}
 function renderOrgArea(){
   hideNormalShell();
+  if(state.suspended){ showSuspendedAccount(state.suspended); signOut('owner'); state.suspended = null; state.orgScreen = 'login'; }
+  if(state.orgAuthed && !state.orgData){
+    // Signed in from an earlier visit: the boats still have to be loaded.
+    const area = document.getElementById('gate-area');
+    area.innerHTML = `<div class="empty" style="padding:48px 20px;">${t('Loading\u2026')}</div>`;
+    loadOrg().then(ok => {
+      if(state.entryMode !== 'org' || !state.orgAuthed) return;
+      if(ok){ renderOrgArea(); return; }
+      area.innerHTML = `<div class="empty" style="padding:48px 20px;">${t('Could not load. Check your connection and try again.')}<br><button type="button" class="btn btn-primary" id="org-retry-btn" style="margin-top:16px;">${t('Try again')}</button></div>`;
+      document.getElementById('org-retry-btn').addEventListener('click', renderOrgArea);
+    });
+    return;
+  }
   document.body.classList.toggle('plan-choice-screen', !!(state.orgAuthed && state.showPlanChoice));
   if(state.orgAuthed){
     if(state.showPlanChoice){ renderChoosePlanScreen(); return; }
@@ -11827,7 +11648,63 @@ function orgBackToStart(){
   handleHash();
 }
 
+// The first question of sign-up. It decides which half of the app the
+// account opens with, so it comes before any typing.
+const OWNER_TYPES = [
+  { id:'speedboat', icon:'speed', name:'Speedboats', hint:'Passengers, seats and tickets' },
+  { id:'cargo', icon:'cargo', name:'Cargo boats', hint:'Cargo, loading and delivery' },
+  { id:'both', icon:'trip', name:'Both', hint:'Speedboats and cargo boats' },
+];
+function renderOwnerTypeQuestion(){
+  const area = document.getElementById('gate-area');
+  area.innerHTML = `
+    <div class="sf-welcome">
+      <h2>${t('What do you own?')}</h2>
+      <p>${t('We set the app up for your boats.')}</p>
+      ${OWNER_TYPES.map(o => `<button type="button" class="sf-choice" data-owns="${o.id}"><span class="ic">${uiIcon(o.icon)}</span><span><b>${t(o.name)}</b><small>${t(o.hint)}</small></span></button>`).join('')}
+      <button type="button" class="btn btn-ghost" id="owns-login-btn" style="width:100%;margin-top:6px;">${t('Already registered? Log in')}</button>
+      <button type="button" class="btn btn-ghost" id="owns-back-btn" style="width:100%;border-color:transparent;">${t('Back')}</button>
+    </div>`;
+  area.querySelectorAll('[data-owns]').forEach(b => b.addEventListener('click', () => { state.signupOwns = b.dataset.owns; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); }));
+  document.getElementById('owns-login-btn').addEventListener('click', () => { state.orgScreen = 'login'; state.orgError = ''; renderOrgArea(); });
+  document.getElementById('owns-back-btn').addEventListener('click', orgBackToStart);
+}
+function renderSpeedboatSoon(){
+  const area = document.getElementById('gate-area');
+  area.innerHTML = `
+    <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
+      <div class="panel" id="soon-panel">
+        <h2>${t('Speedboats are coming soon')}</h2>
+        <p class="sub">${t('Seats, bookings and tickets are being built now. Leave your number and we will tell you when it opens.')}</p>
+        <label for="soon-mobile">${t('Your mobile number')}</label>
+        <input type="tel" id="soon-mobile" autocomplete="tel">
+        <div class="pin-error" id="soon-error" role="alert"></div>
+        <button type="button" class="btn btn-primary" id="soon-send-btn" style="width:100%;margin:10px 0;">${t('Tell me when it opens')}</button>
+        <button type="button" class="btn btn-ghost" id="soon-back-btn" style="width:100%;border-color:transparent;">${t('Back')}</button>
+      </div>
+    </div>`;
+  const ok = wireMobileValidation('soon-mobile');
+  document.getElementById('soon-back-btn').addEventListener('click', () => { state.signupOwns = null; renderOrgArea(); });
+  document.getElementById('soon-send-btn').addEventListener('click', async e => {
+    if(!ok()) return;
+    const btn = e.currentTarget, errorEl = document.getElementById('soon-error');
+    btn.disabled = true; errorEl.textContent = '';
+    try{
+      const res = await api('/api/speedboat-interest', { method:'POST', body:{ mobile: document.getElementById('soon-mobile').value.trim() } });
+      if(!res.ok) throw requestError(res, await res.json().catch(() => null));
+      document.getElementById('soon-panel').innerHTML = `<h2>${t('Thank you')}</h2><p class="sub">${t('We will contact you when speedboat booking opens.')}</p><button type="button" class="btn btn-primary" id="soon-done-btn" style="width:100%;">${t('Close')}</button>`;
+      document.getElementById('soon-done-btn').addEventListener('click', () => { state.signupOwns = null; orgBackToStart(); });
+    }catch(err){
+      console.error('speedboat interest failed', err);
+      btn.disabled = false;
+      errorEl.textContent = t(err.status ? err.message : 'Something went wrong. Try again.');
+    }
+  });
+}
+
 function renderSignupForm(){
+  if(!state.signupOwns){ renderOwnerTypeQuestion(); return; }
+  if(state.signupOwns === 'speedboat'){ renderSpeedboatSoon(); return; }
   const area = document.getElementById('gate-area');
   area.innerHTML = `
     <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
@@ -11839,6 +11716,9 @@ function renderSignupForm(){
         <input type="text" id="su-owner-name" placeholder="e.g. Ahmed Bassam" autocomplete="off">
         <label>${t("Owner's personal mobile number *")}</label>
         <input type="tel" id="su-mobile" autocomplete="off">
+        ${state.signupOwns === 'both' ? `
+          <label for="su-boat-kind">${t('What kind of boat is your first one?')}</label>
+          <select id="su-boat-kind"><option value="cargo" selected>${t('Cargo boat')}</option><option value="speedboat" disabled>${t('Speedboat (coming soon)')}</option></select>` : ''}
         <label>${t("Boat name *")}</label>
         <input type="text" id="su-boat-name" placeholder="${t("e.g. GreenLine Cargo")}" autocomplete="off">
 
@@ -11861,7 +11741,7 @@ function renderSignupForm(){
   wireMobileValidation('su-mobile');
   document.getElementById('su-submit-btn').addEventListener('click', submitSignup);
   document.getElementById('su-login-instead-btn').addEventListener('click', () => { state.orgScreen = 'login'; state.orgError=''; renderOrgArea(); });
-  document.getElementById('su-back-btn').addEventListener('click', orgBackToStart);
+  document.getElementById('su-back-btn').addEventListener('click', () => { state.signupOwns = null; state.orgError = ''; renderOrgArea(); });
 }
 
 // Additional Setup Information -- optional signup fields (boat contact,
@@ -12230,6 +12110,7 @@ async function submitSignup(){
     viberLink: extras.viberLink,
     socialLinks: extras.socialLinks.split('\n').map(s=>s.trim()).filter(Boolean),
     passkey: val('su-passkey'),
+    ownerType: state.signupOwns,
   };
 
   const requiredMap = { boatName:'su-boat-name', ownerName:'su-owner-name', mobile:'su-mobile', passkey:'su-passkey' };
@@ -12262,13 +12143,15 @@ async function submitSignup(){
     });
     const data = await res.json().catch(() => ({}));
     btn.disabled = false; btn.textContent = t('Sign Up');
-    if(res.ok && data.ok){
+    if(res.ok && data.token){
       state.orgSignupTotpSecret = data.totpSecret;
       state.orgAuthed = true;
       state.showPlanChoice = true;
-      state.orgPasskey = body.passkey;
+      state.signupOwns = null;
+      saveSession('owner', null, null, data.token);
+      history.replaceState(null, '', '#org'); // so a refresh comes back to their boats
       state.orgData = {
-        id: data.organizationId, boatName: body.boatName, ownerName: body.ownerName,
+        id: data.organizationId, ownerType: data.ownerType, boatName: body.boatName, ownerName: body.ownerName,
         contactNumber: body.contactNumber || body.mobile, gmail: body.gmail, mobile: body.mobile,
         bankAccountName: body.bankAccountName, bankAccountNumber: body.bankAccountNumber,
         trackingLink: body.trackingLink, viberLink: body.viberLink,
@@ -12439,7 +12322,7 @@ function renderOrgLogin(){
         <label style="text-align:left;display:block;margin:10px 0 4px;">${t("Password")}</label>
         <input type="password" id="ol-passkey" style="text-align:left;letter-spacing:normal;font-family:inherit;font-size:calc(16px * var(--en-scale));">
         <div style="text-align:left;margin:-4px 0 4px;"><a href="javascript:void(0)" id="ol-forgot-link" style="text-decoration:underline;color:var(--navy-deep);font-size:calc(13px * var(--en-scale));">Forgot password?</a></div>
-        <div class="pin-error" id="ol-error">${escapeHtml(state.orgError || '')}</div>
+        <div class="pin-error" id="ol-error">${escapeHtml(t(state.orgError || ''))}</div>
         <div id="ol-wait-note" style="display:none;font-size:calc(12px * var(--en-scale));color:var(--ink-soft);text-align:left;margin:-2px 0 8px;">This can take up to a minute if the server has been idle.</div>
         <button class="btn btn-primary" id="ol-submit-btn" style="width:100%;margin:10px 0;">${t("Log In")}</button>
         <button class="btn btn-ghost" id="ol-signup-instead-btn" style="width:100%;margin-bottom:8px;">${t("New here? Register")}</button>
@@ -12486,20 +12369,17 @@ function renderOrgLogin(){
       clearTimeout(waitNoteTimer); clearTimeout(timeoutTimer);
       waitNote.style.display = 'none';
       btn.disabled = false; btn.textContent = t('Log In');
-      if(res.ok && data.ok){
-        state.orgAuthed = true; state.orgPasskey = passkey;
+      if(res.ok && data.token){
+        state.orgAuthed = true; state.orgError = '';
         state.orgData = data.organization; state.orgBoats = data.boats || [];
+        saveSession('owner', null, null, data.token);
         renderOrgArea();
       } else {
         if(res.status === 403){
           errorEl.textContent = '';
-          const warning = suspensionDeleteWarning(data && data.suspendedAt);
-          const parts = [(data && data.error) || 'This account has been suspended.'];
-          if(data && data.note) parts.push(`Reason given: "${data.note}"`);
-          if(warning) parts.push(warning);
-          showMessageBox('Account Suspended', parts.join('\n\n'));
+          showSuspendedAccount(data);
         } else {
-          errorEl.textContent = (data && data.error) || 'Login failed.';
+          errorEl.textContent = (data.ok || data.waitSeconds) ? signInError(data) : (data.error || 'Login failed.');
         }
         markFieldError('ol-mobile', false);
         markFieldError('ol-passkey', true);
@@ -12518,6 +12398,14 @@ function renderOrgLogin(){
   document.getElementById('ol-passkey').addEventListener('keydown', (e) => { if(e.key==='Enter') submit(); });
   document.getElementById('ol-signup-instead-btn').addEventListener('click', () => { state.orgScreen = 'signup'; state.orgError=''; renderOrgArea(); });
   document.getElementById('ol-back-btn').addEventListener('click', orgBackToStart);
+}
+
+function showSuspendedAccount(data){
+  const warning = suspensionDeleteWarning(data.suspendedAt);
+  const parts = [data.error || 'This account has been suspended.'];
+  if(data.note) parts.push(`Reason given: "${data.note}"`);
+  if(warning) parts.push(warning);
+  showMessageBox('Account Suspended', parts.join('\n\n'));
 }
 
 function renderOrgForgotPassword(){
@@ -12765,28 +12653,21 @@ function renderOrgDashboard(){
 
   wireTruncatableLinks(['acct-tracking-link', 'acct-viber-link']);
   document.getElementById('org-logout-btn').addEventListener('click', () => {
-    state.orgAuthed = false; state.orgData = null; state.orgBoats = null; state.orgPasskey = '';
+    signOut('owner');
     state.orgSignupTotpSecret = null; state.boatRequestOpen = false; state.orgScreen = 'login'; state.showPlanChoice = false;
-    state.lang = 'en';
-    applyLangDirection();
-    applyStaticTranslations();
-    state.darkTheme = false;
-    applyTheme();
+    resetToEnglish();
     renderOrgArea();
   });
   document.querySelectorAll('[data-open-dispatch]').forEach(b => b.addEventListener('click', async () => {
     const boatId = b.dataset.openDispatch;
+    b.disabled = true;
     CURRENT_BOAT_ID = boatId;
+    resumeSessionState('owner', null);
+    saveSession('owner', null, boatId);
     await refreshData();
-    state.entryMode = 'internal';
-    state.gateRole = 'owner';
-    state.role = 'owner';
-    state.staffName = null;
-    state.tab = DEFAULT_TAB.owner;
-    saveSession('owner', 'owner', null, boatId);
+    if(state.entryMode !== 'internal') return; // left while it was loading
     history.replaceState(null, '', '#' + OWNER_HASH + '/' + boatId);
     render();
-    startPolling();
   }));
   document.querySelectorAll('[data-view-suspend-reason]').forEach(b => b.addEventListener('click', () => {
     const boat = boats.find(x => x.id === b.dataset.viewSuspendReason);
@@ -12854,17 +12735,10 @@ function renderOrgDashboard(){
     errorEl.textContent = '';
     btn.disabled = true; btn.textContent = 'Adding\u2026';
     try{
-      const res = await fetch(`${API_BASE}/api/boats/first-free`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ organizationId: org.id, passkey: state.orgPasskey, boatName, contactNumber })
-      });
+      const res = await api('/api/boats/first-free', { method:'POST', body: { boatName, contactNumber } });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok){
-        const refreshed = await fetch(`${API_BASE}/api/org-login`, {
-          method:'POST', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({ mobile: org.mobile, passkey: state.orgPasskey })
-        }).then(r => r.json()).catch(() => null);
-        if(refreshed && refreshed.ok) state.orgBoats = refreshed.boats || [];
+        await loadOrg();
         renderOrgDashboard();
       } else {
         btn.disabled = false; btn.textContent = t('+ Add Your Free Boat');
@@ -12934,10 +12808,7 @@ function renderOrgDashboard(){
     try{
       let screenshot = null;
       if(file) screenshot = await compressImageToDataUrl(file, 800, 0.55);
-      const res = await fetch(`${API_BASE}/api/boat-requests`, {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({ organizationId: org.id, passkey: state.orgPasskey, requestedBoatName: name, contactNumber, paymentScreenshot: screenshot })
-      });
+      const res = await api('/api/boat-requests', { method:'POST', body: { requestedBoatName: name, contactNumber, paymentScreenshot: screenshot } });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok){
         state.boatRequestOpen = false;
@@ -12945,11 +12816,7 @@ function renderOrgDashboard(){
           // The boat already exists server-side -- refresh the boat list
           // (same pattern as the free-first-boat flow) so it shows up
           // immediately instead of the org having to log out/in.
-          const refreshed = await fetch(`${API_BASE}/api/org-login`, {
-            method:'POST', headers:{'Content-Type':'application/json'},
-            body: JSON.stringify({ mobile: org.mobile, passkey: state.orgPasskey })
-          }).then(r => r.json()).catch(() => null);
-          if(refreshed && refreshed.ok) state.orgBoats = refreshed.boats || [];
+          await loadOrg();
           alert(t('Boat added.'));
         } else {
           alert(t('Request submitted. It will be reviewed once your payment is confirmed.'));
@@ -12969,6 +12836,16 @@ function renderOrgDashboard(){
 }
 
 /* ---------------- Routing ---------------- */
+// #staff/<boatId> and #manager/<boatId>: straight in if this phone is still
+// signed in to that boat, otherwise the PIN screen.
+function openStaffLink(role, boatId){
+  const alreadyIn = state.entryMode === 'internal' && state.role === role && CURRENT_BOAT_ID === boatId;
+  if(!alreadyIn && !resumeSession(role, boatId)){
+    CURRENT_BOAT_ID = boatId;
+    Object.assign(state, { entryMode: 'internal', gateRole: role, role: null, gateMode: 'signin' });
+  }
+  return openBoat();
+}
 function handleHash(){
   applyStaticTranslations();
   const h = (location.hash || '').replace('#','');
@@ -13003,20 +12880,9 @@ function handleHash(){
     return;
   }
 
-  if(h.startsWith('reset-pin/')){
-    const token = decodeURIComponent(h.slice('reset-pin/'.length));
-    state.entryMode = 'internal'; state.gateRole = 'owner'; state.role = null;
-    state.gateStage = 'reset-confirm'; state.resetToken = token;
-    state.resetMsg = ''; state.resetError = '';
-    render();
-    return;
-  }
-
-  if(h === OWNER_HASH || h.startsWith(OWNER_HASH + '/')){
-    // The numeric Owner PIN gate is retired -- Owners authenticate
-    // exclusively through #org (boat name + passkey) now, which is real
-    // authentication rather than a light PIN gate. Any #owner link just
-    // sends them to the real login screen.
+  if(h === OWNER_HASH || h.startsWith(OWNER_HASH + '/') || h.startsWith('reset-pin')){
+    // Owners sign in with their mobile number and PIN. Old #owner and
+    // #reset-pin links lead there too.
     location.hash = 'org';
     return;
   }
@@ -13026,15 +12892,7 @@ function handleHash(){
       renderInvalidLinkScreen('This staff link is missing a boat reference. Ask your boat owner for the correct sign-in link from their Settings.');
       return;
     }
-    const switchingBoat = boatId !== CURRENT_BOAT_ID;
-    CURRENT_BOAT_ID = boatId;
-    if(switchingBoat || !(state.role === 'staff')){
-      state.entryMode = 'internal'; state.gateRole = 'staff'; state.role = null; state.gateStage = 'pick'; state.gateMode = 'signin';
-      if(switchingBoat) clearSession('staff');
-    }
-    if(switchingBoat){ refreshData().then(render); return; }
-    render();
-    return;
+    return openStaffLink('staff', boatId);
   }
   if(h === MANAGER_HASH || h.startsWith(MANAGER_HASH + '/')){
     const boatId = h.includes('/') ? h.split('/')[1] : null;
@@ -13042,15 +12900,7 @@ function handleHash(){
       renderInvalidLinkScreen('This manager link is missing a boat reference. Ask your boat owner for the correct sign-in link from their Settings.');
       return;
     }
-    const switchingBoat = boatId !== CURRENT_BOAT_ID;
-    CURRENT_BOAT_ID = boatId;
-    if(switchingBoat || !(state.role === 'manager')){
-      state.entryMode = 'internal'; state.gateRole = 'manager'; state.role = null; state.gateStage = 'pick';
-      if(switchingBoat) clearSession('manager');
-    }
-    if(switchingBoat){ refreshData().then(render); return; }
-    render();
-    return;
+    return openStaffLink('manager', boatId);
   }
 
   // Customer entry (senders/receivers) is boat-scoped via #c/<boatId>, same
@@ -13062,15 +12912,12 @@ function handleHash(){
       renderInvalidLinkScreen('This link is missing a boat reference. Ask the boat owner for the correct customer check-in link.');
       return;
     }
-    const switchingBoat = boatId !== CURRENT_BOAT_ID;
     CURRENT_BOAT_ID = boatId;
     state.entryMode = 'customer';
     if(!['sender','receiver'].includes(state.role)) state.role = 'sender';
     const page = h.split('/')[2];
     state.tab = getRoleTabs().sender.some(x => x.id === page) ? page : 'start';
-    if(switchingBoat){ refreshData().then(render); return; }
-    render();
-    return;
+    return openBoat();
   }
 
   if(state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role)){
@@ -13163,10 +13010,21 @@ function currentPollIntervalMs(){
   return 8000;
 }
 async function pollCycle(){
-  if(pollInFlight || !navigator.onLine){ scheduleNextPoll(); return; }
+  const boatId = CURRENT_BOAT_ID, role = state.role;
+  if(pollInFlight || !navigator.onLine || !boatId || !state.role || !['internal','customer'].includes(state.entryMode) || state.suspended){ scheduleNextPoll(); return; }
   pollInFlight = true;
   pollCycleCount++;
   try{
+    if(state.entryMode === 'customer'){
+      // Only the trip can change under a customer: is it still loading?
+      const boat = await fetch(`${API_BASE}/api/public/boats/${boatId}`).then(r => r.ok ? r.json() : null).catch(() => null);
+      if(!boat || state.entryMode !== 'customer' || boatId !== CURRENT_BOAT_ID) return;
+      const trips = boat.trip ? [boat.trip] : [];
+      if(JSON.stringify(trips) === JSON.stringify(state.trips)) return;
+      state.trips = trips;
+      if(!document.getElementById('panel').querySelector('form, #track-input')) render();
+      return;
+    }
     // Settings (routes, staff PINs, bank details, social links) change far
     // less often than shipments do -- checking it on every single poll
     // wastes a request almost every time for data that's usually
@@ -13181,8 +13039,9 @@ async function pollCycle(){
     const [liteShipments, freshTrips, freshSettings] = await Promise.all([
       loadShipmentsLite(),
       apiGet('trips', null),
-      shouldCheckSettings ? loadSettings() : Promise.resolve(state.settings)
+      shouldCheckSettings ? apiGet('settings', null) : Promise.resolve(null)
     ]);
+    if(boatId !== CURRENT_BOAT_ID || role !== state.role) return; // signed out or switched while waiting
     // The lite fetch deliberately omits photos -- merge in whatever
     // we already have locally before comparing/adopting, otherwise
     // every shipment would look "changed" purely because its photo
@@ -13194,13 +13053,14 @@ async function pollCycle(){
     // versus how often polling runs.
     const localPhotosById = {};
     state.shipments.forEach(s => { if(s.photo) localPhotosById[s.id] = s.photo; });
-    const freshShipments = liteShipments.map(s => localPhotosById[s.id] ? Object.assign({}, s, { photo: localPhotosById[s.id] }) : s);
+    const freshShipments = (liteShipments || state.shipments).map(s => localPhotosById[s.id] ? Object.assign({}, s, { photo: localPhotosById[s.id] }) : s);
     const shipmentsChanged = JSON.stringify(freshShipments) !== JSON.stringify(state.shipments);
-    const settingsChanged = shouldCheckSettings && JSON.stringify(freshSettings) !== JSON.stringify(state.settings);
+    const newSettings = freshSettings && Object.assign({}, DEFAULT_SETTINGS, freshSettings);
+    const settingsChanged = !!newSettings && JSON.stringify(newSettings) !== JSON.stringify(state.settings);
     const tripsChanged = Array.isArray(freshTrips) && JSON.stringify(freshTrips) !== JSON.stringify(state.trips);
     if(shipmentsChanged) state.shipments = freshShipments;
     if(tripsChanged) state.trips = freshTrips;
-    if(settingsChanged) state.settings = freshSettings;
+    if(settingsChanged) state.settings = newSettings;
     if(shipmentsChanged || tripsChanged || settingsChanged){
       const typingInField = document.activeElement && ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName) && document.getElementById('panel').contains(document.activeElement);
       const hasOpenForm = typingInField || state.addCustomerOpen || !!document.getElementById('create-trip-btn') || !!document.getElementById('load-modal-overlay');
@@ -13212,13 +13072,13 @@ async function pollCycle(){
     // -- checking timestamps doesn't need to happen that often for a
     // 3-hour threshold) check whether any delivered shipment's photo
     // retention window has passed.
-    if(INTERNAL_ROLES.includes(state.role) && pollCycleCount % 20 === 3){
+    if(isTripLead() && pollCycleCount % 20 === 3){
       cleanupExpiredDeliveryPhotos().catch(e => console.error('photo cleanup failed', e));
     }
     // Same idea, offset to a different cycle so the two don't both fire at
     // once -- checks whether any delivered+paid shipment has passed its
     // 12-hour retention window and folds/removes it if so.
-    if(INTERNAL_ROLES.includes(state.role) && pollCycleCount % 20 === 13){
+    if(isTripLead() && pollCycleCount % 20 === 13){
       cleanupCompletedShipments().catch(e => console.error('completed-shipment cleanup failed', e));
     }
   } finally {
@@ -13243,125 +13103,54 @@ async function init(){
   // height a moment after the page first paints. Both get corrected here.
   window.scrollTo(0, 0);
 
-  // Which role, if any, does the current hash itself name? Direct role
-  // links only ever resume from that same role's own saved session --
-  // never another role's, even if one happens to be saved on this device.
-  // A hash that doesn't name a role at all (e.g. #dashboard/#settings,
-  // which only occur mid-session -- reaching one on a fresh load means a
-  // refresh happened while an internal tab was open) falls back to
-  // whichever role was last active, since there's nothing else to go on.
   const rawHash = (location.hash || '').replace('#','');
-  let hashRole = null;
-  if(rawHash === OWNER_HASH || rawHash.startsWith(OWNER_HASH + '/')) hashRole = 'owner';
-  else if(rawHash === INTERNAL_HASH || rawHash.startsWith(INTERNAL_HASH + '/')) hashRole = 'staff';
-  else if(rawHash === MANAGER_HASH || rawHash.startsWith(MANAGER_HASH + '/')) hashRole = 'manager';
-  const resumeRole = hashRole || loadLastActiveRole();
-  const session = resumeRole ? loadSession(resumeRole) : null;
+  const [first, boatInLink] = rawHash.split('/');
   applyHomeScreenBranding(rawHash);
+  let signInAgain = false;
+  try{ signInAgain = !!sessionStorage.getItem(NOTICE_KEY); sessionStorage.removeItem(NOTICE_KEY); }catch(e){}
 
-  // Figure out which boat's data to load BEFORE fetching anything -- from
-  // the URL if it names one (#owner/<boatId> or #staff/<boatId>), else from
-  // a saved session, else the default fallback set above.
-  let boatIdFromHash = null;
-  if(rawHash.startsWith(OWNER_HASH + '/')) boatIdFromHash = rawHash.slice(OWNER_HASH.length + 1);
-  else if(rawHash.startsWith(INTERNAL_HASH + '/')) boatIdFromHash = rawHash.slice(INTERNAL_HASH.length + 1);
-  else if(rawHash.startsWith(MANAGER_HASH + '/')) boatIdFromHash = rawHash.slice(MANAGER_HASH.length + 1);
-  else if(rawHash.startsWith('c/')) boatIdFromHash = rawHash.split('/')[1];
-  if(boatIdFromHash) CURRENT_BOAT_ID = boatIdFromHash;
-  else if(session && session.boatId) CURRENT_BOAT_ID = session.boatId;
-
-  await refreshData();
-  hideStartupLoading();
-  resumeGpsTrackingIfAny();
-
-  const initialHash = rawHash;
-  if(initialHash === 'admin' || initialHash.startsWith('admin/')){
+  // A refresh should never sign anybody out. Links that name a role only
+  // pick up that role's saved session; #dashboard, #settings and so on only
+  // occur mid-session, so they belong to whichever role was last active.
+  // Customer links, sign-up and the admin page never use one.
+  const linkRole = { [OWNER_HASH]:'owner', org:'owner', [INTERNAL_HASH]:'staff', [MANAGER_HASH]:'manager' }[first];
+  const role = ['c','admin','signup'].includes(first) ? null
+    : linkRole || (rawHash === '' && loadSession('owner') ? 'owner' : loadLastActiveRole());
+  if(first === 'admin'){
     state.entryMode = 'admin';
-    state.lang = 'en';
-    applyLangDirection();
-    applyStaticTranslations();
-    state.darkTheme = false;
-    applyTheme();
     const adminSession = loadAdminSession();
-    if(adminSession && adminSession.username && adminSession.passkey){
+    if(adminSession){
+      _tokens.admin = adminSession.token;
       state.adminAuthed = true;
-      state.adminUsername = adminSession.username;
-      state.adminPasskey = adminSession.passkey;
       startAdminNotificationPolling();
     }
-    renderAdmin();
-    tickClock();
-    setInterval(tickClock, 30000);
-    return;
-  }
-
-  // A refresh should never log someone out. If we're about to show the
-  // org login/landing screen but a valid owner session already exists for
-  // a specific boat, resume straight into that boat's app instead. Always
-  // checks the OWNER session specifically here (never staff/manager) --
-  // this is the org login screen, so only an owner session is relevant.
-  const ownerSessionForOrgResume = (initialHash === 'org' || initialHash === '') ? loadSession('owner') : null;
-  if(ownerSessionForOrgResume && ownerSessionForOrgResume.boatId){
-    state.entryMode = 'internal';
-    state.gateRole = 'owner';
-    state.role = 'owner';
-    state.staffName = null;
-    state.tab = DEFAULT_TAB.owner;
-    history.replaceState(null,'','#'+OWNER_HASH+'/'+ownerSessionForOrgResume.boatId);
-    render();
-    tickClock();
-    setInterval(tickClock, 30000);
-    startPolling();
-    return;
-  }
-
-  if(initialHash === 'signup' || initialHash === 'org' || initialHash.startsWith('org/')){
-    state.entryMode = 'org';
-    state.orgScreen = initialHash === 'signup' ? 'signup' : 'login';
-    renderOrgArea();
-    tickClock();
-    setInterval(tickClock, 30000);
-    return;
-  }
-
-  const isResetLink = rawHash.startsWith('reset-pin/');
-  const isCustomerLink = rawHash === 'c' || rawHash.startsWith('c/');
-  // A stored session must only auto-log-in if it's for the SAME boat being
-  // requested -- otherwise clicking someone else's #owner/<boatId> link
-  // while already signed into a different boat would silently grant owner
-  // access to that other boat without ever checking its PIN. An explicit
-  // #c/<boatId> customer link must always win regardless of any saved
-  // internal session too -- otherwise testing your own customer check-in
-  // link while logged in as Owner on the same browser silently redirects
-  // straight to the Owner Dashboard instead of the customer form.
-  const sessionMatchesRequestedBoat = !boatIdFromHash || (session && session.boatId === boatIdFromHash);
-  if(!isResetLink && !isCustomerLink && session && (session.role === 'owner' || session.role === 'staff' || session.role === 'manager') && sessionMatchesRequestedBoat){
-    // Re-check the session still makes sense (e.g. a staff/manager PIN
-    // could have been removed from another device while this one stayed
-    // logged in).
-    const stillValid = session.role === 'owner'
-      ? true
-      : session.role === 'manager'
-        ? !session.staffName || (state.settings.managerUsers||[]).some(u => u.name === session.staffName)
-        : !session.staffName || (state.settings.staffUsers||[]).some(u => u.name === session.staffName);
-    if(stillValid){
-      state.entryMode = 'internal';
-      state.gateRole = session.gateRole || session.role;
-      state.role = session.role;
-      state.staffName = session.staffName;
-      const h = rawHash;
-      const tabs = getRoleTabs()[state.role].map(t => t.id);
-      state.tab = tabs.includes(h) ? h : DEFAULT_TAB[state.role];
-      if(('#'+state.tab) !== location.hash) history.replaceState(null,'','#'+state.tab);
-      render();
-    } else {
-      clearSession(resumeRole);
-      handleHash();
+  } else if(role === 'owner' || (role && !linkRole)){
+    const saved = readSavedSession(role);
+    if(resumeSession(role, linkRole && first !== 'org' ? boatInLink : null)){
+      if(state.entryMode === 'internal'){
+        saveSession(role, state.staffName, CURRENT_BOAT_ID);
+        if(getRoleTabs()[role].some(x => x.id === rawHash)) state.tab = rawHash;
+        if(role !== 'owner' || !linkRole) history.replaceState(null, '', '#' + state.tab);
+        await openBoat();
+        hideStartupLoading();
+        if(isTripLead()) resumeGpsTrackingIfAny();
+        startApp();
+        return;
+      }
+      history.replaceState(null, '', '#org');
+    } else if(saved && saved.boatId){
+      // Signed in before sessions existed: straight to the right sign-in.
+      clearSession(role);
+      signInAgain = true;
+      history.replaceState(null, '', '#' + gateHash(role, saved.boatId));
     }
-  } else {
-    if(!sessionMatchesRequestedBoat) clearSession(resumeRole);
-    handleHash();
   }
+  if(signInAgain) state.notice = state.orgError = 'Please sign in again.';
+  await handleHash();
+  hideStartupLoading();
+  startApp();
+}
+function startApp(){
   window.scrollTo(0, 0);
   setTimeout(() => { window.scrollTo(0, 0); setAppHeight(); }, 300);
 
