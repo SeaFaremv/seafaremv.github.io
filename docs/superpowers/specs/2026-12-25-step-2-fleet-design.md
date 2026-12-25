@@ -103,7 +103,7 @@ Customers see none of it.
 
 ## Records
 
-- New tables, one row per entry: fuel, engine hours, faults, repairs, papers.
+- One new table with a row for every fuel, hours, fault, repair and paper entry.
   Boat details are new columns on the boat. Nothing existing changes.
 - Two people saving at once both keep their entry.
 - Every entry keeps who made it and when. The time shown is Maldives time.

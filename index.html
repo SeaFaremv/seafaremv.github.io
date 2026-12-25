@@ -1930,6 +1930,8 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
+<link rel="stylesheet" href="fleet/fleet.css?v=1">
+<script src="fleet/fleet.js?v=1"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -2938,6 +2940,7 @@ const TR = {
   "Tap a boat to open it.": "ހުޅުވުމަށް ދޯންޏަށް ފިއްތަވާ.",
   "Open": "ހުޅުވާ"
 };
+if(typeof FLEET_DV !== 'undefined') Object.assign(TR, FLEET_DV);
 function t(s){
   return (state.lang === 'dv' && TR[s]) ? TR[s] : s;
 }
@@ -3670,6 +3673,7 @@ function signOut(role){
   delete _tokens[role];
   if(role === 'admin'){ clearAdminSession(); return; }
   clearSession(role);
+  window.forgetFleet?.();
   Object.assign(state, { shipments: [], trips: [], rates: [], settings: Object.assign({}, DEFAULT_SETTINGS), orgAuthed: false, orgData: null, orgBoats: null });
   _loadedFor = null;
 }
@@ -4207,11 +4211,11 @@ function getRoles(){
 // later (via Settings) would leave Home/Invoices/Shipments/Track/Settings
 // stuck in the old language while everything else on the page updates.
 function getRoleTabs(){
-  const lead = [{id:'dashboard',label:t('Trip'),icon:'trip'},{id:'shipments',label:t('Cargo'),icon:'cargo'},{id:'settings',label:t('More'),icon:'more'},{id:'invoices',hidden:true},{id:'track',hidden:true}];
+  const lead = first => [{id:'fleet',label:t(first),icon:'fleet'},{id:'dashboard',label:t('Trip'),icon:'trip'},{id:'shipments',label:t('Cargo'),icon:'cargo'},{id:'settings',label:t('More'),icon:'more'},{id:'invoices',hidden:true},{id:'track',hidden:true}];
   const customer = [{id:'start',hidden:true},{id:'checkin',label:t('Send cargo'),icon:'cargo'},{id:'track',label:t('Find my cargo'),icon:'search'}];
   return {
-    owner: lead, manager: lead,
-    staff: [{id:'dashboard',label:t('Trip'),icon:'trip'},{id:'shipments',label:t('Cargo'),icon:'cargo'}],
+    owner: lead('Fleet'), manager: lead('Boat'),
+    staff: [{id:'dashboard',label:t('Trip'),icon:'trip'},{id:'shipments',label:t('Cargo'),icon:'cargo'},{id:'fleet',label:t('Boat'),icon:'fleet'}],
     sender: customer, receiver: customer,
   };
 }
@@ -4241,7 +4245,7 @@ async function refreshData(){
   // Loaded together: on a slow connection the wait is then the slowest
   // single request instead of all four added up.
   const [shipments, rates, trips, settings] = await Promise.all([
-    loadShipments(), loadRates(), loadTrips(), loadSettings()
+    loadShipments(), loadRates(), loadTrips(), loadSettings(), window.loadFleetBoat?.()
   ]);
   state.shipments = shipments;
   state.rates = rates;
@@ -4493,11 +4497,27 @@ function logoutInternal(){
 }
 // Leaves the open boat but stays signed in.
 function goToMyBoats(){
-  Object.assign(state, { role: null, tab: null, staffName: null, entryMode: 'org', orgAuthed: true, suspended: null });
+  window.forgetFleet?.();
+  Object.assign(state, { role: null, tab: null, staffName: null, entryMode: 'org', orgAuthed: true, orgData: null, orgBoats: null, suspended: null });
   saveSession('owner', null, null);
   history.replaceState(null, '', '#org');
-  renderOrgArea();
-  loadOrg().then(ok => { if(ok && state.entryMode === 'org') renderOrgArea(); });
+  renderOrgArea(); // loads the boats again first
+}
+// Where a signed-in owner lands: the trip of their only boat, or the boat
+// list when they have more. False when no boat can be opened (none yet, or
+// all suspended); the older boat list says why.
+function openOwnerHome(){
+  const boats = (state.orgBoats || []).filter(b => b.status !== 'suspended' && (b.is_primary || isOrgPro() || state.orgBoats.length === 1));
+  if(!boats.length) return false;
+  const boat = boats.find(b => b.id === CURRENT_BOAT_ID) || boats.find(b => b.is_primary) || boats[0];
+  CURRENT_BOAT_ID = boat.id;
+  resumeSessionState('owner', null);
+  if((state.orgBoats || []).length > 1) state.tab = 'fleet';
+  saveSession('owner', null, boat.id);
+  history.replaceState(null, '', '#' + state.tab);
+  document.getElementById('gate-area').innerHTML = `<div class="empty" style="padding:48px 20px;">${t('Loading\u2026')}</div>`;
+  openBoat();
+  return true;
 }
 
 /* ---------------- Mode toggle (Sender / Receiver) ---------------- */
@@ -4515,6 +4535,7 @@ function renderTabs(){
     const id = b.dataset.tab;
     state.addCustomerOpen = false;
     if(id === 'settings') state.settingsTab = 'menu';
+    if(id === 'fleet') window.fleetHome?.();
     if(id === state.tab){ render(); document.getElementById('panel').scrollTop = 0; return; }
     location.hash = state.entryMode === 'customer' ? customerHash(id) : id;
   }));
@@ -5607,15 +5628,24 @@ async function attachPhoto(id, photo){
 async function markTripInTransit(tripId){
   let moved = 0;
   const now = new Date().toISOString();
-  await withFreshShipments(list => {
-    list.forEach(s => {
-      if(s.tripId === tripId && s.status === 'loaded'){ s.status = 'in_transit'; s.inTransitAt = now; moved++; }
-    });
-  });
-  await withFreshTrips(list => {
+  const setDeparted = gone => withFreshTrips(list => {
     const t = list.find(x => x.id === tripId);
-    if(t) t.departed = true;
+    if(t) t.departed = gone;
   });
+  // The trip goes first: the server refuses it for a boat that can't sail,
+  // and then no cargo has been changed.
+  await setDeparted(true);
+  try{
+    await withFreshShipments(list => {
+      moved = 0;
+      list.forEach(s => {
+        if(s.tripId === tripId && s.status === 'loaded'){ s.status = 'in_transit'; s.inTransitAt = now; moved++; }
+      });
+    });
+  }catch(e){
+    await setDeparted(false).catch(err => console.error('could not take the departure back', err));
+    throw e;
+  }
   return moved;
 }
 
@@ -5766,6 +5796,9 @@ async function handleGpsUpdate(tripId, pos){
           moved = await markTripInTransit(tripId);
         }catch(e){
           console.error('Auto markTripInTransit failed', e);
+          // Held back by a fault or repair: the Trip screen says so, and the
+          // next readings try again.
+          if(e.status === 423 && await window.loadFleetBoat?.() && state.tab === 'dashboard' && !state.addCustomerOpen) renderDashboard();
           return;
         }
         trip.departed = true;
@@ -8473,7 +8506,7 @@ function renderOwnerSettings(){
 
     <div class="settings-block">
       <h3 style="color:var(--red);">${t("Permanent Deletion")}</h3>
-      <p class="sub" style="margin-bottom:12px;">${t("Permanently deletes this boat \u2014 its trips, shipments, invoices, and staff/manager access. This cannot be undone.")}</p>
+      <p class="sub" style="margin-bottom:12px;">${t("Permanently deletes this boat \u2014 its trips, shipments, invoices, fleet records, and staff/manager access. This cannot be undone.")}</p>
       <button class="btn btn-danger" id="delete-boat-btn" style="width:100%;">${t("Delete This Boat")}</button>
     </div>
   `;
@@ -8510,7 +8543,7 @@ function openDeleteBoatPopup(){
   overlay.innerHTML = `
     <div class="panel" style="max-width:380px;width:100%;margin:0;border:1.5px solid var(--red);">
       <h3 style="margin-bottom:6px;color:var(--red);">${t("Delete This Boat?")}</h3>
-      <p class="sub" style="margin-bottom:12px;">${t("This permanently deletes this boat and everything on it \u2014 trips, shipments, invoices, and staff/manager access. This cannot be undone.")}</p>
+      <p class="sub" style="margin-bottom:12px;">${t("This permanently deletes this boat and everything on it \u2014 trips, shipments, invoices, fleet records, and staff/manager access. This cannot be undone.")}</p>
       <label>${t("Enter your account password to confirm")}</label>
       <input type="password" id="delete-boat-pin">
       <div class="pin-error" id="delete-boat-error"></div>
@@ -9157,10 +9190,18 @@ function render(){
   else if(state.tab === 'track') renderTrack();
   else if(state.tab === 'invoices') renderInvoices();
   else if(state.tab === 'settings') renderSettings();
+  else if(state.tab === 'fleet'){
+    if(window.renderFleet) renderFleet();
+    else { // the Fleet file didn't arrive: Trip and Cargo still work
+      document.getElementById('panel').innerHTML = `<div class="empty" style="padding:48px 20px;">${t('Could not load. Check your connection and try again.')}<br><button type="button" class="btn btn-primary" id="fleet-reload-btn" style="margin-top:16px;">${t('Try again')}</button></div>`;
+      document.getElementById('fleet-reload-btn').addEventListener('click', () => location.reload());
+    }
+  }
 }
 
 /* ---------------- Redesign: shared bits ---------------- */
 const UI_ICONS = {
+  fleet:'<path d="M12 3v12"/><path d="M12 4.500l6 8h-6"/><path d="M3.500 16h17l-2.500 4.500h-12z"/>',
   trip:'<path d="M3 17l1.5-6h15L21 17"/><path d="M5 17v2a1 1 0 001 1h12a1 1 0 001-1v-2"/><path d="M12 3v8"/><path d="M8 6l4-3 4 3"/>',
   cargo:'<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
   more:'<path d="M4 7h16M4 12h16M4 17h16"/>',
@@ -9239,12 +9280,15 @@ function renderTripCard(trip){
   if(trip.departureTime) when.push(`${t('Departure')} ${trip.departureTime}`);
   const lead = isTripLead();
   const leftHere = trip.arrivedIsland ? mine.filter(s => isOnBoard(s) && s.island === trip.arrivedIsland).length : 0;
+  const stopped = stage === 0 && window.fleetStop ? fleetStop() : '';
   let say = '', main = [], extra = [];
   if(!trip.active && lead){
     main.push(`<button class="btn btn-primary btn-lg" data-trip-active="${trip.id}">${t('Use this trip now')}</button>`);
   } else if(stage === 0){
     say = tf('{a} to load, {b} loaded.', {a:pending, b:aboard});
-    if(lead){
+    if(stopped) main.push(`<button class="btn btn-primary btn-lg" data-trip-fault>${t('See the fault')}</button>`);
+    if(lead && stopped) main.push(`<button class="btn btn-ghost btn-lg" disabled>${uiIcon('trip')}${t('Boat is leaving')}</button>`);
+    else if(lead){
       main.push(`<button class="btn ${pending ? 'btn-ghost' : 'btn-primary'} btn-lg" data-trip-depart="${trip.id}">${uiIcon('trip')}${t('Boat is leaving')}</button>`);
     }
   } else if(stage === 1){
@@ -9270,6 +9314,7 @@ function renderTripCard(trip){
       <h2 class="route">${escapeHtml(trip.origin)} ${state.lang === 'dv' ? '\u2190' : '\u2192'} ${escapeHtml((trip.destinations||[]).join(', '))}</h2>
       <p class="when">${escapeHtml(when.join(' \u00b7 '))}${trip.location ? `<br>${escapeHtml(trip.location)}` : ''}</p>
       <ol class="trip-steps">${steps.map((s,i) => `<li class="${i < stage ? 'done' : (i === stage ? 'now' : '')}"${i === stage ? ' aria-current="step"' : ''}>${t(s)}</li>`).join('')}</ol>
+      ${stopped ? stopNote(stopped, isGpsTrackingThisDevice(trip.id) ? 'GPS will not mark the boat as gone until this is cleared.' : 'Loading can go on, but the trip can\u2019t leave yet.') : ''}
       ${say ? `<p class="trip-say">${escapeHtml(say)}</p>` : ''}
       ${main.length ? `<div class="trip-main">${main.join('')}</div>` : ''}
       ${isGpsTrackingThisDevice(trip.id) ? `<div class="note" style="margin-top:12px;">${t('\ud83d\udccd GPS tracking is on \u2014 keep this phone on the boat, charged, and this page open.')}</div>` : ''}
@@ -9284,7 +9329,8 @@ function wireTripCard(root){
     renderDashboard();
     withFreshTrips(l => { l.forEach(x => { x.active = (x.id === id); }); }).then(() => renderDashboard());
   });
-  on('[data-trip-depart]', b => departTrip(b.dataset.tripDepart));
+  on('[data-trip-depart]', async b => { b.disabled = true; await departTrip(b.dataset.tripDepart); b.disabled = false; });
+  on('[data-trip-fault]', () => { if(isTripLead()) openFleetBoat(CURRENT_BOAT_ID, 'faults').then(() => { location.hash = 'fleet'; }); else location.hash = 'fleet'; });
   on('[data-trip-arrive]', b => chooseArrivedIsland(b.dataset.tripArrive));
   on('[data-trip-finish]', b => openFinishTripPopup(b.dataset.tripFinish));
   on('[data-trip-announce]', b => openAnnouncementPopup(b.dataset.tripAnnounce));
@@ -9297,6 +9343,9 @@ function wireTripCard(root){
 async function departTrip(tripId){
   const trip = (state.trips||[]).find(x => x.id === tripId);
   if(!trip) return;
+  const held = () => { renderDashboard(); alert(`${t('This boat can\u2019t sail')}: ${fleetStop()}`); };
+  await window.loadFleetBoat?.();
+  if(window.fleetStop?.()){ held(); return; }
   const mine = state.shipments.filter(s => s.tripId === tripId);
   const pending = mine.filter(s => s.status === 'pending').length;
   const loaded = mine.filter(s => s.status === 'loaded').length;
@@ -9307,6 +9356,7 @@ async function departTrip(tripId){
   try{ await markTripInTransit(tripId); }
   catch(e){
     console.error('markTripInTransit failed', e);
+    if(e.status === 423 && await window.loadFleetBoat?.() && fleetStop()){ held(); return; }
     alert(t('Could not mark this trip in transit. Check your connection and try again.'));
     return;
   }
@@ -9776,13 +9826,13 @@ function renderMore(){
       ${owner && !isProAccount() ? moreRow('star','Upgrade to Pro','data-act="pro"') : ''}
     </div>
     <div class="sf-list" style="margin-top:22px;">
-      ${owner && state.orgAuthed ? moreRow('trip','My boats','data-act="boats"') : ''}
+      ${owner ? moreRow('staff','Account Details','data-sub="me"') : ''}
       ${moreRow('out','Log out','data-act="logout"','','danger')}
     </div>`;
   panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
   panel.querySelectorAll('[data-sub]').forEach(b => b.addEventListener('click', () => { document.getElementById('panel').scrollTop = 0; navigateToSettingsSubtab(b.dataset.sub); }));
   panel.querySelectorAll('[data-lang]').forEach(b => b.addEventListener('click', () => switchLanguage(b.dataset.lang)));
-  const acts = { prefs:openPreferencesPopup, pro:openUpgradeToProPopup, boats:goToMyBoats, logout:logoutInternal };
+  const acts = { prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
   panel.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => acts[b.dataset.act]()));
 }
 function switchLanguage(lang){
@@ -9797,15 +9847,42 @@ function switchLanguage(lang){
 function renderSettings(){
   const panel = document.getElementById('panel');
   const isManager = state.role === 'manager';
-  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports'];
+  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
-  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff and managers', trip:'Routes and contacts', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports' };
+  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff and managers', trip:'Routes and contacts', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Account Details' };
   panel.innerHTML = `
     <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${t('More')}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>
     <div id="settings-body"></div>`;
   document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
-  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection })[state.settingsTab]();
+  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails })[state.settingsTab]();
+}
+// The owner's own details, for all their boats.
+function renderAccountDetails(){
+  const body = document.getElementById('settings-body');
+  const draw = () => {
+    const org = state.orgData || {};
+    const row = (label, html) => `<div class="sf-row" style="cursor:default;"><span class="grow">${t(label)}</span><span class="end" style="min-width:0;overflow-wrap:anywhere;">${html || '\u2014'}</span></div>`;
+    body.innerHTML = `
+      ${state.orgSignupTotpSecret ? `<div class="note" style="margin-bottom:14px;"><b>Save this authenticator secret now \u2014 it won't be shown again:</b><br><span class="mono" style="word-break:break-all;">${escapeHtml(state.orgSignupTotpSecret)}</span></div>` : ''}
+      <div class="sf-list">
+        ${row('Owner', escapeHtml(org.ownerName))}
+        ${row('Owner mobile', org.mobile ? telLink(org.mobile) : '')}
+        ${row('Boat contact', org.contactNumber ? telLink(org.contactNumber) : '')}
+        ${row('Gmail', escapeHtml(org.gmail))}
+        ${row('Bank', escapeHtml([org.bankAccountName, org.bankAccountNumber].filter(Boolean).join(' \u00b7 ')))}
+        ${row('Tracking link', renderTruncatableLink('acct-tracking-link', org.trackingLink))}
+        ${row('Viber', renderTruncatableLink('acct-viber-link', org.viberLink))}
+        ${isOrgPro() && org.proExpiresAt ? row('Pro until', escapeHtml(fmtDMY(String(org.proExpiresAt).slice(0, 10)))) : ''}
+      </div>`;
+    wireTruncatableLinks(['acct-tracking-link', 'acct-viber-link']);
+  };
+  if(state.orgData){ draw(); return; }
+  body.innerHTML = `<div class="empty">${t('Loading\u2026')}</div>`;
+  loadOrg().then(ok => {
+    if(!body.isConnected) return;
+    if(ok) draw(); else body.innerHTML = `<div class="empty">${t('Could not load. Check your connection and try again.')}</div>`;
+  });
 }
 
 /* ---------------- Customers: start, send, find ---------------- */
@@ -11506,6 +11583,8 @@ function renderOrgArea(){
   document.body.classList.toggle('plan-choice-screen', !!(state.orgAuthed && state.showPlanChoice));
   if(state.orgAuthed){
     if(state.showPlanChoice){ renderChoosePlanScreen(); return; }
+    // Right after signing up the boat list stays: it shows the secret once.
+    if(!state.orgSignupTotpSecret && !state.boatRequestOpen && openOwnerHome()) return;
     renderOrgDashboard();
     return;
   }
@@ -13068,6 +13147,7 @@ async function pollCycle(){
       if(state.role && !hasOpenForm && (state.tab === 'dashboard' || state.tab === 'shipments' || state.tab === 'track' || state.tab === 'settings')){ render(); }
       else if(state.role){ renderTabs(); }
     }
+    if(pollCycleCount % 3 === 0) window.pollFleet?.().catch(e => console.error('fleet refresh failed', e));
     // Roughly every 20th poll cycle (a few minutes, not every single poll
     // -- checking timestamps doesn't need to happen that often for a
     // 3-hour threshold) check whether any delivered shipment's photo

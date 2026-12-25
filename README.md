@@ -10,6 +10,9 @@ shipments, and settings, all sharing one API + database.
 index.html          <- the whole front-end app (deploy via GitHub Pages)
 server.js            <- the API layer (Express + Neon serverless driver)
 auth.js               <- sign-in sessions and who may use which address
+fleet-api.js          <- fuel, engine hours, faults, repairs and papers
+fleet-rules.js        <- what is due, what looks wrong, when a boat can't leave
+fleet/                <- the Fleet screens; index.html loads them
 access.js              <- what each role may see and change (no database)
 test/                   <- checks for the API
 package.json          <- dependencies for the API
@@ -45,12 +48,12 @@ If you're keeping your existing Render service and just swapping databases:
 1. Go to your service on [Render](https://dashboard.render.com) -> **Environment**.
 2. Update `DATABASE_URL` to the new Neon connection string from step 1.
 3. Save -- Render will automatically redeploy with the new value.
-4. While you're there, upload the latest `server.js`, `auth.js`, `access.js` and `package.json`
+4. While you're there, upload the latest `server.js`, `auth.js`, `access.js`, `fleet-api.js`, `fleet-rules.js` and `package.json`
    (replace the files in your GitHub repo that Render deploys from, then
    push).
 
 If you're setting up a **new** Render service too:
-1. Push `server.js`, `auth.js`, `access.js`, `package.json`, and `neon-schema.sql` to a GitHub repo.
+1. Push `server.js`, `auth.js`, `access.js`, `fleet-api.js`, `fleet-rules.js`, `package.json`, and `neon-schema.sql` to a GitHub repo.
 2. On Render, **New -> Web Service**, connect that repo.
 3. Build command: `npm install`. Start command: `npm start`.
 4. Under **Environment**, add every variable from `env.example` that applies
