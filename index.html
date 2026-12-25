@@ -1993,12 +1993,13 @@ async function loadSettings(){ return Object.assign({}, DEFAULT_SETTINGS, await 
 // another phone saved in between, it starts again from the newer copy, so
 // two people working at once never undo each other. `mutate` can therefore
 // run more than once.
+let _saves = 0; // changes saved here; a refresh asked for before one of them is out of date
 async function saveFresh(key, prepare, mutate){
   for(let attempt = 0; ; attempt++){
     const { value, version } = await loadDoc(key);
     const fresh = prepare(value);
     await mutate(fresh);
-    try{ await apiSet(key, fresh, { version }); return fresh; }
+    try{ await apiSet(key, fresh, { version }); _saves++; return fresh; }
     catch(e){
       if(e.status !== 409 || attempt >= 5) throw e;
       await sleepMs(100 + Math.random() * 400);
@@ -12166,7 +12167,7 @@ function currentPollIntervalMs(){
   return 8000;
 }
 async function pollCycle(){
-  const boatId = CURRENT_BOAT_ID, role = state.role;
+  const boatId = CURRENT_BOAT_ID, role = state.role, saves = _saves;
   if(pollInFlight || !navigator.onLine || !boatId || !state.role || !['internal','customer'].includes(state.entryMode) || state.suspended){ scheduleNextPoll(); return; }
   pollInFlight = true;
   pollCycleCount++;
@@ -12197,7 +12198,7 @@ async function pollCycle(){
       apiGet('trips', null),
       shouldCheckSettings ? apiGet('settings', null) : Promise.resolve(null)
     ]);
-    if(boatId !== CURRENT_BOAT_ID || role !== state.role) return; // signed out or switched while waiting
+    if(boatId !== CURRENT_BOAT_ID || role !== state.role || saves !== _saves) return; // signed out, switched or changed something while waiting
     // The lite fetch deliberately omits photos -- merge in whatever
     // we already have locally before comparing/adopting, otherwise
     // every shipment would look "changed" purely because its photo
@@ -12271,7 +12272,7 @@ async function init(){
   // occur mid-session, so they belong to whichever role was last active.
   // Customer links, sign-up and the admin page never use one.
   const linkRole = { [OWNER_HASH]:'owner', org:'owner', [INTERNAL_HASH]:'staff', [MANAGER_HASH]:'manager' }[first];
-  const role = ['c','admin','signup','book','t','customer'].includes(first) ? null
+  const role = ['c','admin','signup','book','t','my','customer'].includes(first) ? null
     : linkRole || (rawHash === '' && loadSession('owner') ? 'owner' : loadLastActiveRole());
   if(first === 'admin'){
     state.entryMode = 'admin';
