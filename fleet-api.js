@@ -9,7 +9,7 @@ const rules = require('./fleet-rules');
 const { seatList } = require('./booking-rules');
 const { LEADS, EVERYONE, answer, no, madeByKey, isLead, goodId, photoOf, createNames } = require('./api-tools');
 
-module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus }){
+module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus, crewOf }){
   const { requireBoat, requireOwner } = auth;
 
   // Adds what this version needs and changes nothing that already exists.
@@ -90,7 +90,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
   }
 
   // Everything the list shows for each of these boats.
-  async function overview(boats){
+  async function overview(boats, organizationId){
     const ids = boats.map(b => b.id), day = today(), monthStart = `${day.slice(0, 7)}-01T00:00:00+05:00`;
     const speed = boats.filter(b => b.kind === 'speedboat').map(b => b.id);
     const [docs, open, fuel, hours, month, trips] = await Promise.all([
@@ -101,6 +101,10 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
       sql`SELECT boat_id, sum((data->>'litres')::numeric)::float8 AS litres, sum((data->>'total')::numeric)::float8 AS total FROM fleet_entries WHERE boat_id = ANY(${ids}::text[]) AND kind = 'fuel' AND at >= ${monthStart}::timestamptz GROUP BY boat_id`,
       speed.length ? speedStatus(speed) : {},
     ]);
+    const tripsOf = b => b.kind === 'speedboat' ? trips[b.id] || { status: 'free', trip: null, trips: [] } : rules.tripStatus((docs.find(d => d.boat_id === b.id && d.key === 'trips') || {}).value);
+    const going = Object.fromEntries(boats.map(b => [b.id, tripsOf(b)]));
+    // Who is on each boat, and who of them is away on the days it goes.
+    const crews = await crewOf(organizationId, Object.fromEntries(ids.map(id => { const days = going[id].trips.map(t => t.sea || !t.day || t.day < day ? day : t.day); return [id, days.length ? days : [day]]; })));
     return boats.map(b => {
       const mine = rows => rows.filter(r => r.boat_id === b.id);
       const of = kind => mine(open).filter(r => r.kind === kind).map(r => r.data);
@@ -109,7 +113,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
       const now = reading ? reading.hours : null, faults = of('fault'), repairs = of('repair');
       const service = rules.nextService(b.fleet, now, day), stop = rules.stoppedBy(faults, repairs);
       return {
-        id: b.id, name: b.name, kind: b.kind, details: b.fleet || {}, ...(b.kind === 'speedboat' ? trips[b.id] || { status: 'free', trip: null } : rules.tripStatus(doc('trips'))), seats: seatList(b.seats).length,
+        id: b.id, name: b.name, kind: b.kind, details: b.fleet || {}, ...going[b.id], crew: crews[b.id], seats: seatList(b.seats).length,
         stopped: stop && stop.what, openFaults: faults.length, repairs: repairs.length,
         lastFuel: lastFuel ? { litres: lastFuel.litres, at: lastFuel.at } : null, hours: now, hoursAt: reading ? reading.at : null,
         month: { litres: sum ? sum.litres : 0, total: sum ? sum.total : 0 }, service,
@@ -121,7 +125,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
   function addRoutes(app){
     app.get('/api/fleet', requireOwner, answer(async (req, res) => {
       const boats = await sql`SELECT id, name, kind, fleet, seats FROM boats WHERE organization_id = ${req.session.organizationId} AND status <> 'suspended' ORDER BY created_at`;
-      res.json({ ok:true, boats: await overview(boats) });
+      res.json({ ok:true, boats: await overview(boats, req.session.organizationId) });
     }));
 
     app.get('/api/fleet/:boatId', requireBoat(...EVERYONE), answer(async (req, res) => {
@@ -143,7 +147,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
             WHERE n <= 60 OR kind = 'paper' OR (kind IN ('fault', 'repair') AND closed_at IS NULL)
             ORDER BY at DESC, created_at DESC`,
       ]);
-      res.json({ ok:true, boat: { ...(await overview(boats))[0], ownerType: boats[0].owner_type }, entries: entries.map(e => show(e, session)) });
+      res.json({ ok:true, boat: { ...(await overview(boats, session.target.boat_org))[0], ownerType: boats[0].owner_type }, entries: entries.map(e => show(e, session)) });
     }));
 
     app.put('/api/fleet/:boatId/details', requireBoat('owner'), answer(async (req, res) => {

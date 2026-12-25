@@ -285,6 +285,68 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await q('SELECT count(*)::int AS n FROM fleet_entries WHERE boat_id = $1', [C.boatId]))[0].n, 0);
     });
   });
+  await t.test('the staff of a boat: on its card, moved and taken off', async t => {
+    const M = await signUp(), two = 'crew-two-' + M.boatId, out = await signUp(), day = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10);
+    await q("INSERT INTO boats (id,organization_id,name) VALUES ($1,$2,'Second')", [two, M.organizationId]);
+    const users = async boat => (await q("SELECT value->'staffUsers' AS u FROM app_data WHERE boat_id = $1 AND key = 'settings'", [boat]))[0]?.u || [];
+    const base = b => `/api/staff/${b}`, move = (id, from, to, token = M.token, at = M.boatId) => call('PUT', `${base(at)}/people/${id}/boat`, { token, body: { from, boatId: to } });
+    for(const [id, job] of [['crew-cap-1', 'captain'], ['crew-man-1', 'crew']]) assert.equal((await post(base(M.boatId) + '/people', { id, name: id, mobile: id === 'crew-cap-1' ? '7803333' : '', job, boatId: M.boatId }, M.token)).status, 200);
+    assert.equal((await post('/api/staff-signin/start', { mobile: '7803333' })).next, 'code');
+    const { token } = await post('/api/staff-signin/code', { mobile: '7803333', code: texts().pop().code, pin: '482913' });
+    assert.ok(token);
+    const cards = async () => Object.fromEntries((await get('/api/fleet', M.token)).boats.map(b => [b.id, b.crew]));
+    await t.test('the card shows who is on the boat and who is away', async () => {
+      await call('PUT', `${base(M.boatId)}/people/crew-man-1/days/${day}`, { token: M.token, body: { status: 'sick' } });
+      const c = await cards();
+      assert.deepEqual(c[M.boatId].map(p => [p.name, p.job, p.away.map(a => a.status).join()]), [['crew-cap-1', 'captain', ''], ['crew-man-1', 'crew', 'sick']]);
+      assert.deepEqual(c[two], []);
+      assert.deepEqual(Object.keys(c[M.boatId][0]), ['id', 'name', 'job', 'away']);
+    });
+    await t.test('moving takes the sign-in along, once', async () => {
+      const both = await Promise.all([move('crew-cap-1', M.boatId, two), move('crew-cap-1', M.boatId, two)]);
+      assert.deepEqual(both.map(x => x.status), [200, 200]);
+      assert.deepEqual([(await users(M.boatId)).length, (await users(two)).length], [0, 1]);
+      assert.equal((await get(base(M.boatId) + '/me', token)).status, 401);
+      assert.equal((await move('crew-cap-1', M.boatId, null)).status, 409); // an old screen
+      const r = await post('/api/staff-signin/pin', { mobile: '7803333', pin: '482913' });
+      assert.equal(r.boatId, two);
+      assert.deepEqual((await cards())[two].map(p => p.id), ['crew-cap-1']);
+    });
+    await t.test('taken off: still on the list, no way in until there is a boat', async () => {
+      assert.equal((await move('crew-cap-1', two, null)).status, 200);
+      assert.equal((await move('crew-cap-1', two, null)).status, 200);
+      assert.equal((await users(two)).length, 0);
+      assert.equal((await post('/api/staff-signin/start', { mobile: '7803333' })).status, 409);
+      const p = (await get(base(M.boatId), M.token)).people.find(x => x.id === 'crew-cap-1');
+      assert.deepEqual([p.boatId, p.signIn], [null, null]);
+    });
+    await t.test('a manager moves their own crew and takes in those without a boat', async () => {
+      const s = await get(`/api/data/${M.boatId}/settings`, M.token);
+      await put(`/api/data/${M.boatId}/settings`, { ...s.value, managerUsers: [{ id: 'm9', name: 'Mona', pin: '5555' }] }, M.token, s.version);
+      const boss = (await post(`/api/manager-login/${M.boatId}`, { pin: '5555' })).token;
+      assert.ok(boss);
+      const seen = await get(base(M.boatId) + '/crew', boss);
+      assert.deepEqual(seen.people.map(p => p.id).filter(x => /^crew/.test(x)).sort(), ['crew-cap-1', 'crew-man-1']);
+      assert.equal(seen.boats.length, 2);
+      assert.equal((await move('crew-cap-1', null, two, boss)).status, 404); // not onto somebody else's boat
+      assert.equal((await move('crew-cap-1', null, M.boatId, boss)).status, 200);
+      assert.equal((await move('crew-man-1', M.boatId, two, boss)).status, 200);
+      assert.equal((await move('crew-man-1', two, M.boatId, boss)).status, 404); // and not back from it
+      const mona = seen.people.find(p => p.name === 'Mona');
+      assert.equal(mona.canMove, false);
+      assert.equal((await move(mona.id, M.boatId, two)).status, 409);
+    });
+    await t.test('nobody else can, and only between the owner\u2019s boats', async () => {
+      assert.equal((await move('crew-man-1', two, out.boatId)).status, 400);
+      assert.equal((await move('crew-man-1', two, out.boatId, out.token, out.boatId)).status, 404);
+      const r = await post('/api/staff-signin/start', { mobile: '7803333' });
+      assert.equal(r.next, 'code');
+      const me = await post('/api/staff-signin/code', { mobile: '7803333', code: texts().pop().code, pin: '482913' });
+      assert.equal((await get(base(M.boatId) + '/crew', me.token)).status, 403);
+      assert.equal((await move('crew-man-1', two, M.boatId, me.token)).status, 403);
+    });
+  });
+
   await t.test('staff sign in with their own mobile number', async t => {
     const E = await signUp(), at = '/api/staff-signin/';
     const second = 'second-' + E.boatId;

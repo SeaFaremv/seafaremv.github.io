@@ -76,6 +76,7 @@ async function pollFleet(){
   const area = window.areaOf && areaOf(state.tab);
   if(area){ if(!area.form && !area.loading && !document.querySelector('#panel input:focus, #panel select:focus')) await area.refresh(); return; }
   if(fleet.loading || fleet.form) return;
+  if(state.tab === 'fleet' && fleet.view === 'crew'){ if(!document.querySelector('[data-choice]')) await crew.refresh(); return; }
   if(state.tab === 'fleet'){ if(!document.querySelector('[data-choice]')) await refreshFleet(); return; }
   if(state.tab !== 'dashboard') return;
   const trip = currentOpenTrip();
@@ -83,7 +84,7 @@ async function pollFleet(){
   const before = fleetStop();
   if(await loadFleetBoat() && fleetStop() !== before && state.tab === 'dashboard' && !state.addCustomerOpen) renderDashboard();
 }
-function forgetFleet(){ ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
+function forgetFleet(){ ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); window.areaOf && crew.forget(); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
 
 /* ---------------- Entries waiting for signal ---------------- */
 // Every fuel, hours and fault entry is kept on the phone until the server
@@ -230,12 +231,12 @@ function fleetGo(view, form){
   const panel = document.getElementById('panel');
   panel.innerHTML = ''; panel.scrollTop = 0;
   renderFleet();
-  if(!fleet.form) refreshFleet();
+  if(!fleet.form && view !== 'crew') refreshFleet();
 }
 function fleetHome(){ fleet.view = ''; fleet.form = null; fleet.loadedAt = 0; document.getElementById('panel').innerHTML = ''; }
 // Opens one boat from the list, loading its trip and cargo as well, so Trip
 // and Cargo always belong to the boat that is open.
-async function openFleetBoat(boatId, view){
+async function openFleetBoat(boatId, view, tripId){
   if(boatId !== CURRENT_BOAT_ID){
     CURRENT_BOAT_ID = boatId;
     saveSession('owner', null, boatId);
@@ -246,16 +247,23 @@ async function openFleetBoat(boatId, view){
     if(CURRENT_BOAT_ID !== boatId || state.entryMode !== 'internal') return;
     updateHeaderLine();
   }
+  if(view === 'booking' && tripId) booking.show('trip', tripId);
   if(view === 'booking' || view === 'cargo'){ location.hash = view === 'cargo' ? 'shipments' : view; return; }
   if(view === 'staff'){ state.settingsTab = 'staff'; location.hash = 'settings'; return; }
   if(state.tab !== 'fleet'){ fleet.view = view || 'boat'; fleet.form = null; render(); return; }
   fleetGo(view || 'boat');
   renderTabs();
 }
+async function openFleetTrip(boatId, kind, tripId){
+  if(kind === 'speedboat'){ openFleetBoat(boatId, 'booking', tripId); return; }
+  await openFleetBoat(boatId, 'boat');
+  if(CURRENT_BOAT_ID === boatId) location.hash = 'dashboard';
+}
 function renderFleet(){
   const panel = document.getElementById('panel');
   // Redrawing would wipe what is being typed.
   if(fleet.form){ if(!document.getElementById('fl-form')) renderFleetForm(panel); return; }
+  if(fleet.view === 'crew'){ crew.arg = CURRENT_BOAT_ID; crew.draw(); return; }
   const list = fleetShowsList(), ready = list ? fleet.boats : fleetBoat();
   if(!ready){
     if(fleet.failed && !fleet.loading){
@@ -282,12 +290,12 @@ function listScreen(){
   const attention = all.filter(usable).flatMap(b => details.get(b.id).attention.map(a => ({ boat: details.get(b.id), a, named: true }))).sort((x, y) => x.a.rank - y.a.rank);
   const card = b => {
     if(!usable(b)) return `<button type="button" class="fl-card fl-tap" data-fl-closed="${escapeHtml(b.id)}"><div class="fl-top"><span class="ic">${uiIcon('fleet')}</span><div><b>${escapeHtml(b.name)}</b></div>${fleetPill('bad', details.has(b.id) ? t('Needs Pro') : t('Suspended'))}</div></button>`;
-    const d = details.get(b.id), trip = d.trip;
-    const say = d.stopped || (trip ? `${sfWay([trip.origin, (trip.destinations || []).join(', ')])}, ${fmtDMY(trip.date)}${d.kind === 'speedboat' ? ` ${trip.departureTime}` : ''}` : d.details.registration || '');
-    return `<button type="button" class="fl-card fl-tap" data-fl-open="${escapeHtml(b.id)}">
-      <div class="fl-top"><span class="ic">${uiIcon(d.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(d.name)}</b>${say ? `<small>${escapeHtml(say)}</small>` : ''}</div>${fleetStatus(d)}</div>
+    const d = details.get(b.id);
+    const say = d.stopped || d.details.registration || '';
+    return `<div class="fl-card"><button type="button" class="fl-tap fl-head" data-fl-open="${escapeHtml(b.id)}"><div class="fl-top"><span class="ic">${uiIcon(d.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(d.name)}</b>${say ? `<small>${escapeHtml(say)}</small>` : ''}</div>${fleetStatus(d)}</div></button>
+      ${tripsAndCrew(d)}
       <div class="fl-two"><div><span>${t('Last fuel')}</span><b>${d.lastFuel ? `${fleetNumber(d.lastFuel.litres)} L, ${fleetDate(d.lastFuel.at)}` : t('Not entered')}</b></div>
-        <div><span>${t('Next service')}</span><b>${fleetService(d.service)}</b></div></div></button>`;
+        <div><span>${t('Next service')}</span><b>${fleetService(d.service)}</b></div></div></div>`;
   };
   return `<h2>${t('Fleet')}</h2><p class="sub">${fleetCount(all.map(b => (details.get(b.id) || b).kind))}</p>
     ${attentionList(attention)}${attention.length ? `<div class="fl-group">${t('Boats')}</div>` : ''}
@@ -302,6 +310,17 @@ function fleetCount(kinds){
   const n = kinds.filter(k => k === 'speedboat').length, c = kinds.length - n;
   return [n ? n === 1 ? t('1 speedboat') : tf('{n} speedboats', { n }) : '', c ? c === 1 ? t('1 cargo boat') : tf('{n} cargo boats', { n: c }) : ''].filter(Boolean).join(', ');
 }
+// The next trips of a boat and the people on it, on its card and its page.
+// An older server doesn't send them.
+function tripsAndCrew(b){
+  if(!b.trips || !b.crew) return '';
+  const trip = x => `<button type="button" class="fl-trip" data-fl-gotrip="${escapeHtml(`${b.id}|${b.kind}|${x.id}`)}"><div><b>${escapeHtml(sfWay(x.stops))}</b><small>${escapeHtml([x.day ? [fmtDMY(x.day), x.leaves].filter(Boolean).join(' ') : x.leaves,
+      x.seats ? tf('{a} of {b} seats', { a: x.sold, b: x.seats }) : '', x.parcels ? countOf(x.parcels, '1 parcel', '{n} parcels') : ''].filter(Boolean).join(', '))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : ''}${uiIcon('chev', 'chev')}</button>`;
+  const person = p => `<div><span>${escapeHtml(t(JOB_NAMES[p.job]))}</span><b>${escapeHtml(p.name)}${p.away.map(a => `<small>${escapeHtml(`${t(DAY_NAMES[a.status])}, ${fmtDMY(a.day)}`)}</small>`).join('')}</b></div>`;
+  return `<div class="fl-part"><h4>${t('Trips')}</h4>${b.trips.map(trip).join('') || `<p class="fl-hint">${t('No trip planned')}</p>`}</div>
+    <div class="fl-part"><h4>${t('Staff')}</h4><div class="fl-stats">${b.crew.map(person).join('') || `<p class="fl-hint">${t('Nobody is on this boat yet.')}</p>`}</div>
+      <button type="button" class="btn btn-ghost" data-fl-crew="${escapeHtml(b.id)}">${t('Change staff')}</button></div>`;
+}
 function boatScreen(b){
   const papers = fleet.entries.filter(e => e.kind === 'paper');
   const paper = b.attention.find(a => a.code.startsWith('paper'));
@@ -312,6 +331,7 @@ function boatScreen(b){
     ${stopNote(b.stopped, 'Clear the fault or finish the repair to use it again.')}
     <div class="fl-pair"><button type="button" class="btn btn-primary" data-fl-trip>${t(b.kind === 'speedboat' ? 'See trips' : 'Open trip')}</button><button type="button" class="btn btn-ghost" data-fl-form="fuel">${t('Log fuel')}</button></div>
     ${attentionList(b.attention.filter(a => a.code !== 'stopped').map(a => ({ boat: b, a })))}
+    ${b.crew ? `<div class="fl-card fl-first" style="margin-top:12px;">${tripsAndCrew(b)}</div>` : ''}
     <div class="fl-card fl-stats" style="margin-top:12px;">
       <div><span>${t('Engine hours')}</span><b>${fleetHours(b.hours)}</b></div>
       <div><span>${t('Next service')}</span><b>${service && service.at !== null && service.left > 0 ? `${tf('at {n} hours', { n: fleetNumber(service.at) })}, ` : ''}${fleetService(service)}</b></div>
@@ -390,6 +410,8 @@ function wireFleet(root){
   const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => fn(b)));
   on('[data-fl-view]', b => fleetGo(b.dataset.flView));
   on('[data-fl-open]', b => openFleetBoat(b.dataset.flOpen, b.dataset.flTo));
+  on('[data-fl-gotrip]', b => { const [boatId, kind, tripId] = b.dataset.flGotrip.split('|'); openFleetTrip(boatId, kind, tripId); });
+  on('[data-fl-crew]', b => { crew.fromList = fleetShowsList(); crew.show('', b.dataset.flCrew); crew.stale(); openFleetBoat(b.dataset.flCrew, 'crew'); });
   on('[data-fl-trip]', () => { location.hash = isSpeedboat() ? 'booking' : 'dashboard'; });
   on('[data-fl-seats]', () => { booking.show('seats', CURRENT_BOAT_ID); location.hash = 'booking'; });
   on('[data-fl-form]', b => fleetGo(fleet.view, { kind: b.dataset.flForm, faultId: b.dataset.flFault, type: b.dataset.flType }));

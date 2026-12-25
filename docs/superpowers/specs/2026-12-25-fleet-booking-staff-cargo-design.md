@@ -228,3 +228,8 @@ The live map, which needs location from each boat, is considered after step 5.
   sender name MsgOwl approved) and they choose a PIN; then number and PIN. They
   always come in on the boat they are assigned to. One minute between codes,
   five an hour. PINs given by an owner before this keep working.
+- A boat's card in Fleet (and its page, which managers see) shows its next
+  three trips and its staff, with who is away on those days. Staff belong to a
+  boat, not to one trip. Owners move anyone between boats; managers move their
+  own crew away and take in crew without a boat. The sign-in goes along; taken
+  off a boat, it stops until there is a boat again. Managers aren't moved here.

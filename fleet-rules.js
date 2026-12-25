@@ -147,9 +147,10 @@ function departing(stored, next){
 function tripStatus(trips){
   const open = (Array.isArray(trips) ? trips : []).filter(t => t && !t.finished);
   const trip = open.find(t => t.active) || open[0];
-  if(!trip) return { status: 'free', trip: null };
+  if(!trip) return { status: 'free', trip: null, trips: [] };
+  const show = t => ({ id: t.id, stops: [t.origin, ...(Array.isArray(t.destinations) ? t.destinations : [])].filter(Boolean), day: t.date || '', leaves: t.departureTime || '', sea: !!t.departed });
   const { origin, destinations, date, departureTime, arrivedIsland } = trip;
-  return { status: !trip.departed ? 'loading' : arrivedIsland ? 'delivering' : 'sea', trip: { origin, destinations, date, departureTime, arrivedIsland } };
+  return { status: !trip.departed ? 'loading' : arrivedIsland ? 'delivering' : 'sea', trip: { origin, destinations, date, departureTime, arrivedIsland }, trips: [trip, ...open.filter(t => t !== trip)].slice(0, 3).map(show) };
 }
 
 module.exports = {

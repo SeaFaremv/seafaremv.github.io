@@ -34,7 +34,7 @@ const access = require('./access');
 const sql = neon(process.env.DATABASE_URL);
 const auth = require('./auth')(sql);
 const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
-const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids) });
+const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
 const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, jobOf: (session, boatId) => staff.jobOf(session, boatId) });
 const logins = require('./staff-logins')(sql);
 const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, tripsDone: booking.tripsDone });

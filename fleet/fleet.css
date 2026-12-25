@@ -118,3 +118,17 @@ button.fl-line{ cursor:pointer; }
 .sf-seat[open] summary svg{ transform:rotate(-90deg); }
 .sf-link{ display:block;font-size:calc(14px * var(--en-scale));font-weight:500;color:var(--brand);overflow-wrap:anywhere;direction:ltr; }
 #phonegate .btn-link:disabled{ color:var(--ink-soft);cursor:default; }
+.fl-head{ background:none;border:0;padding:0; }
+.fl-part{ border-top:1px solid var(--line);margin-top:12px;padding-top:10px; }
+.fl-first .fl-part:first-child{ border-top:0;margin-top:0;padding-top:0; }
+.fl-part h4{ margin:0 0 4px;font-size:calc(13px * var(--en-scale));font-weight:500;color:var(--ink-soft); }
+.fl-part .fl-hint{ margin:0; }
+.fl-part .btn{ width:100%;margin-top:8px; }
+.fl-part .fl-stats b{ overflow-wrap:anywhere;min-width:0; }
+.fl-part .fl-stats small{ display:block;color:var(--bad-ink);font-weight:400; }
+.fl-trip{ display:flex;align-items:center;gap:10px;width:100%;min-height:48px;padding:6px 0;background:none;border:0;color:var(--ink);font:inherit;text-align:start;cursor:pointer; }
+.fl-trip > div{ flex:1 1 auto;min-width:0; }
+.fl-trip b{ display:block;font-size:calc(14.5px * var(--en-scale));font-weight:500;line-height:1.3;overflow-wrap:anywhere; }
+.fl-trip small{ display:block;color:var(--ink-soft);font-size:calc(13px * var(--en-scale));margin-top:2px; }
+.fl-trip .chev{ width:20px;height:20px;color:var(--ink-soft);flex:none; }
+.fl-trip .status-pill{ flex:none; }
