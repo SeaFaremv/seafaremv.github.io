@@ -172,8 +172,11 @@ Customer links and printed QR codes keep working, without an account.
 The owner asked for seats they can edit and save themselves.
 
 - Each speedboat has its own layout, opened from Fleet with "Edit seats".
-- The owner adds or removes rows and columns, moves the aisle, and removes or
-  puts back single seats. Seats are numbered again from the front.
+- Port (left) and starboard (right) each have their own rows and columns, with
+  the aisle between them. The two sides can differ.
+- The owner can also remove or put back single seats. Seats are numbered again
+  from the front.
+- Seats are drawn small, so a whole boat fits on a phone screen.
 - Undo steps back. Nothing changes for bookings until "Save seats".
 - A layout can't have more seats than the boat is registered to carry.
 - Only the owner can change a layout. The server checks this.
@@ -183,7 +186,7 @@ Builder's calls, open to correction:
 - A saved layout applies to trips with no tickets sold. Trips with tickets keep
   their old layout until the owner moves those passengers, so nobody loses a
   seat they paid for.
-- Up to 15 rows and 6 columns, with one aisle.
+- Up to 15 rows and 4 columns on each side. New rows are added at the back.
 
 The live map, which needs location from each boat, is considered after step 5.
 
