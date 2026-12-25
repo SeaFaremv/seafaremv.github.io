@@ -84,7 +84,6 @@ async function pollFleet(){
   const area = window.areaOf && areaOf(state.tab);
   if(area){ if(!area.form && !area.loading && !document.querySelector('#panel input:focus, #panel select:focus')) await area.refresh(); return; }
   if(fleet.loading || fleet.form) return;
-  if(state.tab === 'fleet' && fleet.view === 'settings'){ if(!document.querySelector('#panel select:focus')) await fleetSettings.refresh(); return; }
   if(state.tab === 'fleet' && fleet.view === 'crew'){ if(!document.querySelector('[data-choice]')) await crew.refresh(); return; }
   if(state.tab === 'fleet'){ if(!document.querySelector('[data-choice]')) await refreshFleet(); return; }
   if(state.tab !== 'dashboard') return;
@@ -93,7 +92,7 @@ async function pollFleet(){
   const before = fleetStop();
   if(await loadFleetBoat() && fleetStop() !== before && state.tab === 'dashboard' && !state.addCustomerOpen) renderDashboard();
 }
-function forgetFleet(){ fleet.opened.clear(); ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); window.areaOf && (crew.forget(), fleetSettings.forget()); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
+function forgetFleet(){ fleet.opened.clear(); ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); window.areaOf && (crew.forget(), boardingTime.forget()); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
 
 /* ---------------- Entries waiting for signal ---------------- */
 // Every fuel, hours and fault entry is kept on the phone until the server
@@ -240,7 +239,7 @@ function fleetGo(view, form){
   const panel = document.getElementById('panel');
   panel.innerHTML = ''; panel.scrollTop = 0;
   renderFleet();
-  if(!fleet.form && !['crew', 'settings'].includes(view)) refreshFleet();
+  if(!fleet.form && view !== 'crew') refreshFleet();
 }
 function fleetHome(){ fleet.view = ''; fleet.form = null; fleet.loadedAt = 0; document.getElementById('panel').innerHTML = ''; }
 // Opens one boat from the list, loading its trip and cargo as well, so Trip
@@ -256,12 +255,24 @@ async function openFleetBoat(boatId, view, tripId){
     if(CURRENT_BOAT_ID !== boatId || state.entryMode !== 'internal') return;
     updateHeaderLine();
   }
+  if(view === 'details'){ // from the settings under More, and back there
+    if(!fleetBoat() && !(await loadFleetBoat())){ alert(t('Could not load. Check your connection and try again.')); return; }
+    Object.assign(fleet, { view: 'boat', form: { kind: 'details', fromMore: true } });
+    location.hash = 'fleet'; return;
+  }
   if(view === 'booking' && tripId) booking.show('trip', tripId);
   if(view === 'booking' || view === 'cargo'){ location.hash = view === 'cargo' ? 'shipments' : view; return; }
   if(view === 'staff'){ state.settingsTab = 'staff'; location.hash = 'settings'; return; }
   if(state.tab !== 'fleet'){ fleet.view = view || 'boat'; fleet.form = null; render(); return; }
   fleetGo(view || 'boat');
   renderTabs();
+}
+// The details of one boat: the only one, or the one the owner picks.
+async function openBoatDetails(){
+  if(!state.orgBoats && !(await loadOrg())){ showToast(t('Could not load. Check your connection and try again.'), 3000); return; }
+  const all = state.orgBoats, boats = all.filter(b => b.status !== 'suspended' && (b.is_primary || isOrgPro() || all.length === 1));
+  const id = boats.length === 1 ? boats[0].id : await askChoice(t('Which boat?'), '', boats.map(b => ({ label: b.name, value: b.id })));
+  if(id) openFleetBoat(id, 'details');
 }
 async function openFleetTrip(boatId, kind, tripId){
   if(kind === 'speedboat'){ openFleetBoat(boatId, 'booking', tripId); return; }
@@ -272,7 +283,6 @@ function renderFleet(){
   const panel = document.getElementById('panel');
   // Redrawing would wipe what is being typed.
   if(fleet.form){ if(!document.getElementById('fl-form')) renderFleetForm(panel); return; }
-  if(fleet.view === 'settings'){ fleetSettings.draw(); return; }
   if(fleet.view === 'crew'){ crew.arg = CURRENT_BOAT_ID; crew.draw(); return; }
   const list = fleetShowsList(), ready = list ? fleet.boats : fleetBoat();
   if(!ready){
@@ -312,8 +322,7 @@ function listScreen(){
   return `<h2>${t('Fleet')}</h2><p class="sub">${fleetCount(all.map(b => (details.get(b.id) || b).kind))}</p>
     ${attentionList(attention)}${attention.length ? `<div class="fl-group">${t('Boats')}</div>` : ''}
     ${all.map(card).join('')}
-    <button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>
-    ${fleet.boats.some(b => b.kind === 'speedboat') ? `<div class="sf-list" style="margin-top:14px;"><button type="button" class="fl-line" data-fl-view="settings"><div><b>${t('Fleet settings')}</b><small>${t('When boarding starts')}</small></div>${uiIcon('chev', 'chev')}</button></div>` : ''}`;
+    <button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>`;
 }
 // The arrow follows the island names, also when an owner typed them right to left.
 const sfWay = stops => { const dv = /[\u0780-\u07bf]/.test(stops[0] || ''); return `${dv ? '\u2067' : '\u2066'}${stops.join(dv ? ' \u2190 ' : ' \u2192 ')}\u2069`; };
@@ -355,8 +364,6 @@ function boatScreen(b){
       ${row('fuel', 'Fuel and engine hours', b.lastFuel ? `${t('Last fuel')}: ${fleetNumber(b.lastFuel.litres)} L, ${fleetDate(b.lastFuel.at)}` : t('Not entered'))}
       ${row('faults', 'Faults and repairs', b.openFaults || b.repairs ? tf('{a} faults, {b} repairs open', { a: b.openFaults, b: b.repairs }) : t('Nothing open'))}
       ${row('papers', 'Papers', paper ? fleetAttention(paper).title : papers.length ? t('All in date') : t('Not entered'))}
-      ${state.role === 'owner' && b.kind === 'speedboat' ? `<button type="button" class="fl-line" data-fl-seats><div><b>${t('Edit seats')}</b><small>${b.seats ? countOf(b.seats, '1 seat', '{n} seats') : t('Not entered')}</small></div>${uiIcon('chev', 'chev')}</button>` : ''}
-      ${state.role === 'owner' ? `<button type="button" class="fl-line" data-fl-form="details"><div><b>${t('Boat details')}</b><small>${t('Registration, length, engines, service')}</small></div>${uiIcon('chev', 'chev')}</button>` : ''}
     </div>${waitingList()}`;
 }
 function entryLine(e){
@@ -432,7 +439,6 @@ function wireFleet(root){
   on('[data-fl-gotrip]', b => { const [boatId, kind, tripId] = b.dataset.flGotrip.split('|'); openFleetTrip(boatId, kind, tripId); });
   on('[data-fl-crew]', b => { crew.fromList = fleetShowsList(); crew.show('', b.dataset.flCrew); crew.stale(); openFleetBoat(b.dataset.flCrew, 'crew'); });
   on('[data-fl-trip]', () => { location.hash = isSpeedboat() ? 'booking' : 'dashboard'; });
-  on('[data-fl-seats]', () => { booking.show('seats', CURRENT_BOAT_ID); location.hash = 'booking'; });
   on('[data-fl-form]', b => fleetGo(fleet.view, { kind: b.dataset.flForm, faultId: b.dataset.flFault, type: b.dataset.flType }));
   on('[data-fl-edit]', b => { const entry = fleet.entries.find(e => e.id === b.dataset.flEdit); if(entry) fleetGo(fleet.view, { kind: entry.kind, entry }); });
   on('[data-fl-close]', async b => {
@@ -491,7 +497,12 @@ function renderFleetForm(panel){
   const text = id => el(id) ? el(id).value.trim() : '';
   const amount = id => text(id).replace(/[,\s]/g, '');
   const ticked = (id, before) => el(id) ? el(id).checked : !!before;
-  const leave = () => fleetGo(fleet.view);
+  const { fromMore } = fleet.form;
+  const leave = () => {
+    if(!fromMore){ fleetGo(fleet.view); return; }
+    Object.assign(fleet, { view: '', form: null });
+    navigateToSettingsSubtab('menu');
+  };
   let photo; // undefined: not touched
   el('back').addEventListener('click', leave);
   if(kind === 'fuel'){

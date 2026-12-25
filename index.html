@@ -8879,54 +8879,62 @@ function renderMore(){
   const waiting = (state.settings.pendingStaff || []).length;
   const unpaid = state.shipments.filter(isUnpaid);
   const speed = window.isSpeedboat?.();
-  const staffRows = `${speed ? '' : moreRow('people','Staff','data-go="people"')}${moreRow('staff','Staff settings','data-sub="staff"', waiting ? `<span class="badge" style="padding:3px 9px;">${waiting}</span>` : '')}`;
+  const both = window.ownsBoth?.(), trips = speed || both;
+  const group = (title, rows) => rows.some(Boolean) ? `${title ? `<div class="sf-group">${t(title)}</div>` : ''}<div class="sf-list">${rows.join('')}</div>` : '';
+  // First the pages of every day, then all settings by what they are about.
   panel.innerHTML = `
     <h2>${t('More')}</h2>
-    ${owner || !speed ? `<div class="sf-group">${t('Money')}</div>` : ''}
-    <div class="sf-list" ${owner || !speed ? '' : 'hidden'}>
-      ${owner ? moreRow('report','Money in and out','data-go="money"') : ''}
-      ${speed ? '' : moreRow('money','Invoices','data-go="invoices"', unpaid.length ? `${fmtMoney(sumTotal(unpaid))} ${t('Unpaid')}` : '') + moreRow('report','Reports','data-sub="reports"')}
-      ${owner ? moreRow('card','Payment Details','data-sub="owner"') : ''}
-    </div>
-    <div class="sf-group">${t('People')}</div>
-    <div class="sf-list">
-      ${owner && !speed ? moreRow('qr','Customers and boat QR code','data-sub="customers"') : ''}
-      ${speed && window.ownsBoth?.() ? moreRow('people','Staff','data-go="people"') : ''}${staffRows}
-    </div>
-    <div class="sf-group">${t('Boat')}</div>
-    <div class="sf-list">
-      ${speed || window.ownsBoth?.() ? moreRow('seat', owner ? 'Seats, prices and times' : 'Times', 'data-act="setup"') : ''}
-      ${owner && !speed ? moreRow('tag','Item prices','data-sub="rates"') : ''}
-      ${moreRow('route', speed ? 'Contact numbers and links' : 'Routes and contacts','data-sub="trip"')}
-      ${owner ? moreRow('gear','Boat account','data-sub="account"') : ''}
-    </div>
-    <div class="sf-group">${t('App')}</div>
-    <div class="sf-list">
-      ${moreRow('seat','Buy a speedboat ticket','data-act="tickets"')}
-      ${moreRow('text','Text size and dark mode','data-act="prefs"')}
-      ${owner && !isProAccount() ? moreRow('star','Upgrade to Pro','data-act="pro"') : ''}
-    </div>
-    <div class="sf-list" style="margin-top:22px;">
-      ${owner ? moreRow('staff','Account Details','data-sub="me"') : ''}
-      ${moreRow('out','Log out','data-act="logout"','','danger')}
-    </div>`;
+    ${group('', [
+      owner && moreRow('report','Money in and out','data-go="money"'),
+      !speed && moreRow('money','Invoices','data-go="invoices"', unpaid.length ? `${fmtMoney(sumTotal(unpaid))} ${t('Unpaid')}` : ''),
+      !speed && moreRow('report','Reports','data-sub="reports"'),
+      (!speed || both) && moreRow('people','Staff','data-go="people"'),
+      owner && !speed && moreRow('qr','Customers and boat QR code','data-sub="customers"'),
+      moreRow('seat','Buy a speedboat ticket','data-act="tickets"'),
+    ].map(x => x || ''))}
+    <h2 style="margin-top:28px;">${t('Settings')}</h2>
+    ${group('Fleet', [
+      owner && trips && moreRow('seat','Boarding time','data-sub="boarding"'),
+      owner && moreRow(speed ? 'speed' : 'fleet','Boat details','data-act="details"'),
+      speed && moreRow('route','Contact numbers and links','data-sub="trip"'),
+      owner && moreRow('gear','Boat account','data-sub="account"'),
+    ].map(x => x || ''))}
+    ${trips ? group('Booking', [
+      owner && moreRow('seat','Seats','data-set="setup"'),
+      owner && moreRow('tag','Routes and prices','data-set="routes"'),
+      moreRow('route','Times','data-set="times"'),
+      owner && moreRow('qr','Booking by passengers','data-set="sales"'),
+    ].map(x => x || '')) : ''}
+    ${speed ? '' : group('Cargo', [
+      moreRow('route','Routes and contacts','data-sub="trip"'),
+      owner ? moreRow('tag','Item prices','data-sub="rates"') : '',
+    ])}
+    ${group('Staff', [moreRow('staff','Staff settings','data-sub="staff"', waiting ? `<span class="badge" style="padding:3px 9px;">${waiting}</span>` : '')])}
+    ${owner ? group('Payment', [moreRow('card','Payment Details','data-sub="owner"')]) : ''}
+    ${group('App', [
+      owner ? moreRow('staff','Account Details','data-sub="me"') : '',
+      moreRow('text','Text size and dark mode','data-act="prefs"'),
+      owner && !isProAccount() ? moreRow('star','Upgrade to Pro','data-act="pro"') : '',
+    ])}
+    <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>`;
   panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
   panel.querySelectorAll('[data-sub]').forEach(b => b.addEventListener('click', () => { document.getElementById('panel').scrollTop = 0; navigateToSettingsSubtab(b.dataset.sub); }));
-  const acts = { setup:() => { booking.show(owner ? 'setup' : 'times'); location.hash = 'booking'; }, tickets:openTicketShop, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
+  panel.querySelectorAll('[data-set]').forEach(b => b.addEventListener('click', () => openBookingSetting(b.dataset.set)));
+  const acts = { details:openBoatDetails, tickets:openTicketShop, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
   panel.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => acts[b.dataset.act]()));
 }
 function renderSettings(){
   const panel = document.getElementById('panel');
   const isManager = state.role === 'manager';
-  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me'];
+  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
-  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Contact numbers and links' : 'Routes and contacts', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Account Details' };
+  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Contact numbers and links' : 'Routes and contacts', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Account Details', boarding:'Boarding time' };
   panel.innerHTML = `
     <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${t('More')}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>
     <div id="settings-body"></div>`;
   document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
-  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails })[state.settingsTab]();
+  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, boarding:() => boardingTime.draw() })[state.settingsTab]();
 }
 // The owner's own details, for all their boats.
 function renderAccountDetails(){

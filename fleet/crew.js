@@ -28,21 +28,20 @@ const crew = createArea({
     },
   },
 });
-// What the owner sets for all boats: when boarding starts. Opened from Fleet.
-const fleetSettings = createArea({
-  tab: 'fleet',
-  isOpen: () => state.entryMode === 'internal' && state.tab === 'fleet' && fleet.view === 'settings' && !fleet.form,
+// When boarding starts, for all speedboats of the owner. A page of the settings.
+const boardingTime = createArea({
+  tab: 'settings',
+  root: () => document.getElementById('settings-body') || document.createElement('div'),
+  isOpen: () => state.entryMode === 'internal' && state.tab === 'settings' && state.settingsTab === 'boarding',
   source: () => `/api/speed/${CURRENT_BOAT_ID}`,
-  screens: { '': fleetSettingsScreen },
+  screens: { '': boardingTimeScreen },
   on: {
-    back: () => { fleetHome(); render(); },
-    boardmins: async v => { await fleetSettings.act('PUT', `/api/speed/${CURRENT_BOAT_ID}/sales`, { boardMins: Number(v) }); booking.stale(); },
-    staffsettings: () => { state.settingsTab = 'staff'; location.hash = 'settings'; },
+    boardmins: async v => { await boardingTime.act('PUT', `/api/speed/${CURRENT_BOAT_ID}/sales`, { boardMins: Number(v) }); booking.stale(); },
+    staffsettings: () => navigateToSettingsSubtab('staff'),
   },
 });
-function fleetSettingsScreen(data){
-  return `${sfBack(arDo('back'), t('Fleet'))}<h2>${t('Fleet settings')}</h2>
-    <label for="board-mins">${t('Boarding starts')}</label><select id="board-mins" ${arDo('boardmins')}>${[15, 20, 30, 45, 60, 90, 120].map(n => `<option value="${n}" ${n === data.boardMins ? 'selected' : ''}>${tf('{n} minutes before', { n })}</option>`).join('')}</select>
+function boardingTimeScreen(data){
+  return `<label for="board-mins">${t('Boarding starts')}</label><select id="board-mins" ${arDo('boardmins')}>${[15, 20, 30, 45, 60, 90, 120].map(n => `<option value="${n}" ${n === data.boardMins ? 'selected' : ''}>${tf('{n} minutes before', { n })}</option>`).join('')}</select>
     <p class="fl-hint" style="margin:6px 2px 14px;">${t('Counted from the time each speedboat trip leaves. Nobody can be put on board before that.')}</p>
     ${sfList([sfLine(t('Who can board the passengers'), t('Captains. Turn on others in the staff settings.'), '', arDo('staffsettings'))])}`;
 }

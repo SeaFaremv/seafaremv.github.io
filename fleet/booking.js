@@ -10,6 +10,9 @@ const TICKET_WORDS = {
 const sale = { tripId: '', from: 0, to: 1, seats: [] }; // seats being picked
 const place = { tripId: '', boatId: '', day: '', personId: '', job: '' }; // whose place on the boat is being filled
 const crewPath = () => `/api/staff/${place.boatId}/crew?day=${place.day}`;
+let fromMore = false; // the seats, prices and times were opened from the settings under More
+const setupBack = () => fromMore ? sfBack(arDo('more'), t('More')) : sfBack(arGo(''), t('Booking'));
+function openBookingSetting(view){ fromMore = true; seatEdit.boatId = ''; booking.show(view); location.hash = 'booking'; }
 const move = { booking: null, day: '', tripId: '', seats: [] };
 const seatEdit = { boatId: '', layout: null, undo: [], passengers: '' };
 let scanned = null, foundText = '';
@@ -30,7 +33,7 @@ const booking = createArea({
   screens: { '': bookingHome, trip: tripScreen, crew: tripCrew, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, sales: salesScreen },
   on: {
     day: d => { booking.day = d === todayHere() ? '' : d; booking.go(''); },
-    setup: view => booking.go(view),
+    setup: view => { fromMore = false; booking.go(view); },
     // Who sails: `arg` is a person to replace, or the job to fill.
     crew: (arg, b) => {
       const [id, job, personId] = arg.split('|'), x = booking.get(tripPath(id)).trip;
@@ -136,7 +139,7 @@ const booking = createArea({
     passengers: v => { seatEdit.passengers = v.replace(/\D/g, ''); booking.draw(); },
     saveseats: async (id, b) => {
       const r = await booking.send('PUT', `/api/speed/${id}/seats`, { ...seatEdit.layout, passengers: Number(seatEdit.passengers) || 0 }, { button: b });
-      if(r){ seatEdit.undo = []; booking.go('setup'); }
+      if(r){ seatEdit.undo = []; if(booking.get(speedPath()).boats.length > 1) booking.go('setup'); else if(fromMore) booking.draw(); else booking.go(''); }
     },
     route: id => booking.openForm(id ? pricesForm(booking.get(speedPath()).routes.find(r => r.id === id)) : stopsForm()),
     schedule: id => booking.openForm(scheduleForm(booking.get(speedPath()).schedules.find(s => s.id === id))),
@@ -170,8 +173,7 @@ function bookingHome(data){
     ${sfStepper(data.day === data.today ? t('Today') : esc(dayName(data.day)), arDo('day', dayPlus(data.day, -1)), arDo('day', dayPlus(data.day, 1)))}
     ${data.trips.map(card).join('') || sfEmpty(t('No trips on this day.'))}
     ${(data.mine || []).length ? sfGroup(t('Your other trips')) + sfList(data.mine.map(x => sfLine(sfWay(x.stops), `${dayName(x.day)}, ${x.leaves}, ${x.boatName}`, '', arGo('trip', x.id)))) : ''}
-    <div class="fl-pair">${data.canSell || (data.can || EVERYTHING).board ? sfBtn(t('Find a ticket'), arGo('find')) : ''}${lead && ready.seats && ready.route ? sfBtn(t('Add a trip'), arDo('newtrip')) : ''}</div>
-    ${lead && !steps && data.boats.length ? sfList([sfLine(t(owner ? 'Seats, prices and times' : 'Times'), owner && data.sells !== 'yes' ? t(SELLS[data.sells][0]) : '', '', arDo('setup', owner ? 'setup' : 'times'))]) : ''}`;
+    <div class="fl-pair">${data.canSell || (data.can || EVERYTHING).board ? sfBtn(t('Find a ticket'), arGo('find')) : ''}${lead && ready.seats && ready.route ? sfBtn(t('Add a trip'), arDo('newtrip')) : ''}</div>`;
 }
 function findScreen(data){
   return `${sfBack(arGo(''), t('Booking'))}<h2>${t('Find a ticket')}</h2>
@@ -463,9 +465,9 @@ const SELLS = {
   yes: ['Passengers can book by themselves.', 'Send this link, or put it on your page. They see your trips, pick seats and send the payment slip.'], refused: ['Passengers can\u2019t book by themselves.', 'SeaFare has not allowed public booking for your boats. You can still sell tickets here.'],
 };
 function setupScreen(data){
-  return `${sfBack(arGo(''), t('Booking'))}<h2>${t('Seats, prices and times')}</h2>
-    ${sfGroup(t('Seats'))}${sfList(data.boats.map(b => sfLine(b.name, b.seats ? countOf(b.seats, '1 seat', '{n} seats') : t('Not entered'), b.seats ? '' : fleetPill('pending', t('Add')), arDo('editseats', b.id))))}
-    ${sfList([sfLine(t('Routes and prices'), data.routes.map(r => sfWay(r.stops)).join(', ') || t('Not entered'), '', arGo('routes')), sfLine(t('Times'), data.schedules.length ? countOf(data.schedules.length, '1 regular trip', '{n} regular trips') : t('Not entered'), '', arGo('times')), sfLine(t('Booking by passengers'), t(SELLS[data.sells][0]), '', arGo('sales'))])}`;
+  if(data.boats.length === 1){ setTimeout(() => openSeatEditor(data.boats[0].id), 0); return ''; }
+  return `${setupBack()}<h2>${t('Seats')}</h2>
+    ${sfList(data.boats.map(b => sfLine(b.name, b.seats ? countOf(b.seats, '1 seat', '{n} seats') : t('Not entered'), b.seats ? '' : fleetPill('pending', t('Add')), arDo('editseats', b.id))))}`;
 }
 function openSeatEditor(id){
   const b = booking.get(speedPath()).boats.find(x => x.id === id);
@@ -493,7 +495,7 @@ function seatsScreen(data, id){
   const step = (side, what, label, v) => `<div class="seat-step"><span>${t(label)}</span><button type="button" aria-label="${t('Less')}" ${arDo('size', `${side}|${what}|-1`)}>\u2212</button><b>${v}</b><button type="button" aria-label="${t('More')}" ${arDo('size', `${side}|${what}|1`)}>+</button></div>`;
   const side = (k, title) => `<div class="fl-card seat-side"><b>${t(title)}</b>${step(k, 'rows', 'Rows', l[k].rows)}${step(k, 'cols', 'Columns', l[k].cols)}</div>`;
   const wrong = !max ? t('First enter how many passengers the boat is registered for.') : n > max ? tf('Too many: registered for {n}', { n: max }) : '';
-  return `${sfBack(arGo('setup'), t('Back'))}<h2>${esc(tf('Seats on {boat}', { boat: b.name }))}</h2>
+  return `${data.boats.length > 1 ? sfBack(arGo('setup'), t('Back')) : setupBack()}<h2>${esc(tf('Seats on {boat}', { boat: b.name }))}</h2>
     <label for="seat-max">${t('Passengers the boat is registered for')}</label><input type="text" inputmode="numeric" id="seat-max" value="${esc(seatEdit.passengers)}" ${arDo('passengers')}>
     <div class="sf-two">${side('port', 'Port (left)')}${side('star', 'Starboard (right)')}</div>
     <div class="fl-card"><p class="sub" style="margin-bottom:10px;">${t('Tap a seat to remove it. Tap + to put it back.')}</p>${seatMap(l, (no, key) => ({ cls: no ? '' : 'off', attr: arDo('seat', key), say: no ? tf('Seat {n}, tap to remove', { n: no }) : t('No seat here, tap to add') }), true)}
@@ -502,7 +504,7 @@ function seatsScreen(data, id){
     <p class="fl-hint" style="margin:0 2px;">${t('Trips that already have tickets keep the seats they were sold with.')}</p>`;
 }
 function routesScreen(data){
-  return `${sfBack(arGo('setup'), t('Back'))}<h2>${t('Routes and prices')}</h2>
+  return `${setupBack()}<h2>${t('Routes and prices')}</h2>
     ${sfList(data.routes.map(r => { const f = r.fares[`0-${r.stops.length - 1}`]; return sfLine(sfWay(r.stops), fareWord(f), '', arDo('route', r.id)); })) || sfEmpty(t('No routes yet.'))}
     ${sfBtn(t('Add a route'), `${arDo('route')} style="width:100%;"`, 'btn-primary')}`;
 }
@@ -534,7 +536,7 @@ const daysWords = days => days.length === 7 ? t('Every day') : days.map(d => t(W
 function timesScreen(data){
   const line = s => { const r = data.routes.find(x => x.id === s.routeId), b = data.boats.find(x => x.id === s.boatId), stops = r ? (s.back ? [...r.stops].reverse() : r.stops) : []; return sfLine(`${s.leaves} ${sfWay(stops)}`, [daysWords(s.days), data.boats.length > 1 && b ? b.name : '', s.from > data.today ? tf('from {date}', { date: fmtDMY(s.from) }) : '', s.to ? tf('until {date}', { date: fmtDMY(s.to) }) : ''].filter(Boolean).join(', '), '', arDo('schedule', s.id)); };
   const can = data.routes.length && data.boats.some(b => b.layout);
-  return `${sfBack(arGo(state.role === 'owner' ? 'setup' : ''), t('Back'))}<h2>${t('Times')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
+  return `${setupBack()}<h2>${t('Times')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
     ${sfList(data.schedules.map(line)) || sfEmpty(t('No regular trips yet.'))}
     ${can ? sfBtn(t('Add a time'), `${arDo('schedule')} style="width:100%;"`, 'btn-primary') : `<p class="fl-hint" style="margin:0 2px;">${t('First add the seats and a route.')}</p>`}`;
 }
@@ -567,7 +569,7 @@ function tripForm(){
 }
 function salesScreen(data){
   const [title, more] = SELLS[data.sells];
-  return `${sfBack(arGo('setup'), t('Back'))}<h2>${t('Booking by passengers')}</h2><div class="fl-card"><b class="week-name">${t(title)}</b><p class="sub" style="margin:4px 0 0;">${t(more)}</p></div>
+  return `${setupBack()}<h2>${t('Booking by passengers')}</h2><div class="fl-card"><b class="week-name">${t(title)}</b><p class="sub" style="margin:4px 0 0;">${t(more)}</p></div>
     ${data.sells === 'yes' ? sfBtn(t('Send the booking link'), arDo('sharepage'), 'btn-primary btn-lg') : ''}
     <label for="hold-hours" style="margin-top:18px;">${t('Keep unpaid seats for')}</label><select id="hold-hours" ${arDo('hold')}>${[1, 2, 6, 24].map(h => `<option value="${h}" ${h === data.holdHours ? 'selected' : ''}>${h === 1 ? t('1 hour') : tf('{n} hours', { n: h })}</option>`).join('')}</select>
     ${sfList([sfLine(t('Bank account'), t('Passengers are told to pay into the account under Payment Details.'), '', arDo('bank'))])}`;
