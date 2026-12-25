@@ -76,10 +76,15 @@ function cleanMonth(raw){
   return { data: { trips: trips || 0, allowance: allowance || 0, advance: advance || 0, note: text(v.note, 200) } };
 }
 
-// What one person is on one day: their own entry first, then leave.
-function dayStatus(entry, leave, date){
+// Somebody on a boat is at work every day from when they were added, unless
+// something else was entered or they are on leave. Captains and crew without a
+// boat are not; other people without one work for all boats.
+const CREW = ['captain', 'crew', 'engineer'];
+const worksFrom = (p, added) => p.boatId || !CREW.includes(p.job) ? added : null;
+// What one person is on one day: their own entry first, then leave, then `usual`.
+function dayStatus(entry, leave, date, usual = ''){
   if(entry) return entry.status;
-  return leave.some(l => l.status === 'approved' && l.from <= date && l.to >= date) ? 'leave' : '';
+  return leave.some(l => l.status === 'approved' && l.from <= date && l.to >= date) ? 'leave' : usual;
 }
 // Hours and missed days in one month. A day counts once: what was entered for
 // it wins over leave.
@@ -126,5 +131,5 @@ function matchSignIns(signIns, people){
 
 module.exports = {
   ALLOW, allowed, cleanAllow, JOBS, month, daysOfMonth, cleanPerson, cleanTerms, cleanDay, cleanLeave, cleanPaper, cleanMonth,
-  dayStatus, countMonth, payslip, paperDue, matchSignIns,
+  dayStatus, worksFrom, countMonth, payslip, paperDue, matchSignIns,
 };

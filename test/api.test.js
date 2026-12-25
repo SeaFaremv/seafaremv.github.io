@@ -127,7 +127,6 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['PUT', `/api/staff/${id}/people/role-test-p`, { name: 'X', job: 'crew', boatId: id }, [O, M]],
     ['PUT', `/api/staff/${id}/people/role-test-p/pay`, { type: 'monthly', basic: 1 }, [O]],
     ['PUT', `/api/staff/${id}/people/role-test-p/days/2026-12-01`, { status: 'work' }, [O, M]],
-    ['POST', `/api/staff/${id}/at-work`, {}, [O, M]],
     ['POST', `/api/staff/${id}/people/role-test-p/papers`, { id: 'role-test-paper', type: 'id', ends: '2030-01-01' }, [O, M]],
     ['DELETE', `/api/staff/${id}/papers/role-test-paper`, undefined, [O, M]],
     ['GET', `/api/staff/${id}/pay/2026-12`, undefined, [O]],
@@ -785,6 +784,16 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       let [now] = (await get(data, F.token)).value; assert.deepEqual([now.paid, now.status], [false, 'in_transit']);
       await call('PUT', `/api/staff/${F.boatId}/people/${who.id}/allow`, { token: F.token, body: { pay: true } });
       await save(F.staff, [paid]); [now] = (await get(data, F.token)).value; assert.equal(now.paid, true);
+    });
+    await t.test('people on a boat are at work unless something else was entered', async () => {
+      const F = await crew(await signUp({})), base = `/api/staff/${F.boatId}`, ali = async () => (await get(base, F.token)).people.find(x => x.name === 'Ali');
+      const p = await ali(), day = (await get(base, F.token)).today, put = status => call('PUT', `${base}/people/${p.id}/days/${day}`, { token: F.token, body: { status } });
+      assert.deepEqual([p.now, p.worksFrom], ['work', day]);
+      await put('sick'); assert.equal((await ali()).now, 'sick');
+      await put(''); assert.equal((await ali()).now, 'work');
+      assert.equal((await get(base + '/me', F.staff)).person.worksFrom, day);
+      await call('PUT', `${base}/people/${p.id}`, { token: F.token, body: { name: 'Ali', job: 'crew', boatId: '' } });
+      assert.deepEqual([(await ali()).now, (await ali()).worksFrom], ['', null]); // on no boat
     });
     await t.test('the owner gives a manager a new PIN', async () => {
       const F = await crew(await signUp({})), people = async () => (await get(`/api/staff/${F.boatId}`, F.token)).people;

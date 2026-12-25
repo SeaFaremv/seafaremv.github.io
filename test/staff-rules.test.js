@@ -14,7 +14,8 @@ test('a month is counted by day, and what was entered wins over leave', () => {
   const leave = [{ status: 'approved', kind: 'unpaid', from: '2026-11-29', to: '2026-12-02' }, { status: 'waiting', kind: 'unpaid', from: '2026-12-10', to: '2026-12-12' }];
   const c = r.countMonth('2026-12', [{ day: '2026-12-01', status: 'work', overtime: 2, holiday: 0 }, { day: '2026-12-05', status: 'absent' }, { day: '2026-11-30', status: 'absent' }], leave);
   assert.deepEqual(c, { work: 1, absent: 1, unpaid: 1, overtime: 2, holiday: 0 });
-  assert.deepEqual([r.dayStatus(null, leave, '2026-12-02'), r.dayStatus({ status: 'work' }, leave, '2026-12-02'), r.dayStatus(null, leave, '2026-12-11')], ['leave', 'work', '']);
+  assert.deepEqual([r.dayStatus(null, leave, '2026-12-02'), r.dayStatus({ status: 'work' }, leave, '2026-12-02'), r.dayStatus(null, leave, '2026-12-11'), r.dayStatus(null, leave, '2026-12-11', 'work'), r.dayStatus(null, leave, '2026-12-02', 'work'), r.dayStatus({ status: 'sick' }, leave, '2026-12-11', 'work')], ['leave', 'work', '', 'work', 'leave', 'sick']);
+  assert.deepEqual([{ boatId: 'b', job: 'crew' }, { boatId: null, job: 'crew' }, { boatId: null, job: 'office' }].map(p => r.worksFrom(p, 'd')), ['d', null, 'd']);
 });
 test('what may be saved', () => {
   assert.ok(r.cleanLeave({ kind: 'annual', from: '2026-12-05', to: '2026-12-04' }).error);

@@ -92,7 +92,8 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
     return rows.flatMap(r => Object.keys(access.PEOPLE_KEYS).flatMap(role => (Array.isArray(r[role]) ? r[role] : [])
       .filter(u => access.userKey(u)).map(u => ({ boatId: r.boat_id, role, key: access.userKey(u), name: u.name || u.username || 'Staff', mobile: u.mobile || '' }))));
   }
-  const toPerson = p => ({ id: p.id, organizationId: p.organization_id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, allow: p.allow, leftAt: p.left_at });
+  const worksFrom = p => rules.worksFrom(p, maldivesDay(new Date(p.createdAt).getTime()));
+  const toPerson = p => ({ id: p.id, createdAt: p.created_at, organizationId: p.organization_id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, allow: p.allow, leftAt: p.left_at });
   // The staff list, after adding anyone who has a sign-in but isn't on it.
   async function everyone(organizationId){
     const list = await signIns(organizationId);
@@ -252,7 +253,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
           ...(isOwner(s) && { pay: p.pay, allow: p.loginRole === 'manager' ? { ...ALL, board: rules.allowed(p.job, p.allow).board } : rules.allowed(p.job, p.allow) }),
           // A manager decides only who boards the passengers.
           ...(!isOwner(s) && mayChange(s, boatId, p) && { allow: { board: rules.allowed(p.job, p.allow).board } }),
-          now: rules.dayStatus(days.find(d => d.person_id === p.id && d.day === now), leaves.filter(l => l.personId === p.id), now),
+          now: rules.dayStatus(days.find(d => d.person_id === p.id && d.day === now), leaves.filter(l => l.personId === p.id), now, worksFrom(p) ? 'work' : ''), worksFrom: worksFrom(p),
           papers: papers.filter(x => x.person_id === p.id).map(x => ({ id: x.id, type: x.type, name: x.name, ends: x.ends, hasPhoto: x.has_photo, due: rules.paperDue(x, now) })),
         })),
       });
@@ -267,7 +268,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
         sql`SELECT * FROM staff_leave WHERE person_id = ${me.id} ORDER BY from_day DESC LIMIT 20`,
         sql`SELECT month, slip, paid_at FROM staff_pay WHERE person_id = ${me.id} AND paid_at IS NOT NULL ORDER BY month DESC LIMIT 24`,
       ]);
-      res.json({ ok:true, today: now, person: { id: me.id, name: me.name, job: me.job }, days, leave: leave.map(showLeave), slips: slips.map(x => ({ month: x.month, slip: x.slip, paidAt: x.paid_at })) });
+      res.json({ ok:true, today: now, person: { id: me.id, name: me.name, job: me.job, worksFrom: worksFrom(me) }, days, leave: leave.map(showLeave), slips: slips.map(x => ({ month: x.month, slip: x.slip, paidAt: x.paid_at })) });
     }));
 
     app.post('/api/staff/:boatId/people', requireBoat(...LEADS), answer(async (req, res) => {
@@ -434,17 +435,6 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
           INSERT INTO staff_days (person_id, day, status, overtime, holiday, made_by) VALUES (${p.id}, ${date}, ${data.status}, ${data.overtime}, ${data.holiday}, ${by})
           ON CONFLICT (person_id, day) DO UPDATE SET status = ${data.status}, overtime = ${data.overtime}, holiday = ${data.holiday}, made_by = ${by}`;
       }
-      res.json({ ok:true });
-    }));
-    // "Everyone is at work": only people with nothing entered and no leave today.
-    app.post('/api/staff/:boatId/at-work', requireBoat(...LEADS), answer(async (req, res) => {
-      const { session: s, boatId } = req, now = today(), by = await nameOf(s, boatId);
-      const ids = (await everyone(orgOf(s))).filter(p => mayChange(s, boatId, p)).map(p => p.id);
-      await sql`
-        INSERT INTO staff_days (person_id, day, status, made_by)
-        SELECT p.id, ${now}, 'work', ${by} FROM staff_people p WHERE p.id = ANY(${ids}::text[])
-          AND NOT EXISTS (SELECT 1 FROM staff_leave l WHERE l.person_id = p.id AND l.status = 'approved' AND l.from_day <= ${now} AND l.to_day >= ${now})
-        ON CONFLICT DO NOTHING`;
       res.json({ ok:true });
     }));
 
