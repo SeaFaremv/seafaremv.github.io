@@ -118,7 +118,10 @@ button.fl-line{ cursor:pointer; }
 .sf-seat[open] summary svg{ transform:rotate(-90deg); }
 .sf-link{ display:block;font-size:calc(14px * var(--en-scale));font-weight:500;color:var(--brand);overflow-wrap:anywhere;direction:ltr; }
 #phonegate .btn-link:disabled{ color:var(--ink-soft);cursor:default; }
-.fl-head{ background:none;border:0;padding:0; }
+.fl-head{ background:none;border:0;margin:-14px;padding:14px;width:calc(100% + 28px);border-radius:16px; }
+html[dir] .fl-head .chev,.fl-head .chev{ width:20px;height:20px;color:var(--ink-soft);flex:none;transform:rotate(90deg); }
+html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{ transform:rotate(-90deg); }
+.fl-openboat{ width:100%;margin-top:14px; }
 .fl-part{ border-top:1px solid var(--line);margin-top:12px;padding-top:10px; }
 .fl-first .fl-part:first-child{ border-top:0;margin-top:0;padding-top:0; }
 .fl-part h4{ margin:0 0 4px;font-size:calc(13px * var(--en-scale));font-weight:500;color:var(--ink-soft); }

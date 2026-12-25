@@ -6,6 +6,7 @@
 // What is due or looks wrong is worked out by the server (fleet-rules.js).
 
 const fleet = {
+  opened: new Set(), // boats whose card is open in the list
   view: '',        // '' is the first screen: list, boat or crew, by role
   form: null,      // { kind, entry, faultId, type } while a form is open
   boats: null,     // owner's list
@@ -84,7 +85,7 @@ async function pollFleet(){
   const before = fleetStop();
   if(await loadFleetBoat() && fleetStop() !== before && state.tab === 'dashboard' && !state.addCustomerOpen) renderDashboard();
 }
-function forgetFleet(){ ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); window.areaOf && crew.forget(); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
+function forgetFleet(){ fleet.opened.clear(); ['people', 'work', 'booking', 'money'].forEach(x => window.areaOf && areaOf(x).forget()); window.areaOf && crew.forget(); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
 
 /* ---------------- Entries waiting for signal ---------------- */
 // Every fuel, hours and fault entry is kept on the phone until the server
@@ -292,10 +293,12 @@ function listScreen(){
     if(!usable(b)) return `<button type="button" class="fl-card fl-tap" data-fl-closed="${escapeHtml(b.id)}"><div class="fl-top"><span class="ic">${uiIcon('fleet')}</span><div><b>${escapeHtml(b.name)}</b></div>${fleetPill('bad', details.has(b.id) ? t('Needs Pro') : t('Suspended'))}</div></button>`;
     const d = details.get(b.id);
     const say = d.stopped || d.details.registration || '';
-    return `<div class="fl-card"><button type="button" class="fl-tap fl-head" data-fl-open="${escapeHtml(b.id)}"><div class="fl-top"><span class="ic">${uiIcon(d.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(d.name)}</b>${say ? `<small>${escapeHtml(say)}</small>` : ''}</div>${fleetStatus(d)}</div></button>
-      ${tripsAndCrew(d)}
+    const open = fleet.opened.has(b.id), more = `fl-more-${escapeHtml(b.id)}`;
+    return `<div class="fl-card"><button type="button" class="fl-tap fl-head" data-fl-more="${escapeHtml(b.id)}" aria-expanded="${open}" aria-controls="${more}"><div class="fl-top"><span class="ic">${uiIcon(d.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(d.name)}</b>${say ? `<small>${escapeHtml(say)}</small>` : ''}</div>${fleetStatus(d)}${uiIcon('chev', 'chev')}</div></button>
+      <div id="${more}"${open ? '' : ' hidden'}>${tripsAndCrew(d)}
       <div class="fl-two"><div><span>${t('Last fuel')}</span><b>${d.lastFuel ? `${fleetNumber(d.lastFuel.litres)} L, ${fleetDate(d.lastFuel.at)}` : t('Not entered')}</b></div>
-        <div><span>${t('Next service')}</span><b>${fleetService(d.service)}</b></div></div></div>`;
+        <div><span>${t('Next service')}</span><b>${fleetService(d.service)}</b></div></div>
+      <button type="button" class="btn btn-primary fl-openboat" data-fl-open="${escapeHtml(b.id)}">${t('Open this boat')}</button></div></div>`;
   };
   return `<h2>${t('Fleet')}</h2><p class="sub">${fleetCount(all.map(b => (details.get(b.id) || b).kind))}</p>
     ${attentionList(attention)}${attention.length ? `<div class="fl-group">${t('Boats')}</div>` : ''}
@@ -409,6 +412,12 @@ function crewScreen(b){
 function wireFleet(root){
   const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => fn(b)));
   on('[data-fl-view]', b => fleetGo(b.dataset.flView));
+  on('[data-fl-more]', b => {
+    const id = b.dataset.flMore, open = !fleet.opened.has(id);
+    if(open) fleet.opened.add(id); else fleet.opened.delete(id);
+    b.setAttribute('aria-expanded', open);
+    document.getElementById(b.getAttribute('aria-controls')).hidden = !open;
+  });
   on('[data-fl-open]', b => openFleetBoat(b.dataset.flOpen, b.dataset.flTo));
   on('[data-fl-gotrip]', b => { const [boatId, kind, tripId] = b.dataset.flGotrip.split('|'); openFleetTrip(boatId, kind, tripId); });
   on('[data-fl-crew]', b => { crew.fromList = fleetShowsList(); crew.show('', b.dataset.flCrew); crew.stale(); openFleetBoat(b.dataset.flCrew, 'crew'); });
