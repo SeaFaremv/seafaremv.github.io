@@ -17,7 +17,8 @@ function keepCustomer(c){
   if(c) _tokens.customer = c.token; else delete _tokens.customer;
   try{ c ? localStorage.setItem(CUSTOMER_KEY, JSON.stringify(c)) : localStorage.removeItem(CUSTOMER_KEY); }catch(e){ /* a private window: signed in until it closes */ }
 }
-const paying = { code: '', photo: '' }; // the booking whose account details are open, and the slip picked for it
+const paying = { code: '', photo: '', busy: false, wrong: '' }; // the booking whose account details are open, and the slip picked for it
+const noSlip = () => Object.assign(paying, { run: null, photo: '', busy: false, wrong: '' });
 const CUSTOMER_GATE = {
   step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, at: '/api/customer', more: () => ({}),
   hint: 'New here? We send a code to this number and you create your account.', links: [], other: () => {},
@@ -25,6 +26,27 @@ const CUSTOMER_GATE = {
 };
 // Called when the server no longer knows this customer's session.
 function customerSignedOut(){ keepCustomer(null); passenger.forget(); passenger.go('signin'); }
+
+/* ---------------- Checking a slip ----------------
+   Before a slip can be sent, the amount and the account number are read from
+   the picture on the phone. The boat still looks at the slip and at its bank. */
+const slipWants = data => [[data.ticket.total, data.bank.number, fmtMoney], [data.ticket.totalUsd, data.bank.usd, usdWord]].filter(x => x[0] && x[1]).map(([amount, account, word]) => ({ amount, account: String(account), word: word(amount), usd: word === usdWord }));
+// '' when the words on the slip fit one of the payments, or what is wrong.
+function slipSays(words, wants){
+  const text = words.split('\n').filter(l => !/^\W*from\b/i.test(l)).join('\n'), digits = text.replace(/(\d)[ -]+(?=\d)/g, '$1');
+  const amounts = [...text.matchAll(/(?<![\d.,])(\d[\d,]*)[.,](\d{2})(?![\d.,]*\d)/g)].map(m => Number(`${m[1].replace(/,/g, '')}.${m[2]}`)).concat([...text.matchAll(/(?:MVR|USD|\$)\s*(\d[\d,]*)(?![\d.,])/gi)].map(m => Number(m[1].replace(/,/g, ''))));
+  const seen = wants.map(w => ({ w, amount: amounts.some(n => Math.abs(n - w.amount) < 0.005) && (!w.usd || /USD|\$/i.test(text)), account: new RegExp(`(?<!\\d)${w.account.replace(/\D/g, '')}(?!\\d)`).test(digits) }));
+  if(!wants.length || seen.some(x => x.amount && x.account)) return '';
+  if(!amounts.length && !/\d{7}/.test(digits)) return t('We can\u2019t read this slip. Add a clear screenshot of the bank transfer.');
+  const { w, amount, account } = seen.find(x => x.account) || seen.find(x => x.amount) || seen[0];
+  return [amount ? '' : tf('The amount on the slip must be {n}.', { n: w.word }), account ? '' : tf('The money must go to account {n}.', { n: w.account })].filter(Boolean).join(' ');
+}
+async function slipWrong(file, wants){
+  if(!wants.length) return ''; // no account to compare with: the customer called the boat
+  const wrong = slipSays(await ocrTransferSlipImage(file), wants);
+  // Light words on a dark screen are read better the other way round.
+  return wrong && slipSays(await ocrTransferSlipImage(await invertImageColorsToBlob(file)), wants) ? wrong : '';
+}
 
 const passenger = createArea({
   isOpen: () => state.entryMode === 'passenger',
@@ -58,14 +80,21 @@ const passenger = createArea({
       }));
     },
     // The payment, step by step: sign in if needed, account details, slip.
-    proceed: code => { paying.code = code; paying.photo = ''; if(passenger.get(passenger.paths()[0]).signIn){ keepCustomer(null); passenger.go('signin', code); } else { passenger.clear(); passenger.draw(); } },
+    proceed: code => { paying.code = code; noSlip(); if(passenger.get(passenger.paths()[0]).signIn){ keepCustomer(null); passenger.go('signin', code); } else { passenger.clear(); passenger.draw(); } },
     pickslip: () => document.getElementById('slip-file').click(),
     slipfile: async (_, input) => {
-      try{ if(input.files[0]) paying.photo = await compressImageToDataUrl(input.files[0], 1400, 0.6); }
-      catch(e){ console.error('photo failed', e); alert(t('That photo can\u2019t be used. Try another one.')); }
+      const file = input.files[0], b = passenger.get(passenger.paths()[0]);
+      if(!file) return;
+      const mine = Object.assign(paying, { photo: '', busy: true, wrong: '' }).run = {}; // a later photo wins
+      passenger.draw();
+      let photo = '', wrong = '';
+      try{ photo = await compressImageToDataUrl(file, 1400, 0.6); wrong = await slipWrong(file, slipWants(b)); }
+      catch(e){ console.error('slip not checked', e); wrong = t(photo ? 'The slip could not be checked. Check your connection and try again.' : 'That photo can\u2019t be used. Try another one.'); }
+      if(paying.run !== mine) return;
+      Object.assign(paying, { photo, busy: false, wrong });
       passenger.draw();
     },
-    sendslip: async (code, b) => { if(await passenger.send('POST', openPath(`/tickets/${code}/slip`), { photo: paying.photo }, { button: b, say: 'Sent', slow: true })){ paying.photo = ''; passenger.clear(); } passenger.draw(); },
+    sendslip: async (code, b) => { if(await passenger.send('POST', openPath(`/tickets/${code}/slip`), { photo: paying.photo }, { button: b, say: 'Sent', slow: true })){ noSlip(); passenger.clear(); } passenger.draw(); },
     signout: async () => { if(await passenger.ask('Log out?', '', 'Log out')){ api('/api/logout', { method: 'POST' }).catch(e => console.error('sign-out failed', e)); keepCustomer(null); passenger.forget(); location.hash = 'customer'; } },
     cancel: async (code, b) => { if(await passenger.ask('Cancel this booking?', '', 'Cancel the booking')) passenger.act('POST', openPath(`/tickets/${code}/cancel`), {}, { button: b, say: 'Booking cancelled' }); },
     share: code => shareText(`${t('Your ticket')}: ${pageLink('t/' + code)}`),
@@ -79,7 +108,7 @@ function openPassengerPage(parts){
   applyStaticTranslations(); updateHeaderLine();
   hideNormalShell();
   document.getElementById('gate-area').innerHTML = '';
-  paying.photo = '';
+  noSlip();
   if(customerNow()?.token) _tokens.customer = customerNow().token;
   if(parts[0] === 'my') passenger.show(_tokens.customer ? 'mine' : 'signin');
   else if(parts[0] === 't') passenger.show('ticket', (parts[1] || '').toUpperCase());
@@ -167,11 +196,12 @@ function toPay(b, { data, seats, many, known, ask, copyRow }){
   if(b.hasSlip) return `<div class="fl-card"><b class="week-name">${t('Thank you. The boat is checking your payment.')}</b><p class="sub" style="margin:4px 0 0;">${t('Your ticket shows here as soon as the boat approves it.')}</p></div>${total}`;
   if(data.signIn || (b.byBoat && paying.code !== b.code)) return `${wrong}${total}${sfBtn(t('Proceed to payment'), `${arDo('proceed', b.code)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg')}`;
   return `${wrong || before}${total}
-    ${known.length ? sfGroup(t('Pay to this account')) + sfList([data.bank.name ? copyRow('Account name', data.bank.name) : '', ...known.flatMap(([n, account, label, amount]) => [copyRow(label, account), copyRow(amount, String(n))]), copyRow('Write this as the remark', b.code)].filter(Boolean)) : ''}
+    ${known.length ? sfGroup(t('Pay to this account')) + sfList([data.bank.name ? copyRow('Account name', data.bank.name) : '', ...known.flatMap(([n, account, label, amount]) => [copyRow(label, account), copyRow(amount, String(n))]), copyRow('Remark (optional)', b.code)].filter(Boolean)) : ''}
     ${ask ? `<p class="sub">${esc(`${tf('To pay: {n}.', { n: ask })} ${t('Call the boat to ask where to pay.')}`)}</p>` : ''}
     ${sfGroup(t('Payment slip'))}<div class="fl-card"><input type="file" accept="image/*" id="slip-file" ${arDo('slipfile')} style="display:none;">
-      ${paying.photo ? `<img class="fl-photo" src="${paying.photo}" alt="${t('Payment slip')}"><div class="fl-stack">${sfBtn(t('Send the slip'), arDo('sendslip', b.code), 'btn-primary btn-lg')}${sfBtn(t('Choose another photo'), arDo('pickslip'))}</div>`
-        : `<p class="sub" style="margin:0 0 12px;">${t('After you have paid, add a photo or screenshot of the bank transfer.')}</p>${sfBtn(t('Add the payment slip'), `${arDo('pickslip')} style="width:100%;"`, 'btn-primary btn-lg')}`}</div>`;
+      ${paying.busy ? `<p class="sub" role="status" style="margin:0;">${t('Checking the amount and account number\u2026')}</p>`
+        : paying.photo ? `<img class="fl-photo" src="${paying.photo}" alt="${t('Payment slip')}">${paying.wrong ? `<div class="fl-stop" role="alert"><b>${t('This slip does not match')}</b>${esc(paying.wrong)}</div>` : known.length ? `<p class="slip-ok">${fleetPill('delivered', t('Amount and account match'))}</p>` : ''}<div class="fl-stack">${paying.wrong ? '' : sfBtn(t('Send the slip'), arDo('sendslip', b.code), 'btn-primary btn-lg')}${sfBtn(t('Choose another photo'), arDo('pickslip'), paying.wrong ? 'btn-primary btn-lg' : '')}</div>`
+        : `${paying.wrong ? `<div class="fl-stop" role="alert">${esc(paying.wrong)}</div>` : ''}<p class="sub" style="margin:0 0 12px;">${t('After you have paid, add a photo or screenshot of the bank transfer. The amount and account number must match.')}</p>${sfBtn(t('Add the payment slip'), `${arDo('pickslip')} style="width:100%;"`, 'btn-primary btn-lg')}`}</div>`;
 }
 // While the boat checks the payment, the ticket comes by itself.
 setInterval(async () => {
