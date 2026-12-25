@@ -452,6 +452,7 @@ CREATE TABLE IF NOT EXISTS speed_bookings (
   public       BOOLEAN NOT NULL,
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS total_usd NUMERIC NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS refund_usd NUMERIC NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS speed_bookings_trip_idx ON speed_bookings (trip_id);
 CREATE INDEX IF NOT EXISTS speed_bookings_mobile_idx ON speed_bookings (mobile);
 CREATE TABLE IF NOT EXISTS speed_passengers (
@@ -465,6 +466,7 @@ CREATE TABLE IF NOT EXISTS speed_passengers (
   fare        NUMERIC NOT NULL,
   boarded_at  TIMESTAMPTZ
 );
+ALTER TABLE speed_passengers ADD COLUMN IF NOT EXISTS usd BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS speed_passengers_booking_idx ON speed_passengers (booking_id);
 CREATE TABLE IF NOT EXISTS speed_seats (
   trip_id     TEXT NOT NULL REFERENCES speed_trips(id) ON DELETE CASCADE,

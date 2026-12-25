@@ -218,3 +218,6 @@ The live map, which needs location from each boat, is considered after step 5.
 - An owner of both kinds has Fleet, Booking, Cargo and More; Trip and Cargo
   share the Cargo tab.
 - Boarding needs a connection; there is no offline boarding.
+- Each part of a route has two separate prices: locals in MVR, tourists in USD.
+  The two are never converted or added together, on tickets, refunds or the
+  Money page. Without a tourist price, no tourist tickets are sold.

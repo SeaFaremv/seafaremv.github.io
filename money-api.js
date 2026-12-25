@@ -1,6 +1,6 @@
 // Money addresses, for the owner only: what came in from cargo, tickets and
 // parcels, what went out for fuel, repairs, salaries and other costs, for each
-// boat and each trip.
+// boat and each trip. Tourist tickets are in USD and are never added to the MVR.
 const { maldivesDay, text, number, day: dateOf } = require('./fleet-rules');
 const { month, daysOfMonth } = require('./staff-rules');
 const { answer, no, goodId, createNames } = require('./api-tools');
@@ -68,7 +68,9 @@ module.exports = function createMoney({ sql, auth }){
         sql`SELECT e.boat_id, e.kind, sum(CASE WHEN e.kind = 'fuel' THEN (e.data->>'total')::numeric ELSE (e.data->>'cost')::numeric END)::float8 AS n FROM fleet_entries e JOIN boats x ON x.id = e.boat_id
             WHERE x.organization_id = ${org} AND e.kind IN ('fuel', 'repair') AND e.at >= ${a}::timestamptz AND e.at < ${b}::timestamptz GROUP BY e.boat_id, e.kind`,
         sql`SELECT t.id, t.boat_id, sum(b.total - b.refund) FILTER (WHERE b.paid_at IS NOT NULL)::float8 AS paid, sum(b.total) FILTER (WHERE b.paid_at IS NULL AND b.status = 'booked')::float8 AS unpaid,
-                   sum(b.total - b.refund) FILTER (WHERE b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz)::float8 AS month_paid
+                   sum(b.total - b.refund) FILTER (WHERE b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz)::float8 AS month_paid,
+                   sum(b.total_usd - b.refund_usd) FILTER (WHERE b.paid_at IS NOT NULL)::float8 AS usd, sum(b.total_usd) FILTER (WHERE b.paid_at IS NULL AND b.status = 'booked')::float8 AS unpaid_usd,
+                   sum(b.total_usd - b.refund_usd) FILTER (WHERE b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz)::float8 AS month_usd
             FROM speed_trips t JOIN speed_bookings b ON b.trip_id = t.id WHERE t.organization_id = ${org} AND ((b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz) OR (t.day >= ${from} AND t.day <= ${to})) GROUP BY t.id`,
         sql`SELECT t.id, t.boat_id, sum(p.price) FILTER (WHERE p.paid_at IS NOT NULL)::float8 AS paid, sum(p.price) FILTER (WHERE p.paid_at >= ${a}::timestamptz AND p.paid_at < ${b}::timestamptz)::float8 AS month_paid
             FROM speed_trips t JOIN speed_parcels p ON p.trip_id = t.id WHERE t.organization_id = ${org} AND ((p.paid_at >= ${a}::timestamptz AND p.paid_at < ${b}::timestamptz) OR (t.day >= ${from} AND t.day <= ${to})) GROUP BY t.id`,
@@ -82,7 +84,7 @@ module.exports = function createMoney({ sql, auth }){
       const line = (id, name, kind) => {
         const cargo = id ? cargoMonth(doc(id, 'shipments'), doc(id, 'settings'), m) : { paid: 0, unpaid: 0 };
         const x = {
-          id, name, kind, cargo: cargo.paid, tickets: sum(of(tickets, id), 'month_paid'), parcels: sum(of(parcels, id), 'month_paid'), unpaid: round(cargo.unpaid + sum(of(tickets, id), 'unpaid')),
+          id, name, kind, cargo: cargo.paid, tickets: sum(of(tickets, id), 'month_paid'), usd: sum(of(tickets, id), 'month_usd'), unpaidUsd: sum(of(tickets, id), 'unpaid_usd'), parcels: sum(of(parcels, id), 'month_paid'), unpaid: round(cargo.unpaid + sum(of(tickets, id), 'unpaid')),
           fuel: sum(of(entries, id).filter(e => e.kind === 'fuel'), 'n'), repairs: sum(of(entries, id).filter(e => e.kind === 'repair'), 'n'), pay: sum(of(pay, id), 'n'), other: sum(of(costs, id), 'amount'),
         };
         x.income = round(x.cargo + x.tickets + x.parcels); x.costs = round(x.fuel + x.repairs + x.pay + x.other); x.profit = round(x.income - x.costs);
@@ -93,9 +95,9 @@ module.exports = function createMoney({ sql, auth }){
       pay.forEach((r, i) => { pay[i] = lost(r); });
       const lines = boats.map(x => line(x.id, x.name, x.kind)), office = line(null, '', 'office');
       const all = lines.concat(office), total = {};
-      for(const k of ['cargo', 'tickets', 'parcels', 'income', 'fuel', 'repairs', 'pay', 'other', 'costs', 'profit', 'unpaid']) total[k] = sum(all, k);
+      for(const k of ['cargo', 'tickets', 'parcels', 'income', 'fuel', 'repairs', 'pay', 'other', 'costs', 'profit', 'unpaid', 'usd', 'unpaidUsd']) total[k] = sum(all, k);
       const spent = id => sum(costs.filter(c => c.trip_id === id), 'amount');
-      const speed = trips.map(t => ({ id: t.id, boatId: t.boat_id, stops: t.stops, day: t.day, leaves: t.leaves, income: round(sum(tickets.filter(x => x.id === t.id), 'paid') + sum(parcels.filter(x => x.id === t.id), 'paid')), costs: spent(t.id) }));
+      const speed = trips.map(t => ({ id: t.id, boatId: t.boat_id, stops: t.stops, day: t.day, leaves: t.leaves, income: round(sum(tickets.filter(x => x.id === t.id), 'paid') + sum(parcels.filter(x => x.id === t.id), 'paid')), usd: sum(tickets.filter(x => x.id === t.id), 'usd'), costs: spent(t.id) }));
       const ferry = boats.flatMap(x => {
         const paid = cargoTrips(doc(x.id, 'shipments'), doc(x.id, 'settings'));
         return list(doc(x.id, 'trips')).filter(t => t && t.departed && String(t.date || '').startsWith(m)).map(t => ({ id: t.id, boatId: x.id, stops: [t.origin, ...list(t.destinations)], day: t.date, leaves: t.departureTime || '', income: paid[t.id] || 0, costs: spent(t.id) }));

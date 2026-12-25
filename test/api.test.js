@@ -355,7 +355,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const S1 = await crew(await signUp({ ownerType: 'speedboat', bankAccountName: 'Kandu', bankAccountNumber: '7730000111' })), base = `/api/speed/${S1.boatId}`, pub = '/api/public/speed';
     const send = (method, p, body, token = S1.token) => call(method, base + p, { token, body });
     const seats = { port: { rows: 2, cols: 2 }, star: { rows: 2, cols: 1 }, off: [] };
-    const route = { stops: ['Malé', 'Maafushi', 'Gulhi'], fares: { '0-1': { local: 100, visitor: 200 }, '1-2': { local: 50, visitor: 80 }, '0-2': { local: 130, visitor: 250 } }, childPct: 50 };
+    const route = { stops: ['Malé', 'Maafushi', 'Gulhi'], fares: { '0-1': { local: 100, usd: 20 }, '1-2': { local: 50, usd: 8 }, '0-2': { local: 130, usd: 25 } }, childPct: 50 };
     let n = 0;
     const booking = (people, more = {}) => ({ id: `booking-${++n}-xx`, from: 0, to: 2, name: 'Ali', mobile: '7771234', people: people.map(s => ({ name: 'P' + s, seat: String(s) })), ...more });
     const trips = async (d = tomorrow, token) => (await send('GET', `?day=${d}`, undefined, token)).trips;
@@ -430,17 +430,19 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     await t.test('the public can buy only when allowed', async () => {
       const find = () => get(`${pub}/trips?from=male&to=MAAFUSHI&day=${day(3)}`);
       assert.equal((await find()).trips.length, 0);
+      await setSettings(S1, s => { s.bankAccountNumberUsd = '7730000222'; });
+      assert.equal(JSON.stringify(await q('SELECT value FROM app_data WHERE boat_id = $1', [S1.boatId])).includes('7730000222'), false);
       const T3 = (await trips(day(3)))[0];
       assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([1]))).status, 404);
       assert.equal((await post(`/api/admin/organizations/${S1.organizationId}/sales`, { allow: true }, S1.token)).status, 401);
       assert.equal((await post(`/api/admin/organizations/${S1.organizationId}/sales`, { allow: true }, admin)).status, 200);
       const found = (await find()).trips;
-      assert.deepEqual([found.length, found[0].left, found[0].fare.visitor], [1, 6, 200]);
+      assert.deepEqual([found.length, found[0].left, found[0].fare.usd], [1, 6, 20]);
       assert.deepEqual((await get(`${pub}/stops`)).stops, ['Gulhi', 'Maafushi', 'Malé']);
       // Bought: kept for two hours, told where to pay, nothing private shown.
       const r = await post(`${pub}/trips/${T3.id}/bookings`, { ...booking([1, 2], { from: 0, to: 1 }), method: 'cash', people: [{ name: 'V', seat: '1', visitor: true, idNo: 'X99' }, { name: 'K', seat: '2', child: true }] });
       const ticket = await get(`${pub}/tickets/${r.code.toLowerCase()}`);
-      assert.deepEqual([ticket.ticket.total, ticket.ticket.paid, ticket.ticket.status, ticket.bank.number], [250, false, 'held', '7730000111']);
+      assert.deepEqual([ticket.ticket.total, ticket.ticket.totalUsd, ticket.ticket.paid, ticket.ticket.status, ticket.bank.number, ticket.bank.usd], [50, 20, false, 'held', '7730000111', '7730000222']);
       assert.equal(/X99|7771234|organization/.test(JSON.stringify(ticket)), false);
       assert.equal((await q("SELECT id_no FROM speed_passengers WHERE name = 'V'"))[0].id_no.includes('X99'), false);
       assert.equal((await open(T3.id)).bookings[0].people[0].idNo, 'X99');
@@ -504,7 +506,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
     await t.test('a changed price or time leaves sold tickets alone', async () => {
       const before = (await open(T1.id)).bookings[0].total;
-      await send('PUT', '/routes/route-one', { ...route, fares: { ...route.fares, '0-2': { local: 500, visitor: 500 } } });
+      await send('PUT', '/routes/route-one', { ...route, fares: { ...route.fares, '0-2': { local: 500, usd: 50 } } });
       const after = await open(T1.id);
       assert.deepEqual([after.bookings[0].total, after.trip.fares['0-2'].local], [before, 500]);
       assert.equal((await send('PUT', '/routes/route-one', { ...route, stops: ['Malé', 'Gulhi', 'Maafushi'] })).status, 400);
@@ -548,6 +550,20 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await get(`${path}/find?q=${sale.code}`, X.token)).bookings.length, 0);
       assert.equal((await send('GET', `/find?q=${sale.code}`)).bookings.length, 1);
       assert.equal((await call('PUT', `${path}/routes/route-one`, { token: X.token, body: route })).status, 409);
+    });
+    await t.test('tourists pay in USD, kept apart from the MVR', async () => {
+      const month = async () => (await get(`/api/money/${S1.boatId}/${today.slice(0, 7)}`, S1.token)).total;
+      const trip = (await trips(day(8)))[0], before = await month();
+      const { code } = await send('POST', `/trips/${trip.id}/bookings`, booking([1, 2], { method: 'cash', people: [{ name: 'L', seat: '1' }, { name: 'T', seat: '2', visitor: true }] }));
+      const b = (await open(trip.id)).bookings.find(x => x.code === code), after = await month();
+      assert.deepEqual([b.totalUsd, b.people.map(p => p.usd)], [50, [false, true]]);
+      assert.deepEqual([after.tickets - before.tickets, after.usd - before.usd, after.profit - before.profit], [b.total, 50, b.total]);
+      assert.equal((await send('POST', `/bookings/${b.id}/cancel`, { refund: 0, refundUsd: 51 })).status, 400);
+      assert.equal((await send('POST', `/bookings/${b.id}/cancel`, { refund: 0, refundUsd: 30 })).status, 200);
+      assert.deepEqual((await send('GET', '')).refunds.filter(x => x.code === code).map(x => [x.refund, x.refundUsd]), [[0, 30]]);
+      assert.equal((await month()).usd - before.usd, 20);
+      await send('POST', `/bookings/${b.id}/refunded`);
+      assert.equal((await send('GET', '')).refunds.some(x => x.code === code), false);
     });
     await t.test('money adds up', async () => {
       await post(`/api/fleet/${S1.boatId}/entries`, { id: 'fuel-speed-1', kind: 'fuel', data: { litres: 10, total: 166 } }, S1.token);

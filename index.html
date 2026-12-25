@@ -1932,14 +1932,14 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="fleet/fleet.css?v=3">
-<script src="fleet/fleet.js?v=3"></script>
-<script src="fleet/area.js?v=3"></script>
-<script src="fleet/staff.js?v=3"></script>
-<script src="fleet/booking.js?v=3"></script>
-<script src="fleet/money.js?v=3"></script>
-<script src="fleet/public.js?v=3"></script>
-<script src="fleet/words.js?v=3"></script>
+<link rel="stylesheet" href="fleet/fleet.css?v=4">
+<script src="fleet/fleet.js?v=4"></script>
+<script src="fleet/area.js?v=4"></script>
+<script src="fleet/staff.js?v=4"></script>
+<script src="fleet/booking.js?v=4"></script>
+<script src="fleet/money.js?v=4"></script>
+<script src="fleet/public.js?v=4"></script>
+<script src="fleet/words.js?v=4"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -8511,6 +8511,8 @@ function renderOwnerSettings(){
       <input type="text" id="bank-name-input" placeholder="e.g. Ahmed Ibrahim" value="${escapeHtml(state.settings.bankAccountName)}">
       <label>${t("Account number")}</label>
       <input type="text" id="bank-number-input" placeholder="${t("e.g. 7730000123456")}" value="${escapeHtml(state.settings.bankAccountNumber)}">
+      ${window.isSpeedboat?.() ? `<label for="bank-usd-input">${t("USD account number, for tourists (optional)")}</label>
+      <input type="text" id="bank-usd-input" value="${escapeHtml(state.settings.bankAccountNumberUsd || '')}">` : ''}
       <div style="display:flex;gap:8px;">
         <button class="btn btn-primary" id="save-bank-details-btn" style="flex:1;">${t("Save Payment Details")}</button>
         ${bankSet ? `<button class="btn btn-ghost" id="cancel-bank-btn">${t("Cancel")}</button>` : ''}
@@ -8523,6 +8525,7 @@ function renderOwnerSettings(){
         <span class="vf-value">${escapeHtml(state.settings.bankAccountNumber) || '\u2014'}</span>
         <button class="vf-edit" id="edit-bank-btn">${t("Edit")}</button>
       </div>
+      ${window.isSpeedboat?.() ? `<label>${t("USD account number")}</label><div class="view-field"><span class="vf-value">${escapeHtml(state.settings.bankAccountNumberUsd || '') || '\u2014'}</span></div>` : ''}
     `;
 
   // Payment details and the account page (links, deleting the boat) are
@@ -8558,8 +8561,8 @@ function renderOwnerSettings(){
   byId('cancel-bank-btn')?.addEventListener('click', () => { state.settingsEdit.bank = false; renderOwnerSettings(); });
   byId('save-bank-details-btn')?.addEventListener('click', async () => {
     const name = byId('bank-name-input').value.trim();
-    const number = byId('bank-number-input').value.trim();
-    await withFreshSettings(fresh => { fresh.bankAccountName = name; fresh.bankAccountNumber = number; });
+    const number = byId('bank-number-input').value.trim(), usd = byId('bank-usd-input')?.value.trim();
+    await withFreshSettings(fresh => { fresh.bankAccountName = name; fresh.bankAccountNumber = number; if(usd !== undefined) fresh.bankAccountNumberUsd = usd; });
     state.settingsEdit.bank = false;
     renderOwnerSettings();
   });

@@ -254,6 +254,7 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), asyn
       storedValue = hashRawPinsInSettings(keepStoredPins(storedValue, previous));
       if (storedValue.bankAccountName) storedValue.bankAccountName = encryptField(storedValue.bankAccountName, boatId);
       if (storedValue.bankAccountNumber) storedValue.bankAccountNumber = encryptField(storedValue.bankAccountNumber, boatId);
+      if (storedValue.bankAccountNumberUsd) storedValue.bankAccountNumberUsd = encryptField(storedValue.bankAccountNumberUsd, boatId);
       storedValue = access.mergeSettings(previous, storedValue, role);
     }
     if (key === 'rates' && role !== 'owner') {
@@ -1196,6 +1197,7 @@ function sanitizeSettingsForClient(settings, scopeId){
   if(out.ownerPin) out.ownerPin = undefined;
   if(out.bankAccountName) out.bankAccountName = decryptField(out.bankAccountName, scopeId);
   if(out.bankAccountNumber) out.bankAccountNumber = decryptField(out.bankAccountNumber, scopeId);
+  if(out.bankAccountNumberUsd) out.bankAccountNumberUsd = decryptField(out.bankAccountNumberUsd, scopeId);
   return out;
 }
 

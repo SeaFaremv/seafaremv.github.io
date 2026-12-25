@@ -101,6 +101,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         public       BOOLEAN NOT NULL,
         created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
       )`;
+    // Tourists pay in USD, beside the MVR in total and refund.
+    await sql`ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS total_usd NUMERIC NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS refund_usd NUMERIC NOT NULL DEFAULT 0`;
     await sql`CREATE INDEX IF NOT EXISTS speed_bookings_trip_idx ON speed_bookings (trip_id)`;
     await sql`CREATE INDEX IF NOT EXISTS speed_bookings_mobile_idx ON speed_bookings (mobile)`;
     await sql`
@@ -115,6 +117,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         fare        NUMERIC NOT NULL,
         boarded_at  TIMESTAMPTZ
       )`;
+    await sql`ALTER TABLE speed_passengers ADD COLUMN IF NOT EXISTS usd BOOLEAN NOT NULL DEFAULT false`;
     await sql`CREATE INDEX IF NOT EXISTS speed_passengers_booking_idx ON speed_passengers (booking_id)`;
     await sql`
       CREATE TABLE IF NOT EXISTS speed_seats (
@@ -211,9 +214,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     });
   }
   const showBooking = (b, people, organizationId) => ({
-    id: b.id, code: b.code, tripId: b.trip_id, from: b.from_stop, to: b.to_stop, name: b.name, mobile: b.mobile, total: Number(b.total), status: b.status,
-    keepUntil: b.keep_until, hasSlip: b.has_slip, method: b.method, paidAt: b.paid_at, refund: Number(b.refund), refundedAt: b.refunded_at, ended: b.ended, by: b.made_by, isPublic: b.public,
-    people: people.filter(p => p.booking_id === b.id).map(p => ({ id: p.id, seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, fare: Number(p.fare), boardedAt: p.boarded_at, ...(organizationId && { idNo: p.id_no ? decryptField(p.id_no, organizationId) : '' }) })),
+    id: b.id, code: b.code, tripId: b.trip_id, from: b.from_stop, to: b.to_stop, name: b.name, mobile: b.mobile, total: Number(b.total), totalUsd: Number(b.total_usd), status: b.status,
+    keepUntil: b.keep_until, hasSlip: b.has_slip, method: b.method, paidAt: b.paid_at, refund: Number(b.refund), refundUsd: Number(b.refund_usd), refundedAt: b.refunded_at, ended: b.ended, by: b.made_by, isPublic: b.public,
+    people: people.filter(p => p.booking_id === b.id).map(p => ({ id: p.id, seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, fare: Number(p.fare), usd: p.usd, boardedAt: p.boarded_at, ...(organizationId && { idNo: p.id_no ? decryptField(p.id_no, organizationId) : '' }) })),
   });
   async function bookingsWhere(rows, organizationId){
     const people = await sql`SELECT * FROM speed_passengers WHERE booking_id = ANY(${rows.map(b => b.id)}::text[]) ORDER BY length(seat), seat`;
@@ -235,18 +238,18 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
 
   // Saves a booking with its seats, all of it or nothing. Returns { code } or { error }.
   async function sell(t, id, data, { by, isPublic, method, paidBy }){
-    const layout = JSON.stringify(layoutOf(t)), code = newCode(), paid = !!method || data.total === 0;
+    const layout = JSON.stringify(layoutOf(t)), code = newCode(), paid = !!method || data.total + data.totalUsd === 0;
     const keep = isPublic && !paid ? rules.holdUntil(stepOf(t), t.hold_hours, Date.now()) : null;
     try{
       await sql.transaction([
         release(t.id),
         sql`UPDATE speed_trips SET layout = CASE WHEN layout IS NOT NULL AND EXISTS (SELECT 1 FROM speed_seats WHERE trip_id = ${t.id}) THEN layout ELSE ${layout}::jsonb END WHERE id = ${t.id}`,
-        sql`INSERT INTO speed_bookings (id, code, trip_id, from_stop, to_stop, name, mobile, total, status, keep_until, method, paid_at, paid_by, made_by, public)
-            SELECT ${id}, ${code}, id, ${data.from}, ${data.to}, ${data.name}, ${data.mobile}, ${data.total}, ${keep ? 'held' : 'booked'}, ${keep}::timestamptz, ${method || null}, CASE WHEN ${paid}::boolean THEN now() END, ${paid ? paidBy || by : null}, ${by}, ${!!isPublic}::boolean
+        sql`INSERT INTO speed_bookings (id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, paid_by, made_by, public)
+            SELECT ${id}, ${code}, id, ${data.from}, ${data.to}, ${data.name}, ${data.mobile}, ${data.total}, ${data.totalUsd}, ${keep ? 'held' : 'booked'}, ${keep}::timestamptz, ${method || null}, CASE WHEN ${paid}::boolean THEN now() END, ${paid ? paidBy || by : null}, ${by}, ${!!isPublic}::boolean
             FROM speed_trips WHERE id = ${t.id} AND status IN ('open', 'sea') AND step <= ${2 * data.from}::int`,
         // In one order, so two groups wanting the same seats don't wait for each other.
         ...[...data.people].sort((a, b) => a.seat - b.seat).flatMap((p, i) => [
-          sql`INSERT INTO speed_passengers (id, booking_id, seat, name, visitor, child, id_no, fare) VALUES (${`${id}:${i}`}, ${id}, ${p.seat}, ${p.name}, ${p.visitor}, ${p.child}, ${p.idNo ? encryptField(p.idNo, t.organization_id) : null}, ${p.fare})`,
+          sql`INSERT INTO speed_passengers (id, booking_id, seat, name, visitor, child, id_no, fare, usd) VALUES (${`${id}:${i}`}, ${id}, ${p.seat}, ${p.name}, ${p.visitor}, ${p.child}, ${p.idNo ? encryptField(p.idNo, t.organization_id) : null}, ${p.fare}, ${p.usd})`,
           sql`INSERT INTO speed_seats (trip_id, seat, leg, booking_id) SELECT ${t.id}, ${p.seat}, leg, ${id} FROM generate_series(${data.from}::int, ${data.to - 1}::int) AS leg`,
         ]),
       ]);
@@ -289,8 +292,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         sql`SELECT * FROM speed_schedules WHERE organization_id = ${org} AND (${isOwner(s)}::boolean OR boat_id = ${boatId}) AND (to_day IS NULL OR to_day >= ${now}) ORDER BY leaves`,
         sql`SELECT t.*, b.name AS boat_name, b.seats, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold FROM speed_trips t JOIN boats b ON b.id = t.boat_id
             WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR t.boat_id = ${boatId}) AND (t.day = ${show} OR (t.status = 'sea' AND ${show} = ${now})) ORDER BY t.day, t.leaves, b.name`,
-        sql`SELECT b.id, b.code, b.name, b.total::float8 AS total, b.trip_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR t.boat_id = ${boatId}) AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.slip IS NOT NULL ORDER BY b.created_at LIMIT 50`,
-        sql`SELECT b.id, b.code, b.name, b.refund::float8 AS refund, b.trip_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR t.boat_id = ${boatId}) AND b.status = 'cancelled' AND b.refund > 0 AND b.refunded_at IS NULL ORDER BY b.created_at LIMIT 50`,
+        sql`SELECT b.id, b.code, b.name, b.total::float8 AS total, b.total_usd::float8 AS "totalUsd", b.trip_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR t.boat_id = ${boatId}) AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.slip IS NOT NULL ORDER BY b.created_at LIMIT 50`,
+        sql`SELECT b.id, b.code, b.name, b.refund::float8 AS refund, b.refund_usd::float8 AS "refundUsd", b.trip_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR t.boat_id = ${boatId}) AND b.status = 'cancelled' AND b.refund + b.refund_usd > 0 AND b.refunded_at IS NULL ORDER BY b.created_at LIMIT 50`,
       ]);
       res.json({
         ok:true, today: now, day: show, canSell, sells: orgs[0].sells, holdHours: orgs[0].hold_hours,
@@ -397,7 +400,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(!t) return no(res, 404, GONE);
       const [canSell, rows, seats, parcels, captains, trips] = await Promise.all([
         maySell(req.session, req.boatId),
-        sql`SELECT id, code, trip_id, from_stop, to_stop, name, mobile, total, status, keep_until, method, paid_at, refund, refunded_at, ended, made_by, public, slip IS NOT NULL AS has_slip FROM speed_bookings WHERE trip_id = ${t.id} ORDER BY created_at`,
+        sql`SELECT id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, refund, refund_usd, refunded_at, ended, made_by, public, slip IS NOT NULL AS has_slip FROM speed_bookings WHERE trip_id = ${t.id} ORDER BY created_at`,
         sql`SELECT seat, leg, booking_id FROM speed_seats WHERE trip_id = ${t.id}`,
         sql`SELECT * FROM speed_parcels WHERE trip_id = ${t.id} ORDER BY created_at`,
         sql`SELECT p.name, p.job FROM staff_people p LEFT JOIN staff_days d ON d.person_id = p.id AND d.day = ${t.day} WHERE p.boat_id = ${t.boat_id} AND p.left_at IS NULL AND p.job IN ('captain', 'crew', 'engineer') AND COALESCE(d.status, 'work') = 'work'
@@ -441,7 +444,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(t.status !== 'open') return no(res, 409, 'This trip has already left.');
       await sql.transaction([
         sql`UPDATE speed_trips SET status = 'cancelled' WHERE id = ${t.id} AND status = 'open'`,
-        sql`UPDATE speed_bookings SET status = 'cancelled', ended = 'trip', refund = CASE WHEN paid_at IS NULL THEN 0 ELSE total END WHERE trip_id = ${t.id} AND status <> 'cancelled' AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
+        sql`UPDATE speed_bookings SET status = 'cancelled', ended = 'trip', refund = CASE WHEN paid_at IS NULL THEN 0 ELSE total END, refund_usd = CASE WHEN paid_at IS NULL THEN 0 ELSE total_usd END WHERE trip_id = ${t.id} AND status <> 'cancelled' AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
         sql`DELETE FROM speed_seats WHERE trip_id = ${t.id} AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
       ]);
       res.json({ ok:true });
@@ -471,17 +474,17 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       res.json({ ok:true, photo: decryptField(b.slip, b.id) });
     }));
     app.post(`${base}/bookings/:bookingId/cancel`, ...sellers, answer(async (req, res) => {
-      const b = await myBooking(req, req.params.bookingId), refund = Number(req.body && req.body.refund || 0);
+      const b = await myBooking(req, req.params.bookingId), v = req.body || {}, back = [[v.refund, b && b.total], [v.refundUsd, b && b.total_usd]].map(([n, most]) => ({ n: Number(n || 0), most: b && b.paid_at ? Number(most) : 0 }));
       if(!b) return no(res, 404, GONE);
       if(b.paid_at && !isLead(req.session)) return no(res, 403, 'Only the owner or a manager can cancel a paid ticket.');
-      if(!(refund >= 0) || refund > (b.paid_at ? Number(b.total) : 0)) return no(res, 400, 'Check the amount to give back.');
-      if(!(await cancelBooking(b, 'staff', Math.round(refund * 100) / 100))) return no(res, 409, 'Someone else just changed this. Look at it again.');
+      if(back.some(x => !(x.n >= 0) || x.n > x.most)) return no(res, 400, 'Check the amount to give back.');
+      if(!(await cancelBooking(b, 'staff', ...back.map(x => Math.round(x.n * 100) / 100)))) return no(res, 409, 'Someone else just changed this. Look at it again.');
       res.json({ ok:true });
     }));
     app.post(`${base}/bookings/:bookingId/refunded`, requireBoat(...LEADS), answer(async (req, res) => {
       const b = await myBooking(req, req.params.bookingId);
       if(!b) return no(res, 404, GONE);
-      await sql`UPDATE speed_bookings SET refunded_at = now() WHERE id = ${b.id} AND status = 'cancelled' AND refund > 0 AND refunded_at IS NULL`;
+      await sql`UPDATE speed_bookings SET refunded_at = now() WHERE id = ${b.id} AND status = 'cancelled' AND refund + refund_usd > 0 AND refunded_at IS NULL`;
       res.json({ ok:true });
     }));
     // New seats, on this trip or another one with the same stops.
@@ -621,10 +624,10 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const t = await tripRow((row || parcel).trip_id), trip = { ...showTrip(t), registration: undefined, fares: undefined };
       if(parcel) return res.json({ ok:true, trip, parcel: { code: parcel.code, status: parcel.status, sender: parcel.data.sender, receiver: parcel.data.receiver, what: parcel.data.what, from: parcel.data.from, to: parcel.data.to } });
       const b = showBooking(row, await sql`SELECT * FROM speed_passengers WHERE booking_id = ${row.id} ORDER BY length(seat), seat`, null);
-      const set = (await sql`SELECT value->'bankAccountName' AS a, value->'bankAccountNumber' AS n, value->'tripDefaults'->>'boatContacts' AS c FROM app_data WHERE boat_id = ${t.boat_id} AND key = 'settings'`)[0] || {};
+      const set = (await sql`SELECT value->'bankAccountName' AS a, value->'bankAccountNumber' AS n, value->'bankAccountNumberUsd' AS u, value->'tripDefaults'->>'boatContacts' AS c FROM app_data WHERE boat_id = ${t.boat_id} AND key = 'settings'`)[0] || {};
       const bank = v => typeof v === 'string' && v ? decryptField(v, t.boat_id) : '';
-      res.json({ ok:true, trip, contact: set.c || t.contact_number || '', bank: { name: bank(set.a), number: bank(set.n) },
-        ticket: { code: b.code, from: b.from, to: b.to, name: b.name, total: b.total, status: b.status, keepUntil: b.keepUntil, hasSlip: b.hasSlip, paid: !!b.paidAt, refund: b.refund, refunded: !!b.refundedAt, ended: b.ended, people: b.people.map(p => ({ seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, fare: p.fare, boarded: !!p.boardedAt })) } });
+      res.json({ ok:true, trip, contact: set.c || t.contact_number || '', bank: { name: bank(set.a), number: bank(set.n), usd: bank(set.u) },
+        ticket: { code: b.code, from: b.from, to: b.to, name: b.name, total: b.total, totalUsd: b.totalUsd, status: b.status, keepUntil: b.keepUntil, hasSlip: b.hasSlip, paid: !!b.paidAt, refund: b.refund, refundUsd: b.refundUsd, refunded: !!b.refundedAt, ended: b.ended, people: b.people.map(p => ({ seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, fare: p.fare, usd: p.usd, boarded: !!p.boardedAt })) } });
     }));
     app.post(`${open}/tickets/:code/slip`, limit('slip', 20, 60), answer(async (req, res) => {
       const b = await byCode(req.params.code), photo = photoOf(req.body && req.body.photo);
@@ -639,7 +642,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const b = await byCode(req.params.code);
       if(!b) return no(res, 404, 'We can\u2019t find that ticket. Check the code.');
       if(b.paid_at || b.has_slip) return no(res, 409, 'You have paid already. Call the boat to cancel.');
-      if(!(await cancelBooking(b, 'passenger', 0))) return no(res, 409, 'You have paid already. Call the boat to cancel.');
+      if(!(await cancelBooking(b, 'passenger', 0, 0))) return no(res, 409, 'You have paid already. Call the boat to cancel.');
       res.json({ ok:true });
     }));
 
@@ -650,9 +653,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   }
 
   // False when it was paid (or a slip was sent) since the caller looked at it.
-  async function cancelBooking(b, ended, refund){
+  async function cancelBooking(b, ended, refund, refundUsd){
     await sql`
-      WITH gone AS (UPDATE speed_bookings SET status = 'cancelled', ended = ${ended}, refund = ${refund}, keep_until = NULL
+      WITH gone AS (UPDATE speed_bookings SET status = 'cancelled', ended = ${ended}, refund = ${refund}, refund_usd = ${refundUsd}, keep_until = NULL
         WHERE id = ${b.id} AND status <> 'cancelled' AND (paid_at IS NULL) = ${!b.paid_at}::boolean AND (${ended} = 'staff' OR slip IS NULL) RETURNING id)
       DELETE FROM speed_seats WHERE booking_id IN (SELECT id FROM gone)`;
     return (await sql`SELECT status FROM speed_bookings WHERE id = ${b.id}`)[0].status === 'cancelled';

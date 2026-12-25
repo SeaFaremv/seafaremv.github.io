@@ -209,6 +209,13 @@ function copyText(text){
 }
 const pageLink = hash => `${location.origin}${location.pathname}#${hash}`;
 
+/* ---------------- MVR and USD ----------------
+   Locals pay in MVR and tourists in USD; the two are shown side by side. */
+const usdWord = n => `USD\u00a0${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const priceWord = (n, usd) => usd ? usdWord(n) : fmtMoney(n);
+const bothWord = (mvr, usd) => usd ? (mvr ? `${fmtMoney(mvr)} + ${usdWord(usd)}` : usdWord(usd)) : fmtMoney(mvr);
+const fareWord = f => f.usd ? tf('Local {a}, tourist {b}', { a: fmtMoney(f.local), b: usdWord(f.usd) }) : tf('Local {a}, no tourist price', { a: fmtMoney(f.local) });
+
 /* ---------------- Seats ----------------
    { port: { rows, cols }, star: { rows, cols }, off: ['p-6-0'] }. Numbered from
    the front, left to right, the same way as seatList in booking-rules.js. */

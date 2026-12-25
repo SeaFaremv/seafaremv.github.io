@@ -40,7 +40,9 @@ function cleanSeats(raw, passengers){
   return { data };
 }
 
-/* Routes: stops in order, and a fare for each pair of them */
+/* Routes: stops in order, and a fare for each pair of them: { local, usd }.
+   Locals pay in MVR and tourists in USD. No usd price: no tourist tickets.
+   Amounts in the two currencies are never added together. */
 function cleanRoute(raw){
   const v = raw || {}, stops = (Array.isArray(v.stops) ? v.stops : []).map(s => text(s, 60)).filter(Boolean);
   if(stops.length < 2) return { error: 'Enter where the route starts and ends.' };
@@ -48,9 +50,9 @@ function cleanRoute(raw){
   if(new Set(stops.map(plain)).size !== stops.length) return { error: 'The same stop is there twice.' };
   const fares = {}, given = v.fares || {};
   for(let a = 0; a < stops.length; a++) for(let b = a + 1; b < stops.length; b++){
-    const f = given[`${a}-${b}`] || {}, local = number(f.local, 1000000, 2), visitor = number(f.visitor, 1000000, 2);
-    if(!local || Number.isNaN(local) || Number.isNaN(visitor)) return { error: 'Enter every ticket price.' };
-    fares[`${a}-${b}`] = { local, visitor: visitor || local };
+    const f = given[`${a}-${b}`] || {}, local = number(f.local, 1000000, 2), usd = number(f.usd, 100000, 2);
+    if(!local || Number.isNaN(local) || Number.isNaN(usd)) return { error: 'Enter every ticket price.' };
+    fares[`${a}-${b}`] = { local, usd: usd || null };
   }
   const childPct = number(v.childPct, 100, 0), parcel = number(v.parcel, 1000000, 2);
   if(Number.isNaN(childPct) || Number.isNaN(parcel)) return { error: 'Check the numbers.' };
@@ -65,7 +67,7 @@ function direction(route, back){
 }
 const fare = (run, from, to, p) => {
   const f = run.fares[`${from}-${to}`];
-  return round((p.visitor ? f.visitor : f.local) * (p.child ? run.childPct / 100 : 1));
+  return round((p.visitor ? f.usd : f.local) * (p.child ? run.childPct / 100 : 1));
 };
 
 const clock = v => typeof v === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(v) ? v : null;
@@ -90,6 +92,8 @@ function goodMobile(v){ const m = mobileKeys(v); return m.length === 1 && /^[79]
 function anyMobile(v){ const s = text(v, 24); return goodMobile(s) || (/^\+?[\d\s()-]{7,24}$/.test(s) && s.replace(/\D/g, '').length >= 7 ? s : null); }
 const goodStops = (run, from, to) => Number.isInteger(from) && Number.isInteger(to) && from >= 0 && from < to && to < run.stops.length;
 
+const sumOf = (people, usd) => round(people.filter(p => p.usd === usd).reduce((n, p) => n + p.fare, 0));
+
 // Who travels, with a free seat for each. `free` is the set of seat numbers.
 function cleanBooking(raw, run, free, isPublic){
   const v = raw || {}, people = Array.isArray(v.people) ? v.people : [], name = text(v.name, 80), mobile = anyMobile(v.mobile);
@@ -104,9 +108,10 @@ function cleanBooking(raw, run, free, isPublic){
     if(typeof p.seat !== 'string' || out.some(o => o.seat === p.seat)) return { error: 'Choose a seat for every passenger.' };
     if(!free.has(p.seat)) return { taken: true, error: 'One of these seats was just taken. Choose again.' };
     const one = { name: text(p.name, 80), seat: p.seat, visitor: p.visitor === true, child: p.child === true, idNo: text(p.idNo, 40) };
-    out.push({ ...one, fare: fare(run, v.from, v.to, one) });
+    if(one.visitor && !run.fares[`${v.from}-${v.to}`].usd) return { error: 'There is no tourist price for this trip yet.' };
+    out.push({ ...one, usd: one.visitor, fare: fare(run, v.from, v.to, one) });
   }
-  return { data: { from: v.from, to: v.to, name, mobile, people: out, total: round(out.reduce((n, p) => n + p.fare, 0)) } };
+  return { data: { from: v.from, to: v.to, name, mobile, people: out, total: sumOf(out, false), totalUsd: sumOf(out, true) } };
 }
 
 const leavesAt = trip => Date.parse(`${trip.day}T${trip.leaves}:00+05:00`);
