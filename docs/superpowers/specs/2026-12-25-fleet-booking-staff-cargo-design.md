@@ -1,6 +1,6 @@
 # SeaFare: fleet, booking, staff and cargo in one app
 
-Status: waiting for owner approval.
+Status: approved by the owner on 25 December 2026.
 
 ## Why
 
