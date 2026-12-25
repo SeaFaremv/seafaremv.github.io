@@ -84,6 +84,7 @@ async function pollFleet(){
   const area = window.areaOf && areaOf(state.tab);
   if(area){ if(!area.form && !area.loading && !document.querySelector('#panel input:focus, #panel select:focus')) await area.refresh(); return; }
   if(fleet.loading || fleet.form) return;
+  if(state.tab === 'fleet' && fleet.view === 'trip'){ if(!booking.form && !booking.loading && !document.querySelector('[data-choice]')) await booking.refresh(); return; }
   if(state.tab === 'fleet' && fleet.view === 'crew'){ if(!document.querySelector('[data-choice]')) await crew.refresh(); return; }
   if(state.tab === 'fleet'){ if(!document.querySelector('[data-choice]')) await refreshFleet(); return; }
   if(state.tab !== 'dashboard') return;
@@ -239,7 +240,7 @@ function fleetGo(view, form){
   const panel = document.getElementById('panel');
   panel.innerHTML = ''; panel.scrollTop = 0;
   renderFleet();
-  if(!fleet.form && view !== 'crew') refreshFleet();
+  if(!fleet.form && !['crew', 'trip'].includes(view)) refreshFleet();
 }
 function fleetHome(){ fleet.view = ''; fleet.form = null; fleet.loadedAt = 0; document.getElementById('panel').innerHTML = ''; }
 // Opens one boat from the list, loading its trip and cargo as well, so Trip
@@ -260,7 +261,7 @@ async function openFleetBoat(boatId, view, tripId){
     Object.assign(fleet, { view: 'boat', form: { kind: 'details', fromMore: true } });
     location.hash = 'fleet'; return;
   }
-  if(view === 'booking' && tripId) booking.show('trip', tripId);
+  if(['booking', 'trip'].includes(view) && tripId) booking.show('trip', tripId);
   if(view === 'booking' || view === 'cargo'){ location.hash = view === 'cargo' ? 'shipments' : view; return; }
   if(view === 'staff'){ state.settingsTab = 'staff'; location.hash = 'settings'; return; }
   if(state.tab !== 'fleet'){ fleet.view = view || 'boat'; fleet.form = null; render(); return; }
@@ -275,7 +276,11 @@ async function openBoatDetails(){
   if(id) openFleetBoat(id, 'details');
 }
 async function openFleetTrip(boatId, kind, tripId){
-  if(kind === 'speedboat'){ openFleetBoat(boatId, 'booking', tripId); return; }
+  if(kind === 'speedboat'){
+    booking.fromList = fleetShowsList();
+    await openFleetBoat(boatId, 'trip', tripId);
+    return;
+  }
   await openFleetBoat(boatId, 'boat');
   if(CURRENT_BOAT_ID === boatId) location.hash = 'dashboard';
 }
@@ -283,6 +288,8 @@ function renderFleet(){
   const panel = document.getElementById('panel');
   // Redrawing would wipe what is being typed.
   if(fleet.form){ if(!document.getElementById('fl-form')) renderFleetForm(panel); return; }
+  if(fleet.view === 'trip' && !['trip', 'crew'].includes(booking.view)) fleet.view = ''; // left through another page
+  if(fleet.view === 'trip'){ booking.draw(); return; }
   if(fleet.view === 'crew'){ crew.arg = CURRENT_BOAT_ID; crew.draw(); return; }
   const list = fleetShowsList(), ready = list ? fleet.boats : fleetBoat();
   if(!ready){

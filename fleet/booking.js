@@ -17,8 +17,12 @@ const move = { booking: null, day: '', tripId: '', seats: [] };
 const seatEdit = { boatId: '', layout: null, undo: [], passengers: '' };
 let scanned = null, foundText = '';
 
+// A trip opened from Fleet is shown there, to manage it: who sails and when it
+// leaves. Selling and boarding stay on the Booking page.
+const tripInFleet = () => state.entryMode === 'internal' && state.tab === 'fleet' && fleet.view === 'trip' && !fleet.form;
 const booking = createArea({
   tab: 'booking',
+  isOpen: () => (state.entryMode === 'internal' && state.tab === 'booking') || tripInFleet(),
   reset: () => { scanned = null; foundText = ''; seatEdit.boatId = ''; sale.tripId = ''; booking.day = ''; },
   source: (view, arg) => {
     const day = booking.day ? `?day=${booking.day}` : '';
@@ -74,6 +78,8 @@ const booking = createArea({
       crewChanged();
       if(ok) booking.go('trip', place.tripId); else booking.draw();
     },
+    tofleet: () => { booking.show(''); fleet.loadedAt = 0; if(booking.fromList){ fleetHome(); render(); } else fleetGo('boat'); },
+    tickets: id => { fleet.view = ''; booking.show('trip', id); location.hash = 'booking'; },
     newtrip: () => booking.openForm(tripForm()),
     more: () => { state.settingsTab = 'menu'; location.hash = 'settings'; },
     next: async (id, b) => {
@@ -234,8 +240,22 @@ function tripCrew(_, id){
     ${others.length ? '' : sfEmpty(t(captain ? 'No other captain on the staff list.' : 'Nobody else on the staff list.'))}
     <div class="fl-stack">${sfBtn(t('Add a new person'), arDo('newperson'))}${p ? sfBtn(tf('Take {name} off', { name: p.name }), arDo('takeoff', p.id)) : ''}</div>`;
 }
+function manageTrip(data, id){
+  const x = data.trip, open = ['open', 'sea'].includes(x.status), waits = x.status === 'open';
+  return `${sfBack(arDo('tofleet'), t(booking.fromList ? 'Fleet' : 'Back'))}
+    <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc(`${dayName(x.day)}, ${x.boatName}`)}</small></div>${tripPill(x)}</div>
+    ${sfGroup(t('Who sails'))}${crewLines(data.people, id) || sfEmpty(t(open ? 'Not entered' : 'This trip has ended.'))}
+    ${sfGroup(t('Departure'))}${sfList([
+      waits ? sfLine(t('Departure time'), t('Tap to change it for this trip'), `<b>${esc(x.leaves)}</b>`, arDo('time', id)) : sfLine(t('Departure time'), '', `<b>${esc(x.leaves)}</b>`),
+      waits && x.boards ? sfLine(t('Boarding starts'), '', `<b>${esc(boardingWord(x))}</b>`) : '',
+      waits ? sfLine(t('Cancel this trip'), '', '', arDo('canceltrip', id)) : '',
+    ].filter(Boolean))}
+    ${sfSums([[t('Sold'), tf('{a} of {b} seats', { a: x.sold, b: x.seats })], [t('On board'), x.boarded]])}
+    ${sfBtn(t('Tickets and passengers'), `${arDo('tickets', id)} style="width:100%;"`)}`;
+}
 const boardingWord = x => `${x.boards.day === x.day ? '' : `${dayName(x.boards.day)}, `}${x.boards.time}`;
 function tripScreen(data, id){
+  if(tripInFleet()) return manageTrip(data, id);
   const x = data.trip, live = data.bookings.filter(b => b.status !== 'cancelled'), gone = data.bookings.filter(b => b.status === 'cancelled'), lead = isTripLead(), open = ['open', 'sea'].includes(x.status);
   const sells = data.canSell, can = data.can || EVERYTHING, early = x.day > todayHere(), noBoarding = (x.boards || x).day > todayHere(), step = open && nextStepWords(x), stop = Math.ceil(x.step / 2);
   const line = b => sfLine(b.name + (b.people.length > 1 ? ` +${b.people.length - 1}` : ''), `${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}${x.stops.length > 2 ? `, ${sfWay([x.stops[b.from], x.stops[b.to]])}` : ''}`, ticketPill(b), arGo('ticket', `${id}|${b.id}`));
