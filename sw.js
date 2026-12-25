@@ -22,7 +22,7 @@ self.addEventListener('push', (event) => {
       icon: '/icon-192.png',
       badge: '/icon-192.png',
       tag: 'seafare-admin-push', // replaces any still-showing push notification instead of stacking endlessly
-      data: { url: '/#admin' },
+      data: { url: '/admin/' },
     })
   );
 });
@@ -31,7 +31,7 @@ self.addEventListener('push', (event) => {
 // one, or opens a new one straight to the admin dashboard if not.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/#admin';
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/admin/';
 
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {

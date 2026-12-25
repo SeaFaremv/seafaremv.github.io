@@ -1,7 +1,8 @@
 {
   "name": "SeaFare Customer",
   "short_name": "SeaFare Customer",
-  "start_url": ".",
+  "start_url": "/customer/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#0B72C4",
   "theme_color": "#0B72C4",

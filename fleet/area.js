@@ -205,7 +205,7 @@ async function shareText(text){
 function copyText(text){
   navigator.clipboard?.writeText(text).then(() => showToast(t('Copied!')), () => showMessageBox(t('Copy this'), text)) || showMessageBox(t('Copy this'), text);
 }
-const pageLink = hash => `${location.origin}${location.pathname}#${hash}`;
+const pageLink = siteLink;
 
 /* ---------------- MVR and USD ----------------
    Locals pay in MVR and tourists in USD; the two are shown side by side. */

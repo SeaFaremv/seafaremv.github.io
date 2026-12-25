@@ -4,6 +4,35 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
 <title>SeaFare</title>
+<script>
+// Three addresses, one page: /fleet/ for owners and staff, /customer/ for
+// customers and /admin/ for the super admin. The index.html in each of those
+// folders comes here with ?side=, and the address is put right before
+// anything loads. A link to the bare site (#c/..., #staff/...) goes to the
+// side it belongs to, so old links and printed QR codes keep working.
+const SIDES = ['fleet', 'customer', 'admin'];
+function sideOf(hash, now){
+  const first = hash.split('/')[0];
+  if(first === 'admin') return 'admin';
+  if(['c', 'book', 't', 'customer'].includes(first)) return 'customer';
+  return first ? 'fleet' : now || 'fleet';
+}
+// What to show: the part after #, or the first page of this side.
+function pageHash(){
+  const hash = location.hash.replace('#', ''), side = location.pathname.split('/')[1];
+  return hash || (side === 'admin' || side === 'customer' ? side : '');
+}
+function putOnSide(){
+  const asked = (location.search.match(/[?&]side=(\w+)/) || [])[1], now = [asked, location.pathname.split('/')[1]].find(x => SIDES.includes(x));
+  let hash = location.hash.replace('#', '');
+  const side = sideOf(hash, now);
+  if(hash === side && side !== 'fleet') hash = ''; // /admin/#admin is /admin/
+  const to = `/${side}/${hash ? '#' + hash : ''}`;
+  if(to !== location.pathname + location.search + location.hash) history.replaceState(history.state, '', to);
+}
+const siteLink = hash => `${location.origin}/${sideOf(hash)}/${hash === 'customer' ? '' : '#' + hash}`;
+putOnSide();
+</script>
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -14,14 +43,14 @@
      app they were actually given a link to. iOS reads apple-touch-icon +
      apple-mobile-web-app-title; Android/Chrome reads the linked
      manifest.json's name/short_name/icons -- both are covered here. -->
-<link rel="icon" href="favicon.ico">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="/favicon.ico">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="SeaFare">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#0A5FB4">
-<link rel="manifest" id="webapp-manifest-link" href="manifest.json">
+<link rel="manifest" id="webapp-manifest-link" href="/manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -1933,16 +1962,16 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="fleet/fleet.css?v=9">
-<script src="fleet/fleet.js?v=9"></script>
-<script src="fleet/area.js?v=9"></script>
-<script src="fleet/staff.js?v=9"></script>
-<script src="fleet/crew.js?v=9"></script>
-<script src="fleet/signin.js?v=9"></script>
-<script src="fleet/booking.js?v=9"></script>
-<script src="fleet/money.js?v=9"></script>
-<script src="fleet/public.js?v=9"></script>
-<script src="fleet/words.js?v=9"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=10">
+<script src="/fleet/fleet.js?v=10"></script>
+<script src="/fleet/area.js?v=10"></script>
+<script src="/fleet/staff.js?v=10"></script>
+<script src="/fleet/crew.js?v=10"></script>
+<script src="/fleet/signin.js?v=10"></script>
+<script src="/fleet/booking.js?v=10"></script>
+<script src="/fleet/money.js?v=10"></script>
+<script src="/fleet/public.js?v=10"></script>
+<script src="/fleet/words.js?v=10"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -3296,7 +3325,7 @@ function applyStaticTranslations(){
 //   Android/Chrome: reads whichever manifest.json is currently linked
 //   for the name, short_name, and icons.
 function applyHomeScreenBranding(rawHash){
-  rawHash = (rawHash != null) ? rawHash : (location.hash || '').replace('#','');
+  rawHash = (rawHash != null) ? rawHash : pageHash();
   let suffix = '';
   let manifestFile = 'manifest.json';
   if(rawHash === 'admin' || rawHash.startsWith('admin/')){
@@ -3307,14 +3336,14 @@ function applyHomeScreenBranding(rawHash){
     suffix = 'Staff'; manifestFile = 'manifest-staff.json';
   } else if(rawHash === MANAGER_HASH || rawHash.startsWith(MANAGER_HASH + '/')){
     suffix = 'Manager'; manifestFile = 'manifest-manager.json';
-  } else if(rawHash.startsWith('c/')){
+  } else if(sideOf(rawHash) === 'customer'){
     suffix = 'Customer'; manifestFile = 'manifest-customer.json';
   }
   const label = suffix ? `SeaFare ${suffix}` : 'SeaFare';
   const titleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
   if(titleMeta) titleMeta.setAttribute('content', label);
   const manifestLink = document.getElementById('webapp-manifest-link');
-  if(manifestLink) manifestLink.setAttribute('href', manifestFile);
+  if(manifestLink) manifestLink.setAttribute('href', '/' + manifestFile);
 }
 function setLang(lang){
   state.lang = lang === 'dv' ? 'dv' : 'en';
@@ -3601,7 +3630,7 @@ function telLink(num){ return num ? `<a class="party-phone" href="tel:${escapeHt
 
 function startOfWeek(){ const d = new Date(); const day = d.getDay(); const diff = d.getDate() - day + (day===0?-6:1); const s = new Date(d.setDate(diff)); s.setHours(0,0,0,0); return s; }
 function startOfToday(){ const d = new Date(); d.setHours(0,0,0,0); return d; }
-function baseUrl(){ return location.href.split('#')[0]; }
+function baseUrl(){ return location.origin + '/'; }
 
 // Keeps Owner/Staff/Manager signed in across a page refresh. Without this,
 // reloading while on any tab (which changes the URL hash away from
@@ -8133,8 +8162,8 @@ async function openStaffSharePanel(name, pin, staffUrl, username){
 
 function renderStaffManagement(){
   const body = document.getElementById('settings-body');
-  const staffUrl = baseUrl() + '#' + INTERNAL_HASH + '/' + CURRENT_BOAT_ID;
-  const managerUrl = baseUrl() + '#' + MANAGER_HASH + '/' + CURRENT_BOAT_ID;
+  const staffUrl = siteLink(INTERNAL_HASH + '/' + CURRENT_BOAT_ID);
+  const managerUrl = siteLink(MANAGER_HASH + '/' + CURRENT_BOAT_ID);
   const isManager = state.role === 'manager';
   // PINs are hashed server-side and never sent back to the client, so a
   // freshly generated/reset PIN only exists here, in memory, for as long
@@ -8539,7 +8568,7 @@ function renderOwnerSettings(){
   body.innerHTML = `
     <div class="settings-block">
       <h3>${t("Owner Links")}</h3>
-      <div class="url-box"><div><div class="tag-label">Owner sign-in link</div><div class="u">${escapeHtml(baseUrl() + '#org')}</div></div></div>
+      <div class="url-box"><div><div class="tag-label">Owner sign-in link</div><div class="u">${escapeHtml(siteLink('org'))}</div></div></div>
       <div class="url-box"><div><div class="tag-label">Owner \u2014 for Add to Home Screen</div><div class="u">${escapeHtml(baseUrl() + 'owner/')}</div></div></div>
       <div class="note">${t("Keep this link private to yourself.")}</div>
     </div>
@@ -8907,10 +8936,10 @@ function renderCustomerDirectory(){
   body.innerHTML = `
     <div class="settings-block">
       <h3>${t("Customer Check-In Link")}</h3>
-      <div class="url-box"><div><div class="tag-label">Put this on your QR code / share with customers</div><div class="u">${escapeHtml(baseUrl() + '#c/' + CURRENT_BOAT_ID)}</div></div></div>
+      <div class="url-box"><div><div class="tag-label">Put this on your QR code / share with customers</div><div class="u">${escapeHtml(siteLink('c/' + CURRENT_BOAT_ID))}</div></div></div>
       <div class="note">${t("This is what your senders and receivers use to check in cargo and track shipments for THIS boat specifically.")}</div>
       <div style="text-align:center;background:var(--surface);border:1.5px solid var(--line);border-radius:10px;padding:16px;margin-top:12px;">
-        <img src="https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=${encodeURIComponent(baseUrl() + '#c/' + CURRENT_BOAT_ID)}" alt="QR code for this boat's customer check-in link" width="220" height="220" style="max-width:100%;">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=280x280&data=${encodeURIComponent(siteLink('c/' + CURRENT_BOAT_ID))}" alt="QR code for this boat's customer check-in link" width="220" height="220" style="max-width:100%;">
         <div class="note" style="margin-top:10px;">${t("Print this or display it on the boat -- customers scan it with their phone camera to check in cargo. Press and hold the image to save it to your phone.")}</div>
       </div>
     </div>
@@ -10065,13 +10094,35 @@ function openTrackingCodePopup(code, receiverName){
   document.getElementById('tracking-code-copy-btn').addEventListener('click', e => copy(e.currentTarget, code));
   document.getElementById('tracking-code-share-btn').addEventListener('click', async e => {
     const btn = e.currentTarget;
-    const text = `${t('Tracking code')}: ${code}\n${baseUrl()}#${customerHash('track')}`;
+    const text = `${t('Tracking code')}: ${code}\n${siteLink(customerHash('track'))}`;
     if(navigator.share){ try{ await navigator.share({ text }); }catch(err){ if(err.name !== 'AbortError') copy(btn, text); } }
     else copy(btn, text);
   });
 }
 
 /* ---------------- Welcome page ---------------- */
+// The first page of the customers' side.
+function renderCustomerHome(){
+  Object.assign(state, { entryMode: 'customerhome', role: null });
+  window.publicLanguage?.();
+  hideNormalShell();
+  const area = document.getElementById('gate-area');
+  area.innerHTML = `
+    <div class="sf-welcome">
+      ${window.langChoice?.() || ''}
+      <h2>${t('What would you like to do?')}</h2>
+      <p>${t('No account needed.')}</p>
+      <button type="button" class="sf-choice main" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
+      <button type="button" class="sf-choice" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
+      <button type="button" class="btn-link" id="customer-fleet-btn" style="margin-top:14px;">${t('Boat owner or staff? Sign in here')}</button>
+    </div>`;
+  area.querySelectorAll('[data-ar-do=lang]').forEach(b => b.addEventListener('click', () => { publicLanguage(b.dataset.arArg); renderCustomerHome(); }));
+  document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
+  document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
+  // Loads afresh, so somebody still signed in comes back to their boat.
+  document.getElementById('customer-fleet-btn').addEventListener('click', () => { location.href = '/fleet/'; });
+}
+
 // The first screen of the app is the sign-in page.
 function renderLandingPage(){
   state.entryMode = 'org';
@@ -10289,9 +10340,10 @@ async function openQrScanner(o){
         statusEl.textContent = t('Got it \u2014 opening...');
         try{
           const url = new URL(code.data, location.href);
-          if(url.origin === location.origin){
+          // Codes printed before the site had its own domain count too.
+          if([location.origin, 'https://seafaremv.github.io'].includes(url.origin)){
             cleanup();
-            location.hash = url.hash.replace('#','');
+            location.hash = url.hash.replace('#','') || 'customer';
             return;
           }
         }catch(e){ /* not a valid URL, fall through */ }
@@ -10415,10 +10467,7 @@ function renderAdminLogin(){
   };
   document.getElementById('admin-login-btn').addEventListener('click', submit);
   document.getElementById('admin-passkey-input').addEventListener('keydown', (e) => { if(e.key === 'Enter') submit(); });
-  document.getElementById('admin-back-btn').addEventListener('click', () => {
-    state.entryMode = 'customer'; state.role = null;
-    location.hash = '';
-    handleHash();
+  document.getElementById('admin-back-btn').addEventListener('click', () => { location.href = '/fleet/';
   });
 }
 
@@ -12442,14 +12491,11 @@ function renderOrgLogin(){
         <button type="button" class="btn btn-ghost btn-lg" id="landing-signup-btn">${t('Create an account')}</button>
       </div>
       <button type="button" class="sf-choice" id="landing-staff-btn" style="margin-top:12px;"><span class="ic">${uiIcon('staff')}</span><span><b>${t('Staff sign in')}</b><small>${t('With your mobile number')}</small></span></button>
-      <div class="sf-group">${t('Customers, no account needed')}</div>
-      <button type="button" class="sf-choice" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
-      <button type="button" class="sf-choice" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
+      <button type="button" class="sf-choice" id="landing-customer-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('I am a customer')}</b><small>${t('Book a speedboat, send or find cargo')}</small></span></button>
     </div>
   `;
   document.getElementById('landing-staff-btn').addEventListener('click', () => { location.hash = INTERNAL_HASH; });
-  document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
-  document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
+  document.getElementById('landing-customer-btn').addEventListener('click', () => { location.hash = 'customer'; });
   autoBlurOnAutofill(document.getElementById('ol-mobile'));
   autoBlurOnAutofill(document.getElementById('ol-passkey'));
   document.getElementById('ol-forgot-link').addEventListener('click', () => {
@@ -12971,8 +13017,13 @@ function openStaffLink(role, boatId){
   return openBoat();
 }
 function handleHash(){
+  putOnSide();
+  handledAt = location.pathname;
+  // From the customers' side: load afresh, so somebody still signed in comes
+  // back to their boat.
+  if(['customerhome', 'passenger'].includes(state.entryMode) && location.pathname === '/fleet/'){ location.reload(); return; }
   applyStaticTranslations();
-  const h = (location.hash || '').replace('#','');
+  const h = pageHash();
   applyHomeScreenBranding(h);
 
   if(h === 'admin' || h.startsWith('admin/')){
@@ -13047,6 +13098,8 @@ function handleHash(){
     return openBoat();
   }
 
+  if(h === 'customer'){ renderCustomerHome(); return; }
+
   // Passengers: find a trip and book, or open a ticket. A signed-in person
   // comes back to their boat with the Back link or by opening the app again.
   if(['book', 't'].includes(h.split('/')[0])){ if(window.openPassengerPage) openPassengerPage(h.split('/')); else renderLandingPage(); return; }
@@ -13075,6 +13128,10 @@ function handleHash(){
 }
 
 window.addEventListener('hashchange', handleHash);
+// The phone's Back from one side to another: no hashchange comes when more
+// than the # differs.
+let handledAt = '';
+window.addEventListener('popstate', () => { if(handledAt && location.pathname !== handledAt) handleHash(); });
 
 function tickClock(){
   updateHeaderLine();
@@ -13235,7 +13292,7 @@ async function init(){
   // height a moment after the page first paints. Both get corrected here.
   window.scrollTo(0, 0);
 
-  const rawHash = (location.hash || '').replace('#','');
+  const rawHash = pageHash();
   const [first, boatInLink] = rawHash.split('/');
   applyHomeScreenBranding(rawHash);
   let signInAgain = false;
@@ -13246,7 +13303,7 @@ async function init(){
   // occur mid-session, so they belong to whichever role was last active.
   // Customer links, sign-up and the admin page never use one.
   const linkRole = { [OWNER_HASH]:'owner', org:'owner', [INTERNAL_HASH]:'staff', [MANAGER_HASH]:'manager' }[first];
-  const role = ['c','admin','signup','book','t'].includes(first) ? null
+  const role = ['c','admin','signup','book','t','customer'].includes(first) ? null
     : linkRole || (rawHash === '' && loadSession('owner') ? 'owner' : loadLastActiveRole());
   if(first === 'admin'){
     state.entryMode = 'admin';

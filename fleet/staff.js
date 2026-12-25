@@ -51,7 +51,7 @@ const staff = createArea({
   },
 });
 function staffPerson(id){ const d = staff.get(staffPath()) || staff.get(staff.paths()[0]); return d.people.find(p => p.id === id); }
-const staffLink = p => `${baseUrl()}#staff/${p.boatId}`;
+const staffLink = p => siteLink(`staff/${p.boatId}`);
 // The link for one person, or what is missing before they can sign in.
 function signInCard(p){
   if(!p.canEdit || p.signIn === 'manager') return '';

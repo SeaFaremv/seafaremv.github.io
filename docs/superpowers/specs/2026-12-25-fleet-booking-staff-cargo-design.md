@@ -234,3 +234,7 @@ The live map, which needs location from each boat, is considered after step 5.
   own crew away and take in crew without a boat. The sign-in goes along; taken
   off a boat, it stops until there is a boat again. Managers aren't moved here.
 - The first screen is the owner's sign-in with "Create an account"; staff sign-in and the two customer pages are under it.
+- Three addresses, one page (index.html): /fleet for owners and staff,
+  /customer for customers, /admin for the super admin. Links to the bare site
+  move to their side by what follows the #. With an own domain: add it under
+  the repository's Settings, Pages, and change APP_URL on the server.

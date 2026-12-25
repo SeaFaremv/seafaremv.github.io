@@ -24,7 +24,7 @@ const passenger = createArea({
   },
   screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket },
   on: {
-    lang: v => { state.lang = v; try{ localStorage.setItem(PUBLIC_LANG, v); }catch(e){} applyLangDirection(); applyStaticTranslations(); passenger.clear(); passenger.draw(); },
+    lang: v => { publicLanguage(v); passenger.clear(); passenger.draw(); },
     pick: n => { trip4.seats = trip4.seats.includes(n) ? trip4.seats.filter(x => x !== n) : [...trip4.seats, n]; if(trip4.seats.length > passenger.get(passenger.paths()[0]).trip.most) trip4.seats.shift(); passenger.draw(); },
     day: d => { trip4.day = d; passenger.go('trips'); },
     trip: arg => { trip4.seats = []; passenger.go('seats', arg); },
@@ -42,23 +42,28 @@ const passenger = createArea({
     cancel: async (code, b) => { if(await passenger.ask('Cancel this booking?', '', 'Cancel the booking')) passenger.act('POST', openPath(`/tickets/${code}/cancel`), {}, { button: b, say: 'Booking cancelled' }); },
     share: code => shareText(`${t('Your ticket')}: ${pageLink('t/' + code)}`),
     copy: v => copyText(v),
-    // Starting again also brings a signed-in person back to their boat.
-    open: hash => { location.hash = hash; if(!hash) location.reload(); },
+    open: hash => { location.hash = hash || 'customer'; },
   },
 });
+// The language on the customers' side, kept on this phone.
+function publicLanguage(chosen){
+  try{ if(chosen) localStorage.setItem(PUBLIC_LANG, chosen); }catch(e){ /* a private window */ }
+  let saved = chosen;
+  try{ saved = saved || localStorage.getItem(PUBLIC_LANG); }catch(e){}
+  if(saved) state.lang = saved;
+  applyLangDirection(); applyStaticTranslations();
+}
 // Opens the passenger pages. `parts` is the link cut at its slashes.
 function openPassengerPage(parts){
   state.entryMode = 'passenger'; state.role = null;
-  const saved = localStorage.getItem(PUBLIC_LANG);
-  if(saved) state.lang = saved;
-  applyLangDirection(); applyStaticTranslations(); updateHeaderLine();
+  publicLanguage(); updateHeaderLine();
   hideNormalShell();
   document.getElementById('gate-area').innerHTML = '';
   if(parts[0] === 't') passenger.show('ticket', (parts[1] || '').toUpperCase());
   else { if(trip4.boat !== (parts[1] || '')) Object.assign(trip4, { boat: parts[1] || '', from: '', to: '' }); passenger.show(''); }
   passenger.stale(); passenger.clear(); passenger.draw();
 }
-const langChoice = () => `<div class="lang-switch public-lang"><button type="button" class="lang-switch-opt${state.lang !== 'dv' ? ' active' : ''}" ${arDo('lang', 'en')}>EN</button><button type="button" class="lang-switch-opt${state.lang === 'dv' ? ' active' : ''}" ${arDo('lang', 'dv')}>\u078b\u07a8\u0788\u07ac\u0780\u07a8</button></div>`;
+function langChoice(){ return `<div class="lang-switch public-lang"><button type="button" class="lang-switch-opt${state.lang !== 'dv' ? ' active' : ''}" ${arDo('lang', 'en')}>EN</button><button type="button" class="lang-switch-opt${state.lang === 'dv' ? ' active' : ''}" ${arDo('lang', 'dv')}>\u078b\u07a8\u0788\u07ac\u0780\u07a8</button></div>`; }
 function searchScreen(data){
   const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2)), pick = (id, label, v) => `<label for="find-${id}">${t(label)}</label><select id="find-${id}"><option value="">${t('Choose')}</option>${data.stops.map(s => `<option ${s === v ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
   return `${langChoice()}<h2>${t('Book a speedboat')}</h2><p>${t('Pick your seats and pay by bank transfer.')}</p>

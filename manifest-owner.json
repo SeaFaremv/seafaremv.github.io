@@ -1,7 +1,8 @@
 {
   "name": "SeaFare Owner",
   "short_name": "SeaFare Owner",
-  "start_url": ".",
+  "start_url": "/fleet/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#0B72C4",
   "theme_color": "#0B72C4",
