@@ -51,7 +51,7 @@ const staff = createArea({
     paper: arg => { const [id, paper] = arg.split('|'), p = staffPerson(id); staff.openForm(crewPaperForm(p, p.papers.find(x => x.id === paper))); },
     paid: async (arg, b) => {
       const [m, id] = arg.split('|'), p = staff.get(staffPath(`/pay/${m}`)).people.find(x => x.id === id);
-      if(!(await staff.ask('Mark this salary as paid?', `${p.name}: ${fmtMoney(p.slip.net)}\n${t('The amount is then fixed, and this person can see the payslip.')}`))) return;
+      if(!(await staff.ask('Mark this salary as paid?', `${p.name}: ${fmtMoney(p.slip.net)}\n${t('The amount is then fixed.')}`))) return;
       staff.act('PUT', staffPath(`/pay/${m}/${id}`), { ...p.extra, paid: true }, { button: b });
     },
     unpaid: async (arg, b) => {
@@ -99,7 +99,7 @@ function allowCard(data, p){
   const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
   const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${k === 'pay' && !p.allow.cargo ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
   if(state.role !== 'owner') return speed ? `${title}${sfList([row('board')])}` : '';
-  if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices, salaries and the owner\u2019s account.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
+  if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices and the owner\u2019s account. They see salaries but can\u2019t change them.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
   return `${title}${sfList([...(speed ? ['sell', 'board', 'sail'] : []), 'cargo', 'pay', 'fuel'].map(row))}
     <p class="fl-hint" style="margin:-4px 2px 14px;">${esc(`${boat ? tf('They see only {boat}.', { boat: boat.name }) : t('They can\u2019t sign in until you choose their boat.')} ${t('Everyone can report a fault and see their own work.')}`)}</p>`;
 }
@@ -140,9 +140,9 @@ function staffHome(data){
     ${sfList([
       sfLine(t('Work days'), t('Who works, who is off, extra hours'), '', arGo('week', dayPlus(data.today, -new Date(data.today).getUTCDay()))),
       sfLine(t('Leave'), data.leave.length ? tf('{n} planned or asked for', { n: data.leave.length }) : t('Nobody is on leave'), '', arGo('leave')),
-      state.role === 'owner' ? sfLine(t('Salaries'), monthName(data.today.slice(0, 7)), '', arGo('pay', data.today.slice(0, 7))) : '',
+      sfLine(t('Salaries'), monthName(data.today.slice(0, 7)), '', arGo('pay', data.today.slice(0, 7))),
       sfLine(t('Staff settings'), pending ? tf('Staff waiting for approval: {n}', { n: pending }) : t('What each person can use, links and PINs'), pending ? `<span class="badge" style="padding:3px 9px;">${pending}</span>` : '', arDo('settings')),
-      state.role === 'manager' ? sfLine(t('My leave and salary'), '', '', arDo('mine')) : '',
+      state.role === 'manager' ? sfLine(t('My work days and leave'), '', '', arDo('mine')) : '',
     ].filter(Boolean))}`;
 }
 const crewPaperName = x => x.type === 'other' ? x.name : t(CREW_PAPERS[x.type]);
@@ -201,7 +201,7 @@ function payScreen(data, m){
   return `${sfBack(arGo(''), t('Staff'))}<h2>${t('Salaries')}</h2>${sfStepper(monthName(m), arGo('pay', monthPlus(m, -1)), arGo('pay', monthPlus(m, 1)))}
     ${sfSums([[t('Total'), fmtMoney(total)], [t('Still to pay'), fmtMoney(left)]])}
     ${sfList(data.people.map(p => p.slip ? sfLine(p.name, fmtMoney(p.slip.net), p.paidAt ? fleetPill('delivered', t('Paid')) : fleetPill('pending', t('Not paid')), arGo('slip', `${m}|${p.id}`))
-      : sfLine(p.name, t('No salary entered yet'), fleetPill('loaded', t('Add')), arGo('setup', p.id)))) || sfEmpty(t('Nobody is on the list yet.'))}`;
+      : state.role === 'owner' ? sfLine(p.name, t('No salary entered yet'), fleetPill('loaded', t('Add')), arGo('setup', p.id)) : sfLine(p.name, t('No salary entered yet')))) || sfEmpty(t('Nobody is on the list yet.'))}`;
 }
 function slipRows(s, count, trips){
   return [
@@ -218,7 +218,7 @@ function slipScreen(data, arg){
   return `${back}<div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(monthName(m))}</small></div>${p.paidAt ? fleetPill('delivered', t('Paid')) : fleetPill('pending', t('Not paid'))}</div>
     ${sfSums(slipRows(p.slip, count, p.paidAt ? p.slip.trips : extra.trips))}
     ${extra.note ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc(extra.note)}</p>` : ''}
-    <div class="fl-stack">${p.paidAt ? sfBtn(t('Mark as not paid'), arDo('unpaid', arg)) : sfBtn(t('Mark as paid'), arDo('paid', arg), 'btn-primary btn-lg') + sfBtn(t('Trips, allowance and advance'), arDo('extra', arg))}</div>
+    ${state.role === 'owner' ? `<div class="fl-stack">${p.paidAt ? sfBtn(t('Mark as not paid'), arDo('unpaid', arg)) : sfBtn(t('Mark as paid'), arDo('paid', arg), 'btn-primary btn-lg') + sfBtn(t('Trips, allowance and advance'), arDo('extra', arg))}</div>` : ''}
     <p class="fl-hint" style="margin:0 2px;">${t('Extra hours count 1.25 times, on Fridays and holidays 1.5 times. A day missed takes off one thirtieth.')}</p>`;
 }
 
@@ -309,7 +309,7 @@ function extraForm(m, p){
 
 /* ---------------- My work ---------------- */
 const work = createArea({
-  tab: 'work', source: () => staffPath('/me'), screens: { '': workHome, slip: mySlip },
+  tab: 'work', source: () => staffPath('/me'), screens: { '': workHome },
   on: {
     ask: () => work.openForm(leaveForm(work)),
     drop: async (id, b) => { if(await work.ask('Take back this request?', '', 'Take back')) work.act('DELETE', staffPath(`/leave/${id}`), {}, { button: b, say: 'Removed' }); },
@@ -332,10 +332,5 @@ function workHome(data){
   return `${back}<div class="fl-top" style="margin-bottom:14px;"><div><h2>${t('My work')}</h2><small>${esc(`${p.name}, ${t(JOB_NAMES[p.job])}`)}</small></div>${dayPill(today ? today.status : off ? 'leave' : usualDay(p, data.today, data.today))}</div>
     ${sfGroup(monthName(data.today.slice(0, 7)))}${sfSums([[t('Days at work'), n('work') + usual], [t('Extra hours'), fleetNumber(extra)], n('absent') ? [t('Days missed'), n('absent')] : null])}
     ${sfGroup(t('Leave'))}${sfList(data.leave.map(l => sfLine(t(LEAVE_NAMES[l.kind]), leaveDays(l), fleetPill(say[l.status][0], t(say[l.status][1])), l.status === 'waiting' ? arDo('drop', l.id) : '')))}
-    ${sfBtn(t('Ask for leave'), `${arDo('ask')} style="width:100%;"`, 'btn-primary')}
-    ${sfGroup(t('My salary'))}${sfList(data.slips.map(s => sfLine(monthName(s.month), fmtMoney(s.slip.net), fleetPill('delivered', t('Paid')), arGo('slip', s.month)))) || sfEmpty(t('Your payslips show here after each salary is paid.'))}`;
-}
-function mySlip(data, m){
-  const s = data.slips.find(x => x.month === m);
-  return `${sfBack(arGo(''), t('My work'))}<h2>${esc(monthName(m))}</h2>${s ? sfSums(slipRows(s.slip, s.slip.count, s.slip.trips)) + `<p class="fl-hint" style="margin:0 2px;">${esc(tf('Paid on {date}', { date: fmtDMY(fleetDay(s.paidAt)) }))}</p>` : sfEmpty(t('This entry is no longer here.'))}`;
+    ${sfBtn(t('Ask for leave'), `${arDo('ask')} style="width:100%;"`, 'btn-primary')}`;
 }

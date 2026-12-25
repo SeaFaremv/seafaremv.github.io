@@ -129,7 +129,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['PUT', `/api/staff/${id}/people/role-test-p/days/2026-12-01`, { status: 'work' }, [O, M]],
     ['POST', `/api/staff/${id}/people/role-test-p/papers`, { id: 'role-test-paper', type: 'id', ends: '2030-01-01' }, [O, M]],
     ['DELETE', `/api/staff/${id}/papers/role-test-paper`, undefined, [O, M]],
-    ['GET', `/api/staff/${id}/pay/2026-12`, undefined, [O]],
+    ['GET', `/api/staff/${id}/pay/2026-12`, undefined, [O, M]],
     ['PUT', `/api/staff/${id}/pay/2026-12/role-test-p`, { trips: 0 }, [O]],
     ['DELETE', `/api/staff/${id}/people/role-test-p`, undefined, [O, M]],
     ['GET', `/api/speed/${id}`, undefined, [O, M, S]],
@@ -636,7 +636,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await post(base + '/leave', { ...ask, id: 'leave-mona-1' }, C.manager);
       assert.equal((await post(`${base}/leave/leave-mona-1/decide`, { approve: true }, C.manager)).status, 404); // not their own
     });
-    await t.test('a paid salary stays as it was, and only its owner sees it', async () => {
+    await t.test('a paid salary stays as it was; the owner and the manager see it, staff do not', async () => {
       const ali = await byName('Ali'), pay = `${base}/pay/2026-12`;
       const of = async () => (await get(pay, C.token)).people.find(p => p.id === ali.id);
       assert.deepEqual([(await of()).slip.absence, (await of()).slip.net], [300, 9000 - 300]); // ticked as Maldivian before; no pension is taken off now
@@ -645,8 +645,14 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await call('PUT', `${pay}/${ali.id}`, { token: C.token, body: { advance: 0 } })).status, 409);
       await call('PUT', `${base}/people/${ali.id}/pay`, { token: C.token, body: { type: 'monthly', basic: 1 } });
       assert.equal((await of()).slip.net, 7700);
-      assert.equal((await get(base + '/me', C.staff)).slips[0].slip.net, 7700);
-      assert.equal((await get(base + '/me', C.cy)).slips.length, 0);
+      for(const token of [C.staff, C.cy]){
+        assert.doesNotMatch(JSON.stringify(await get(base + '/me', token)), /7700|basic|"net"/);
+        assert.equal((await get(pay, token)).status, 403);
+      }
+      const seen = (await get(pay, C.manager)).people, all = (await get(base, C.manager)).people;
+      assert.equal(seen.find(p => p.id === ali.id).slip.net, 7700);
+      assert.ok(seen.every(p => all.some(x => x.id === p.id)));
+      assert.equal((await call('PUT', `${pay}/${ali.id}`, { token: C.manager, body: { paid: false } })).status, 403);
       const m = await get(`/api/money/${C.boatId}/2026-12`, C.token);
       assert.deepEqual([m.total.pay, m.total.profit], [8700, -8700]);
     });

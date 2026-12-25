@@ -3,8 +3,8 @@
 // out is decided in staff-rules.js.
 //
 // An owner sees everybody. A manager sees the people of their own boat and
-// never anybody's pay. A signed-in person sees their own days, leave and paid
-// payslips.
+// their pay (only the owner changes it). Everyone else sees their own days and
+// leave, and no pay, not even their own.
 const crypto = require('crypto');
 const access = require('./access');
 const rules = require('./staff-rules');
@@ -263,12 +263,11 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       const me = await meOf(req.session, req.boatId), now = today();
       if(!me) return res.json({ ok:true, person: null, today: now });
       const { from } = rules.daysOfMonth(now.slice(0, 7)), to = maldivesDay(Date.parse(now) + 13 * 86400000);
-      const [days, leave, slips] = await Promise.all([
+      const [days, leave] = await Promise.all([
         sql`SELECT day, status, overtime, holiday FROM staff_days WHERE person_id = ${me.id} AND day >= ${from} AND day <= ${to} ORDER BY day`,
         sql`SELECT * FROM staff_leave WHERE person_id = ${me.id} ORDER BY from_day DESC LIMIT 20`,
-        sql`SELECT month, slip, paid_at FROM staff_pay WHERE person_id = ${me.id} AND paid_at IS NOT NULL ORDER BY month DESC LIMIT 24`,
       ]);
-      res.json({ ok:true, today: now, person: { id: me.id, name: me.name, job: me.job, worksFrom: worksFrom(me) }, days, leave: leave.map(showLeave), slips: slips.map(x => ({ month: x.month, slip: x.slip, paidAt: x.paid_at })) });
+      res.json({ ok:true, today: now, person: { id: me.id, name: me.name, job: me.job, worksFrom: worksFrom(me) }, days, leave: leave.map(showLeave), slips: [] /* a page opened before pay was hidden reads it */ });
     }));
 
     app.post('/api/staff/:boatId/people', requireBoat(...LEADS), answer(async (req, res) => {
@@ -494,10 +493,13 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       res.json({ ok:true, photo: decryptField(x.photo, orgOf(req.session)) });
     }));
 
-    app.get('/api/staff/:boatId/pay/:month', requireBoat('owner'), answer(async (req, res) => {
-      const m = rules.month(req.params.month);
+    app.get('/api/staff/:boatId/pay/:month', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, m = rules.month(req.params.month);
       if(!m) return no(res, 400, 'Something went wrong. Try again.');
-      res.json({ ok:true, month: m, people: await payFor(orgOf(req.session), m) });
+      // A manager sees the people of their boat and themselves, not another manager.
+      const all = await payFor(orgOf(s), m), mine = isOwner(s) ? null : await everyone(orgOf(s));
+      const seen = p => sees(s, boatId, p) && (p.loginRole !== 'manager' || (p.loginBoat === boatId && p.loginKey === s.userKey));
+      res.json({ ok:true, month: m, people: mine ? all.filter(x => mine.some(p => p.id === x.id && seen(p))) : all });
     }));
     app.put('/api/staff/:boatId/pay/:month/:personId', requireBoat('owner'), answer(async (req, res) => {
       const { session: s, boatId } = req, m = rules.month(req.params.month), b = req.body || {};
