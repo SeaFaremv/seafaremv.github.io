@@ -98,6 +98,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       )`;
     // Tourists pay in USD, beside the MVR in total and refund.
     await sql`ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS total_usd NUMERIC NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS refund_usd NUMERIC NOT NULL DEFAULT 0`;
+    // The boat looked at the slip and it was not right: the customer sends another.
+    await sql`ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS slip_refused BOOLEAN NOT NULL DEFAULT false`;
     await sql`CREATE INDEX IF NOT EXISTS speed_bookings_trip_idx ON speed_bookings (trip_id)`;
     await sql`CREATE INDEX IF NOT EXISTS speed_bookings_mobile_idx ON speed_bookings (mobile)`;
     await sql`
@@ -210,7 +212,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   }
   const showBooking = (b, people, organizationId) => ({
     id: b.id, code: b.code, tripId: b.trip_id, from: b.from_stop, to: b.to_stop, name: b.name, mobile: b.mobile, total: Number(b.total), totalUsd: Number(b.total_usd), status: b.status,
-    keepUntil: b.keep_until, hasSlip: b.has_slip, method: b.method, paidAt: b.paid_at, refund: Number(b.refund), refundUsd: Number(b.refund_usd), refundedAt: b.refunded_at, ended: b.ended, by: b.made_by, isPublic: b.public,
+    keepUntil: b.keep_until, hasSlip: b.has_slip, slipRefused: b.slip_refused, method: b.method, paidAt: b.paid_at, refund: Number(b.refund), refundUsd: Number(b.refund_usd), refundedAt: b.refunded_at, ended: b.ended, by: b.made_by, isPublic: b.public,
     people: people.filter(p => p.booking_id === b.id).map(p => ({ id: p.id, seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, fare: Number(p.fare), usd: p.usd, boardedAt: p.boarded_at, ...(organizationId && { idNo: p.id_no ? decryptField(p.id_no, organizationId) : '' }) })),
   });
   async function bookingsWhere(rows, organizationId){
@@ -400,7 +402,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(!t) return no(res, 404, GONE);
       const [can, rows, seats, parcels, captains, trips] = await Promise.all([
         allowOf(req.session, req.boatId),
-        sql`SELECT id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, refund, refund_usd, refunded_at, ended, made_by, public, slip IS NOT NULL AS has_slip FROM speed_bookings WHERE trip_id = ${t.id} ORDER BY created_at`,
+        sql`SELECT id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, refund, refund_usd, refunded_at, ended, made_by, public, slip_refused, slip IS NOT NULL AS has_slip FROM speed_bookings WHERE trip_id = ${t.id} ORDER BY created_at`,
         sql`SELECT seat, leg, booking_id FROM speed_seats WHERE trip_id = ${t.id}`,
         sql`SELECT * FROM speed_parcels WHERE trip_id = ${t.id} ORDER BY created_at`,
         sql`SELECT p.name, p.job FROM staff_people p LEFT JOIN staff_days d ON d.person_id = p.id AND d.day = ${t.day} WHERE p.boat_id = ${t.boat_id} AND p.left_at IS NULL AND p.job IN ('captain', 'crew', 'engineer') AND COALESCE(d.status, 'work') = 'work'
@@ -472,6 +474,15 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const b = await myBooking(req, req.params.bookingId);
       if(!b || !b.slip) return no(res, 404, 'There is no photo.');
       res.json({ ok:true, photo: decryptField(b.slip, b.id) });
+    }));
+    // The slip is not right: it goes, and the customer is asked for another one.
+    app.post(`${base}/bookings/:bookingId/refuse`, ...sellers, answer(async (req, res) => {
+      const b = await myBooking(req, req.params.bookingId), t = b && await tripRow(b.trip_id);
+      if(!b) return no(res, 404, GONE);
+      const keep = b.status === 'held' ? rules.holdUntil(stepOf(t), t.hold_hours, Date.now()) : null;
+      const done = await sql`UPDATE speed_bookings SET slip = NULL, slip_refused = true, keep_until = ${keep}::timestamptz WHERE id = ${b.id} AND slip IS NOT NULL AND paid_at IS NULL AND status <> 'cancelled' RETURNING id`;
+      if(!done.length) return no(res, 409, 'Someone else just changed this. Look at it again.');
+      res.json({ ok:true });
     }));
     app.post(`${base}/bookings/:bookingId/cancel`, ...sellers, answer(async (req, res) => {
       const b = await myBooking(req, req.params.bookingId), v = req.body || {}, back = [[v.refund, b && b.total], [v.refundUsd, b && b.total_usd]].map(([n, most]) => ({ n: Number(n || 0), most: b && b.paid_at ? Number(most) : 0 }));
@@ -618,6 +629,10 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(!isPublicTrip(t)) return no(res, 404, 'This trip is no longer here.');
       await sellRequest(res, t, req.body, true, { by: 'Passenger' });
     }));
+    // Seats booked by the boat are paid by a signed-in customer. A visitor's
+    // number from abroad gets no text messages, so there the link is enough.
+    const asksSignIn = async (req, b) => !b.public && /^[79]\d{6}$/.test(b.mobile) && !(await auth.customerOf(req));
+    const SIGN_IN = 'Sign in to pay for this booking.';
     async function byCode(code){ return (await sql`SELECT *, slip IS NOT NULL AS has_slip FROM speed_bookings WHERE code = ${cleanCode(code)}`)[0]; }
     app.get(`${open}/tickets/:code`, limit('ticket', 120, 10), answer(async (req, res) => {
       await releaseAll();
@@ -627,22 +642,25 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(parcel) return res.json({ ok:true, trip, parcel: { code: parcel.code, status: parcel.status, sender: parcel.data.sender, receiver: parcel.data.receiver, what: parcel.data.what, from: parcel.data.from, to: parcel.data.to } });
       const b = showBooking(row, await sql`SELECT * FROM speed_passengers WHERE booking_id = ${row.id} ORDER BY length(seat), seat`, null);
       const set = (await sql`SELECT value->'bankAccountName' AS a, value->'bankAccountNumber' AS n, value->'bankAccountNumberUsd' AS u, value->'tripDefaults'->>'boatContacts' AS c FROM app_data WHERE boat_id = ${t.boat_id} AND key = 'settings'`)[0] || {};
+      const signIn = !row.paid_at && row.status !== 'cancelled' && await asksSignIn(req, row);
       const bank = v => typeof v === 'string' && v ? decryptField(v, t.boat_id) : '';
-      res.json({ ok:true, trip, contact: set.c || t.contact_number || '', bank: { name: bank(set.a), number: bank(set.n), usd: bank(set.u) },
-        ticket: { code: b.code, from: b.from, to: b.to, name: b.name, total: b.total, totalUsd: b.totalUsd, status: b.status, keepUntil: b.keepUntil, hasSlip: b.hasSlip, paid: !!b.paidAt, refund: b.refund, refundUsd: b.refundUsd, refunded: !!b.refundedAt, ended: b.ended, people: b.people.map(p => ({ seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, fare: p.fare, usd: p.usd, boarded: !!p.boardedAt })) } });
+      res.json({ ok:true, trip, contact: set.c || t.contact_number || '', signIn, bank: signIn ? {} : { name: bank(set.a), number: bank(set.n), usd: bank(set.u) },
+        ticket: { code: b.code, from: b.from, to: b.to, name: signIn ? '' : b.name, total: b.total, totalUsd: b.totalUsd, status: b.status, keepUntil: b.keepUntil, hasSlip: b.hasSlip, slipRefused: b.slipRefused, byBoat: !b.isPublic, paid: !!b.paidAt, refund: b.refund, refundUsd: b.refundUsd, refunded: !!b.refundedAt, ended: b.ended, people: b.people.map(p => ({ seat: p.seat, name: signIn ? '' : p.name, visitor: p.visitor, child: p.child, fare: p.fare, usd: p.usd, boarded: !!p.boardedAt })) } });
     }));
     app.post(`${open}/tickets/:code/slip`, limit('slip', 20, 60), answer(async (req, res) => {
       const b = await byCode(req.params.code), photo = photoOf(req.body && req.body.photo);
       if(!b) return no(res, 404, 'We can\u2019t find that ticket. Check the code.');
+      if(await asksSignIn(req, b)) return no(res, 401, SIGN_IN);
       if(!photo) return no(res, 400, 'That photo can\u2019t be used. Try another one.');
       // Once a slip is there the seats are kept until somebody has looked at it.
-      const kept = await sql`UPDATE speed_bookings SET slip = ${encryptField(photo, b.id)}, keep_until = NULL WHERE id = ${b.id} AND status <> 'cancelled' AND paid_at IS NULL AND (keep_until IS NULL OR keep_until > now()) RETURNING id`;
+      const kept = await sql`UPDATE speed_bookings SET slip = ${encryptField(photo, b.id)}, slip_refused = false, keep_until = NULL WHERE id = ${b.id} AND status <> 'cancelled' AND paid_at IS NULL AND (keep_until IS NULL OR keep_until > now()) RETURNING id`;
       if(!kept.length) return no(res, 409, b.paid_at ? 'This ticket is already paid.' : 'These seats are no longer kept for you. Book again.');
       res.json({ ok:true });
     }));
     app.post(`${open}/tickets/:code/cancel`, limit('cancel', 20, 60), answer(async (req, res) => {
       const b = await byCode(req.params.code);
       if(!b) return no(res, 404, 'We can\u2019t find that ticket. Check the code.');
+      if(await asksSignIn(req, b)) return no(res, 401, SIGN_IN);
       if(b.paid_at || b.has_slip) return no(res, 409, 'You have paid already. Call the boat to cancel.');
       if(!(await cancelBooking(b, 'passenger', 0, 0))) return no(res, 409, 'You have paid already. Call the boat to cancel.');
       res.json({ ok:true });

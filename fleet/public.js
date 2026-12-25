@@ -1,12 +1,30 @@
 // Booking pages for passengers, without signing in: find a trip, pick seats,
 // see the ticket and send the payment slip. Links: #book, #book/<boat> for one
-// owner's boats only, and #t/<code> for one ticket.
+// owner's boats only, #t/<code> for one ticket and #my for the tickets of a
+// signed-in customer. Seats a boat booked for somebody are paid here too: the
+// boat sends the #t link, and the customer signs in with their mobile number.
 
 const openPath = more => `/api/public/speed${more}`;
 const trip4 = { boat: '', from: '', to: '', day: '', seats: [], pick: null }; // what this passenger is choosing
 const TICKETS_KEY = 'seafare_my_tickets_v1';
 const myTickets = () => { try{ return JSON.parse(localStorage.getItem(TICKETS_KEY)) || []; }catch(e){ return []; } };
 function keepTicket(x){ try{ localStorage.setItem(TICKETS_KEY, JSON.stringify([x, ...myTickets().filter(y => y.code !== x.code)].slice(0, 20))); }catch(e){ /* a private window: the link still works */ } }
+
+// A signed-in customer, kept on this phone.
+const CUSTOMER_KEY = 'seafare_customer_v1';
+const customerNow = () => { try{ return JSON.parse(localStorage.getItem(CUSTOMER_KEY)) || null; }catch(e){ return _tokens.customer ? {} : null; } };
+function keepCustomer(c){
+  if(c) _tokens.customer = c.token; else delete _tokens.customer;
+  try{ c ? localStorage.setItem(CUSTOMER_KEY, JSON.stringify(c)) : localStorage.removeItem(CUSTOMER_KEY); }catch(e){ /* a private window: signed in until it closes */ }
+}
+const paying = { code: '', photo: '' }; // the booking whose account details are open, and the slip picked for it
+const CUSTOMER_GATE = {
+  step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, at: '/api/customer', more: () => ({}),
+  hint: 'New here? We send a code to this number and you create your account.', links: [], other: () => {},
+  enter: async data => { keepCustomer({ token: data.token, name: data.name, mobile: data.mobile }); passenger.stale(); const code = passenger.arg; if(code){ paying.code = code; passenger.go('ticket', code); } else passenger.go('mine'); },
+};
+// Called when the server no longer knows this customer's session.
+function customerSignedOut(){ keepCustomer(null); passenger.forget(); passenger.go('signin'); }
 
 const passenger = createArea({
   isOpen: () => state.entryMode === 'passenger',
@@ -20,9 +38,11 @@ const passenger = createArea({
     if(view === 'trips') return openPath(`/trips?from=${encodeURIComponent(trip4.from)}&to=${encodeURIComponent(trip4.to)}&day=${trip4.day}${boat && `&${boat}`}`);
     if(view === 'seats'){ const [id, from, to] = arg.split('|'); return openPath(`/trips/${id}?from=${from}&to=${to}`); }
     if(view === 'ticket') return openPath(`/tickets/${arg}`);
+    if(view === 'mine') return '/api/customer/tickets';
+    if(view === 'signin') return [];
     return openPath(`/stops${boat && `?${boat}`}`);
   },
-  screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket },
+  screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket, mine: myTicketList, signin: customerSignIn },
   on: {
     pick: n => { trip4.seats = trip4.seats.includes(n) ? trip4.seats.filter(x => x !== n) : [...trip4.seats, n]; if(trip4.seats.length > passenger.get(passenger.paths()[0]).trip.most) trip4.seats.shift(); passenger.draw(); },
     day: d => { trip4.day = d; passenger.go('trips'); },
@@ -37,7 +57,16 @@ const passenger = createArea({
         done: answer => { trip4.seats = []; keepTicket({ code: answer.code, title: `${sfWay([x.stops[x.from], x.stops[x.to]])}, ${x.day}`, day: x.day }); location.hash = `t/${answer.code}`; },
       }));
     },
-    slip: code => passenger.openForm({ title: 'Send the payment slip', sub: t('Take a photo or a screenshot of the bank transfer.'), save: 'Send', fields: [{ id: 'photo', label: 'Add photo', type: 'photo' }], check: v => v.photo ? '' : 'Add the photo first.', submit: v => sfSend('POST', openPath(`/tickets/${code}/slip`), { photo: v.photo }, true), done: () => { showToast(t('Sent')); passenger.closeForm(); } }),
+    // The payment, step by step: sign in if needed, account details, slip.
+    proceed: code => { paying.code = code; paying.photo = ''; if(passenger.get(passenger.paths()[0]).signIn){ keepCustomer(null); passenger.go('signin', code); } else { passenger.clear(); passenger.draw(); } },
+    pickslip: () => document.getElementById('slip-file').click(),
+    slipfile: async (_, input) => {
+      try{ if(input.files[0]) paying.photo = await compressImageToDataUrl(input.files[0], 1400, 0.6); }
+      catch(e){ console.error('photo failed', e); alert(t('That photo can\u2019t be used. Try another one.')); }
+      passenger.draw();
+    },
+    sendslip: async (code, b) => { if(await passenger.send('POST', openPath(`/tickets/${code}/slip`), { photo: paying.photo }, { button: b, say: 'Sent', slow: true })){ paying.photo = ''; passenger.clear(); } passenger.draw(); },
+    signout: async () => { if(await passenger.ask('Log out?', '', 'Log out')){ api('/api/logout', { method: 'POST' }).catch(e => console.error('sign-out failed', e)); keepCustomer(null); passenger.forget(); location.hash = 'customer'; } },
     cancel: async (code, b) => { if(await passenger.ask('Cancel this booking?', '', 'Cancel the booking')) passenger.act('POST', openPath(`/tickets/${code}/cancel`), {}, { button: b, say: 'Booking cancelled' }); },
     share: code => shareText(`${t('Your ticket')}: ${pageLink('t/' + code)}`),
     copy: v => copyText(v),
@@ -50,9 +79,23 @@ function openPassengerPage(parts){
   applyStaticTranslations(); updateHeaderLine();
   hideNormalShell();
   document.getElementById('gate-area').innerHTML = '';
-  if(parts[0] === 't') passenger.show('ticket', (parts[1] || '').toUpperCase());
+  paying.photo = '';
+  if(customerNow()?.token) _tokens.customer = customerNow().token;
+  if(parts[0] === 'my') passenger.show(_tokens.customer ? 'mine' : 'signin');
+  else if(parts[0] === 't') passenger.show('ticket', (parts[1] || '').toUpperCase());
   else { if(trip4.boat !== (parts[1] || '')) Object.assign(trip4, { boat: parts[1] || '', from: '', to: '' }); passenger.show(''); }
   passenger.stale(); passenger.clear(); passenger.draw();
+}
+function customerSignIn(){
+  return `${sfBack(passenger.arg ? arGo('ticket', passenger.arg) : arDo('open', ''), t('Back'))}<h2>${t(passenger.arg ? 'Sign in to pay' : 'Sign in')}</h2><p>${t('Use your mobile number.')}</p><div id="customer-gate"></div>`;
+}
+function myTicketList(data){
+  const pill = b => b.status === 'cancelled' ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : fleetPill('pending', t('Not paid'));
+  const line = b => sfLine(sfWay([b.from, b.to]), `${dayName(b.day)}, ${b.leaves}, ${countOf(b.seats, '1 seat', '{n} seats')}, ${b.boatName}`, pill(b), arDo('open', `t/${b.code}`));
+  const next = data.tickets.filter(b => b.day >= data.today && b.status !== 'cancelled'), old = data.tickets.filter(b => !next.includes(b)), me = customerNow() || {};
+  return `${sfBack(arDo('open', ''), t('Back'))}<h2>${t('My tickets')}</h2><p>${esc([me.name, me.mobile].filter(Boolean).join(', '))}</p>
+    ${sfList(next.map(line)) || sfEmpty(t('No trips booked with this number.'))}${old.length ? sfGroup(t('Earlier and cancelled')) + sfList(old.map(line)) : ''}
+    <div class="fl-stack">${sfBtn(t('Book a speedboat'), arDo('open', 'book'))}<button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button></div>`;
 }
 function searchScreen(data){
   const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2)), pick = (id, label, v) => `<label for="find-${id}">${t(label)}</label><select id="find-${id}"><option value="">${t('Choose')}</option>${data.stops.map(s => `<option ${s === v ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
@@ -66,6 +109,8 @@ function searchScreen(data){
 const passengerWire = passenger.wire;
 passenger.wire = root => {
   passengerWire(root);
+  const gate = root.querySelector('#customer-gate');
+  if(gate) renderPhoneGate(gate, CUSTOMER_GATE);
   const v = id => document.getElementById(id).value.trim();
   root.querySelector('#public-find')?.addEventListener('submit', e => {
     e.preventDefault();
@@ -103,15 +148,34 @@ function publicTicket(data, code){
   const copyRow = (label, v) => `<button type="button" class="fl-line" ${arDo('copy', v)}><div><small>${t(label)}</small><b>${esc(v)}</b></div><span class="end">${t('Copy')}</span></button>`;
   // What to pay into which account. A currency without an account: call the boat.
   const accounts = [[b.total, data.bank.number, 'Account number', 'Amount, MVR'], [b.totalUsd, data.bank.usd, 'USD account number', 'Amount, USD']].filter(x => x[0]);
+  const seats = b.people.map(p => p.seat).join(', '), many = countOf(b.people.length, '1 seat', '{n} seats');
   const known = accounts.filter(x => x[1]), ask = accounts.filter(x => !x[1]).map(x => x[3] === 'Amount, USD' ? usdWord(x[0]) : fmtMoney(x[0])).join(' + ');
   return `${back}
     <div class="fl-top" style="margin-bottom:12px;"><div><h2 style="margin:0;">${esc(sfWay([x.stops[b.from], x.stops[b.to]]))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${pill}</div>
     ${sea || x.status === 'done' ? `<p class="fl-hint" style="margin:0 2px 12px;">${esc(x.status === 'done' ? t('This trip is finished.') : x.step % 2 ? tf('The boat has left {place}.', { place: x.stops[(x.step - 1) / 2] }) : tf('The boat is at {place}.', { place: x.stops[x.step / 2] }))}</p>` : ''}
     ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${b.ended === 'late' ? t('It was not paid in time.') : b.refund + b.refundUsd ? esc(tf(b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>` : ''}
-    ${live && b.paid ? `<div class="fl-card ticket-qr">${qrPicture('SEAFARE:' + b.code)}<b>${spaced(b.code)}</b><small>${t('Show this when you board.')}</small></div>` : ''}
-    ${live && !b.paid && !b.hasSlip ? `<div class="fl-stop"><b>${esc(b.keepUntil ? tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }) : t('Not paid yet'))}</b>${t('Send the money by bank transfer, then send a photo of the slip here.')}</div>` : ''}
-    ${live && !b.paid && b.hasSlip ? `<div class="fl-card"><b class="week-name">${t('Thank you. The boat is checking your payment.')}</b><p class="sub" style="margin:4px 0 0;">${t('Your seats are kept. Open this page again later: your ticket shows here.')}</p></div>` : ''}
-    ${live && !b.paid ? `${known.length ? sfList([...known.flatMap(([n, account, label, amount]) => [copyRow(label, account), copyRow(amount, String(n))]), data.bank.name ? copyRow('Account name', data.bank.name) : '', copyRow('Write this as the remark', b.code)].filter(Boolean)) : ''}${ask ? `<p class="sub">${esc(`${tf('To pay: {n}.', { n: ask })} ${t('Call the boat to ask where to pay.')}`)}</p>` : ''}${sfBtn(t(b.hasSlip ? 'Send another photo' : 'Send the payment slip'), arDo('slip', b.code), b.hasSlip ? '' : 'btn-primary btn-lg')}` : ''}
-    ${sfGroup(t('Passengers'))}${sfList(b.people.map(p => sfLine(p.name, `${tf('Seat {n}', { n: p.seat })}, ${priceWord(p.fare, p.usd)}`, p.boarded ? fleetPill('in_transit', t('On board')) : '')))}
-    ${contact}<div class="fl-stack">${live ? sfBtn(t('Send the ticket'), arDo('share', b.code)) : ''}${live && !b.paid && !b.hasSlip ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}</div>`;
+    ${live && b.paid ? `<div class="fl-card ticket-qr">${qrPicture('SEAFARE:' + b.code)}<b>${spaced(b.code)}</b><small>${t('Show this when you board.')}</small></div>${sfSums([[t('Seats'), seats], [t('Total seats'), b.people.length], [t('Paid'), bothWord(b.total, b.totalUsd)]])}` : ''}
+    ${live && !b.paid ? toPay(b, { data, seats, many, known, ask, copyRow }) : ''}
+    ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + sfList(b.people.map(p => sfLine(p.name, `${tf('Seat {n}', { n: p.seat })}, ${priceWord(p.fare, p.usd)}`, p.boarded ? fleetPill('in_transit', t('On board')) : '')))}
+    ${contact}<div class="fl-stack">${live && b.paid ? sfBtn(t('Send the ticket'), arDo('share', b.code)) : ''}${live && !b.paid && !b.hasSlip && !data.signIn ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}</div>`;
 }
+// Not paid yet: the total and a button; then the account and the slip; then waiting for the boat.
+function toPay(b, { data, seats, many, known, ask, copyRow }){
+  const total = `<div class="fl-card pay-total"><span>${t('To pay')}</span><b>${esc(bothWord(b.total, b.totalUsd))}</b><span>${esc(`${many}: ${seats}`)}</span></div>`;
+  const wrong = b.slipRefused ? `<div class="fl-stop"><b>${t('The boat did not accept the slip')}</b>${t('Check the payment and send a photo of the right slip.')}</div>` : '';
+  const before = b.keepUntil ? `<div class="fl-stop"><b>${esc(tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }))}</b>${t('Send the money by bank transfer, then send a photo of the slip here.')}</div>` : '';
+  if(b.hasSlip) return `<div class="fl-card"><b class="week-name">${t('Thank you. The boat is checking your payment.')}</b><p class="sub" style="margin:4px 0 0;">${t('Your ticket shows here as soon as the boat approves it.')}</p></div>${total}`;
+  if(data.signIn || (b.byBoat && paying.code !== b.code)) return `${wrong}${total}${sfBtn(t('Proceed to payment'), `${arDo('proceed', b.code)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg')}`;
+  return `${wrong || before}${total}
+    ${known.length ? sfGroup(t('Pay to this account')) + sfList([data.bank.name ? copyRow('Account name', data.bank.name) : '', ...known.flatMap(([n, account, label, amount]) => [copyRow(label, account), copyRow(amount, String(n))]), copyRow('Write this as the remark', b.code)].filter(Boolean)) : ''}
+    ${ask ? `<p class="sub">${esc(`${tf('To pay: {n}.', { n: ask })} ${t('Call the boat to ask where to pay.')}`)}</p>` : ''}
+    ${sfGroup(t('Payment slip'))}<div class="fl-card"><input type="file" accept="image/*" id="slip-file" ${arDo('slipfile')} style="display:none;">
+      ${paying.photo ? `<img class="fl-photo" src="${paying.photo}" alt="${t('Payment slip')}"><div class="fl-stack">${sfBtn(t('Send the slip'), arDo('sendslip', b.code), 'btn-primary btn-lg')}${sfBtn(t('Choose another photo'), arDo('pickslip'))}</div>`
+        : `<p class="sub" style="margin:0 0 12px;">${t('After you have paid, add a photo or screenshot of the bank transfer.')}</p>${sfBtn(t('Add the payment slip'), `${arDo('pickslip')} style="width:100%;"`, 'btn-primary btn-lg')}`}</div>`;
+}
+// While the boat checks the payment, the ticket comes by itself.
+setInterval(async () => {
+  if(!passenger.isOpen() || passenger.view !== 'ticket' || passenger.form || document.hidden) return;
+  const now = passenger.get(passenger.paths()[0]);
+  if(now && now.ticket && now.ticket.hasSlip && !now.ticket.paid && now.ticket.status !== 'cancelled') { await passenger.refresh(); if(passenger.view === 'ticket' && passenger.get(passenger.paths()[0])?.ticket?.paid){ passenger.clear(); passenger.draw(); } }
+}, 10000);

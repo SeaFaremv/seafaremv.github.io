@@ -14,7 +14,7 @@ const SIDES = ['fleet', 'customer', 'admin'];
 function sideOf(hash, now){
   const first = hash.split('/')[0];
   if(first === 'admin') return 'admin';
-  if(['c', 'book', 't', 'customer'].includes(first)) return 'customer';
+  if(['c', 'book', 't', 'my', 'customer'].includes(first)) return 'customer';
   return first ? 'fleet' : now || 'fleet';
 }
 // What to show: the part after #, or the first page of this side.
@@ -1829,15 +1829,15 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=11">
-<script src="/fleet/fleet.js?v=11"></script>
-<script src="/fleet/area.js?v=11"></script>
-<script src="/fleet/staff.js?v=11"></script>
-<script src="/fleet/crew.js?v=11"></script>
-<script src="/fleet/signin.js?v=11"></script>
-<script src="/fleet/booking.js?v=11"></script>
-<script src="/fleet/money.js?v=11"></script>
-<script src="/fleet/public.js?v=11"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=12">
+<script src="/fleet/fleet.js?v=12"></script>
+<script src="/fleet/area.js?v=12"></script>
+<script src="/fleet/staff.js?v=12"></script>
+<script src="/fleet/crew.js?v=12"></script>
+<script src="/fleet/signin.js?v=12"></script>
+<script src="/fleet/booking.js?v=12"></script>
+<script src="/fleet/money.js?v=12"></script>
+<script src="/fleet/public.js?v=12"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -1910,6 +1910,7 @@ const _tokens = {}; // role -> session, for this visit (also saved, see saveSess
 function authRole(){
   if(state.entryMode === 'admin') return 'admin';
   if(state.entryMode === 'org') return 'owner';
+  if(state.entryMode === 'passenger') return 'customer';
   if(state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role)) return state.role;
   return null;
 }
@@ -2824,6 +2825,7 @@ function gateHash(role, boatId){ return role === 'owner' ? 'org' : `${role === '
 // everything that was loaded with it.
 const NOTICE_KEY = 'cfl_notice_v1';
 function onSignedOut(role){
+  if(role === 'customer'){ customerSignedOut(); return; }
   delete _tokens[role];
   if(role === 'admin'){
     state.adminAuthed = false; clearAdminSession(); stopAdminNotificationPolling();
@@ -9095,13 +9097,14 @@ function renderCustomerHome(){
   area.innerHTML = `
     <div class="sf-welcome">
       <h2>${t('What would you like to do?')}</h2>
-      <p>${t('No account needed.')}</p>
       <button type="button" class="sf-choice main" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
+      <button type="button" class="sf-choice" id="landing-tickets-btn"><span class="ic">${uiIcon('staff')}</span><span><b>${t('My tickets')}</b><small>${t('Sign in with your mobile number')}</small></span></button>
       <button type="button" class="btn-link" id="customer-fleet-btn" style="margin-top:14px;">${t('Boat owner or staff? Sign in here')}</button>
     </div>`;
   document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
   document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
+  document.getElementById('landing-tickets-btn').addEventListener('click', () => { location.hash = 'my'; });
   // Loads afresh, so somebody still signed in comes back to their boat.
   document.getElementById('customer-fleet-btn').addEventListener('click', () => { location.href = '/fleet/'; });
 }
@@ -12067,7 +12070,7 @@ function handleHash(){
 
   // Passengers: find a trip and book, or open a ticket. A signed-in person
   // comes back to their boat with the Back link or by opening the app again.
-  if(['book', 't'].includes(h.split('/')[0])){ if(window.openPassengerPage) openPassengerPage(h.split('/')); else renderLandingPage(); return; }
+  if(['book', 't', 'my'].includes(h.split('/')[0])){ if(window.openPassengerPage) openPassengerPage(h.split('/')); else renderLandingPage(); return; }
 
   if(state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role)){
     if(getRoleTabs()[state.role].some(t => t.id === h)) state.tab = h;

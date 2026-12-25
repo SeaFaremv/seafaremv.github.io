@@ -139,3 +139,8 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .sf-switch[aria-checked=true] > i{ background:var(--brand); }
 .sf-switch[aria-checked=true] > i::after{ inset-inline-start:21px; }
 .sf-switch:disabled{ opacity:.5; }
+.btn.btn-whatsapp{ background:#0B7A3B;border-color:#0B7A3B;color:#fff; }
+.btn.btn-viber{ background:#6650D8;border-color:#6650D8;color:#fff; }
+.pay-total{ text-align:center; }
+.pay-total span{ display:block;color:var(--ink-soft);font-size:calc(14px * var(--en-scale)); }
+.pay-total b{ display:block;font-size:calc(26px * var(--en-scale));font-weight:500;margin:4px 0;overflow-wrap:anywhere; }

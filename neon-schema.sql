@@ -462,6 +462,7 @@ CREATE TABLE IF NOT EXISTS speed_bookings (
   created_at   TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS total_usd NUMERIC NOT NULL DEFAULT 0, ADD COLUMN IF NOT EXISTS refund_usd NUMERIC NOT NULL DEFAULT 0;
+ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS slip_refused BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS speed_bookings_trip_idx ON speed_bookings (trip_id);
 CREATE INDEX IF NOT EXISTS speed_bookings_mobile_idx ON speed_bookings (mobile);
 CREATE TABLE IF NOT EXISTS speed_passengers (
@@ -498,6 +499,20 @@ CREATE TABLE IF NOT EXISTS speed_parcels (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS speed_parcels_trip_idx ON speed_parcels (trip_id);
+CREATE TABLE IF NOT EXISTS customers (
+  mobile      TEXT PRIMARY KEY,
+  name        TEXT NOT NULL,
+  pin         TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS customer_codes (
+  mobile      TEXT PRIMARY KEY,
+  code_hash   TEXT NOT NULL,
+  tries       INTEGER NOT NULL DEFAULT 0,
+  sends       INTEGER NOT NULL DEFAULT 1,
+  first_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
 CREATE TABLE IF NOT EXISTS costs (
   id               TEXT PRIMARY KEY,
   organization_id  TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,

@@ -244,3 +244,9 @@ The live map, which needs location from each boat, is considered after step 5.
   and hours. The server checks them. Booking seats starts on for captains and
   the ticket office only, the rest starts on for everyone. Managers have all.
 - The app is in English only; Dhivehi was taken out at the owner's request.
+- Seats a boat books are "Not paid yet" at first. The boat sends the customer
+  the #t link by WhatsApp or Viber. It shows the total; to pay, the customer
+  signs in (customer-api.js: number, then a code with name and PIN the first
+  time), sees the account and sends the slip. The boat approves it or asks for
+  another slip; the ticket with its QR code shows after that. Passengers who
+  book by themselves, and numbers from abroad, pay without signing in.

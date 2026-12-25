@@ -17,6 +17,7 @@ staff-api.js          <- staff list, work days, leave, papers, salaries
 staff-rules.js        <- how a salary is worked out
 booking-api.js        <- speedboat seats, routes, trips, tickets, parcels, passenger pages
 booking-rules.js      <- seat numbers, prices, who can still board where
+customer-api.js       <- customers' sign-up, sign-in and their tickets
 money-api.js          <- what came in and went out each month
 fleet/                <- screens index.html loads: fleet.js, area.js (shared parts),
                          staff.js, booking.js, money.js, public.js (passenger pages)

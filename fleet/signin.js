@@ -1,19 +1,24 @@
 // The staff sign-in page: mobile number, then a code by text message the first
 // time (with a PIN they choose), or their PIN after that. #staff/<boat> is the
-// link the owner sends; #staff alone works too.
-const phoneGate = { step: 'mobile', mobile: '', until: 0, timer: null };
+// link the owner sends; #staff alone works too. Customers sign in the same way
+// (CUSTOMER_GATE); a new one also writes their name.
+const phoneGate = {
+  step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, at: '/api/staff-signin', more: () => ({ boatId: CURRENT_BOAT_ID || undefined }),
+  hint: 'Use the number the boat owner added for you.', links: [['owner', 'Boat owner? Sign in here']], other: () => { location.hash = 'org'; },
+  enter: async data => { CURRENT_BOAT_ID = data.boatId; await enterBoat('staff', data); },
+};
 
-function renderPhoneGate(body){
-  const g = phoneGate, boatId = CURRENT_BOAT_ID || undefined, el = id => document.getElementById('phonegate-' + id);
-  const show = step => { g.step = step; renderPhoneGate(body); };
+function renderPhoneGate(body, gate){
+  const g = gate || phoneGate, el = id => document.getElementById('phonegate-' + id);
+  const show = step => { g.step = step; renderPhoneGate(body, g); };
   const box = (type, id, label, more) => `<label for="phonegate-${id}">${t(label)}</label><input type="${type}" id="phonegate-${id}" ${more}>`;
   const numbers = 'inputmode="numeric" maxlength="6"';
   const page = {
-    mobile: [box('tel', 'mobile', 'Your mobile number', `autocomplete="tel" value="${esc(g.mobile)}" placeholder="${t('e.g. 771 2345')}"`), 'Next', 'Use the number the boat owner added for you.'],
-    code: [`<p class="fl-hint" style="margin-top:0;">${esc(tf('We sent a code to {n}.', { n: g.mobile }))}</p>${box('text', 'code', 'Code from the message', `${numbers} autocomplete="one-time-code"`)}${box('password', 'pin', 'Choose a PIN of 6 numbers', `${numbers} autocomplete="new-password"`)}`, 'Sign In', 'Next time you sign in with your number and this PIN.'],
+    mobile: [box('tel', 'mobile', 'Your mobile number', `autocomplete="tel" value="${esc(g.mobile)}" placeholder="${t('e.g. 771 2345')}"`), 'Next', g.hint],
+    code: [`<p class="fl-hint" style="margin-top:0;">${esc(tf('We sent a code to {n}.', { n: g.mobile }))}</p>${g.isNew ? `<p class="fl-hint">${t('This number is new here. Create your account.')}</p>` : ''}${box('text', 'code', 'Code from the message', `${numbers} autocomplete="one-time-code"`)}${g.isNew ? box('text', 'name', 'Your name', 'maxlength="80" autocomplete="name"') : ''}${box('password', 'pin', 'Choose a PIN of 6 numbers', `${numbers} autocomplete="new-password"`)}`, g.isNew ? 'Create an account' : 'Sign In', 'Next time you sign in with your number and this PIN.'],
     pin: [`<p class="fl-hint" style="margin-top:0;">${esc(g.mobile)}</p>${box('password', 'pin', 'Your PIN', `${numbers} autocomplete="current-password"`)}`, 'Sign In', ''],
   }[g.step];
-  const links = { mobile: [['owner', 'Boat owner? Sign in here']], code: [['again', 'Send a new code'], ['back', 'Use another number']], pin: [['again', 'Forgot your PIN? Get a code'], ['back', 'Use another number']] }[g.step];
+  const links = { mobile: g.links, code: [['again', 'Send a new code'], ['back', 'Use another number']], pin: [['again', 'Forgot your PIN? Get a code'], ['back', 'Use another number']] }[g.step];
   body.innerHTML = `<form class="gate-form-box" id="phonegate" novalidate>${page[0]}
     <div class="pin-error" id="phonegate-error" role="alert">${g.step === 'mobile' ? escapeHtml(t(state.notice)) : ''}</div>
     <button type="submit" class="btn btn-primary btn-lg" id="phonegate-go" style="width:100%;">${t(page[1])}</button>
@@ -35,7 +40,7 @@ function renderPhoneGate(body){
     const go = el('go');
     go.disabled = true; el('error').textContent = '';
     try{
-      const res = await fetch(`${API_BASE}/api/staff-signin/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: g.mobile, boatId, ...more }) });
+      const res = await fetch(`${API_BASE}${g.at}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: g.mobile, ...g.more(), ...more }) });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok) return data;
       el('error').textContent = res.status === 404 && !data.error ? t('The app is being updated. Try again in a few minutes.') : data.waitSeconds ? signInError(data) : t(data.error || 'Something went wrong. Try again.') + (data.reason ? ` (${data.reason})` : '');
@@ -43,11 +48,12 @@ function renderPhoneGate(body){
     go.disabled = false;
     return null;
   };
-  const enter = async data => { Object.assign(phoneGate, { step: 'mobile', mobile: '' }); CURRENT_BOAT_ID = data.boatId; await enterBoat('staff', data); };
+  const enter = async data => { clearInterval(g.timer); Object.assign(g, { step: 'mobile', mobile: '' }); await g.enter(data); };
   const start = async more => {
     const r = await send('start', more);
     if(!r) return;
     g.until = Date.now() + (r.waitSeconds || 0) * 1000;
+    g.isNew = !!r.isNew;
     show(r.next);
     if(r.early) el('error').textContent = t('We just sent you a code. Wait for it before asking for a new one.');
     else if(more) showToast(t('Code sent'));
@@ -60,10 +66,10 @@ function renderPhoneGate(body){
       if(!isValidMaldivesMobile(g.mobile.replace(/^\s*(\+|00)?960/, ''))){ el('error').textContent = t('Check the mobile number.'); return; }
       return start();
     }
-    const r = await send(g.step, { pin: el('pin').value, ...(g.step === 'code' && { code: el('code').value.trim() }) });
+    const r = await send(g.step, { pin: el('pin').value, ...(g.step === 'code' && { code: el('code').value.trim(), ...(g.isNew && { name: el('name').value.trim() }) }) });
     if(r) await enter(r);
   });
   el('again')?.addEventListener('click', () => start({ newCode: true }));
-  el('owner')?.addEventListener('click', () => { location.hash = 'org'; });
+  el('owner')?.addEventListener('click', () => g.other());
   el('back')?.addEventListener('click', () => show('mobile'));
 }

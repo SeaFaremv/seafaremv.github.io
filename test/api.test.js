@@ -685,6 +685,55 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.deepEqual([one.trip.seats, one.trip.oldSeats, two.seats], [6, true, 5]);
       await send('PUT', '/seats', seats);
     });
+    await t.test('a customer signs up, pays with a slip, and gets the ticket when the boat approves', async () => {
+      const T9 = (await trips(day(9)))[0], at = '/api/customer/', mobile = '7905555', body = booking([1, 2], { mobile: '+960 790 5555' });
+      const { code, status } = await send('POST', `/trips/${T9.id}/bookings`, body);
+      assert.equal(status, 200);
+      const look = token => get(`${pub}/tickets/${code}`, token), photo = 'data:image/png;base64,AAAA', slip = token => post(`${pub}/tickets/${code}/slip`, { photo }, token);
+      let seen = await look();
+      assert.deepEqual([seen.signIn, seen.bank, seen.ticket.total, seen.ticket.people.map(p => p.name), seen.ticket.byBoat], [true, {}, 260, ['', ''], true]);
+      assert.equal((await slip()).status, 401);
+      assert.equal((await post(`${pub}/tickets/${code}/cancel`, {})).status, 401);
+      // Sign up: a code, a name and a PIN.
+      assert.equal((await post(at + 'pin', { mobile, pin: '482913' })).status, 409);
+      const n = texts().length, start = await post(at + 'start', { mobile });
+      assert.deepEqual([start.next, start.isNew, texts().length - n], ['code', true, 1]);
+      assert.equal((await post(at + 'start', { mobile })).early, true);
+      const sms = texts().pop().code, wrong = sms === '111112' ? '111113' : '111112';
+      assert.equal((await post(at + 'code', { mobile, code: wrong, pin: '482913', name: 'Sana' })).status, 400);
+      assert.equal((await post(at + 'code', { mobile, code: sms, pin: '482913' })).status, 400); // no name
+      const me = await post(at + 'code', { mobile, code: sms, pin: '482913', name: 'Sana' });
+      assert.deepEqual([me.status, me.name], [200, 'Sana']);
+      assert.equal((await post(at + 'code', { mobile, code: sms, pin: '482913', name: 'Sana' })).status, 400); // once
+      assert.equal(JSON.stringify(await q('SELECT * FROM customers')).includes('482913'), false);
+      // Nothing of the boat opens with it.
+      for(const p of [base, `/api/fleet/${S1.boatId}`, `/api/data/${S1.boatId}/settings`, `/api/staff/${S1.boatId}`, '/api/org/me', '/api/admin/organizations']) assert.ok([401, 403].includes((await get(p, me.token)).status), p);
+      seen = await look(me.token);
+      assert.deepEqual([seen.signIn, seen.bank.number, seen.ticket.people.length], [false, '7730000111', 2]);
+      assert.equal((await slip(me.token)).status, 200);
+      const id = body.id;
+      assert.equal((await send('POST', `/bookings/${id}/refuse`, {}, bee)).status, 403);
+      assert.equal((await send('POST', `/bookings/${id}/refuse`, {})).status, 200);
+      assert.equal((await send('POST', `/bookings/${id}/refuse`, {})).status, 409);
+      seen = await look(me.token); assert.deepEqual([seen.ticket.slipRefused, seen.ticket.hasSlip, seen.ticket.status], [true, false, 'booked']);
+      assert.equal((await slip(me.token)).status, 200);
+      assert.equal((await look(me.token)).ticket.paid, false);
+      assert.equal((await send('POST', `/bookings/${id}/pay`, { method: 'transfer' })).status, 200);
+      seen = await look(); assert.deepEqual([seen.signIn, seen.ticket.paid, seen.ticket.slipRefused, seen.ticket.people.length], [false, true, false, 2]);
+      // Their list, and the next sign-in without a code.
+      const mine = await get(at + 'tickets', me.token);
+      assert.deepEqual(mine.tickets.map(x => [x.code, x.seats, x.paid]), [[code, 2, true]]);
+      for(const token of [undefined, S1.token]) assert.equal((await get(at + 'tickets', token)).status, 401);
+      assert.equal((await post(at + 'start', { mobile })).next, 'pin');
+      assert.equal((await post(at + 'pin', { mobile, pin: '111119' })).status, 401);
+      const again = await post(at + 'pin', { mobile, pin: '482913' }); assert.equal(again.status, 200);
+      await call('POST', '/api/logout', { token: again.token, body: {} });
+      assert.equal((await get(at + 'tickets', again.token)).status, 401);
+      assert.equal((await get(at + 'tickets', me.token)).status, 200);
+      // A number from abroad gets no code, so the link alone is enough.
+      const far = await send('POST', `/trips/${T9.id}/bookings`, booking([3], { mobile: '+44 7700 900123' })), open2 = await get(`${pub}/tickets/${far.code}`);
+      assert.deepEqual([open2.signIn, open2.bank.number], [false, '7730000111']);
+    });
     await t.test('the public can buy only when allowed', async () => {
       const find = () => get(`${pub}/trips?from=male&to=MAAFUSHI&day=${day(3)}`);
       assert.equal((await find()).trips.length, 0);

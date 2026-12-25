@@ -47,15 +47,22 @@ const booking = createArea({
     pick: n => { sale.seats = sale.seats.includes(n) ? sale.seats.filter(x => x !== n) : [...sale.seats, n]; booking.draw(); },
     names: id => booking.openForm(passengersForm(booking.get(tripPath(id)).trip, sale, {
       method: true, submit: body => sfSend('POST', `${tripPath(id)}/bookings`, body), taken: () => { booking.closeForm(); },
-      done: async answer => { showToast(t('Sold')); booking.show('trip', id); booking.stale(); await booking.refresh(); const b = booking.get(tripPath(id)).bookings.find(x => x.code === answer.code); booking.go(b ? 'ticket' : 'trip', b ? `${id}|${b.id}` : id); },
+      done: async (answer, v) => { showToast(t(v.method ? 'Sold' : 'Booked')); booking.show('trip', id); booking.stale(); await booking.refresh(); const b = booking.get(tripPath(id)).bookings.find(x => x.code === answer.code); booking.go(b ? 'ticket' : 'trip', b ? `${id}|${b.id}` : id); },
     })),
     pay: async (arg, b) => {
       const [id, method] = arg.split('|'), x = openTicket().b;
-      if(!(await booking.ask(method === 'cash' ? 'Did you get the cash?' : 'Has the money arrived in the bank?', bothWord(x.total, x.totalUsd)))) return;
+      if(!(await booking.ask(method === 'cash' ? 'Did you get the cash?' : 'Has the money arrived in the bank?', bothWord(x.total, x.totalUsd), x.hasSlip && method !== 'cash' ? 'Approve' : 'Yes'))) return;
       booking.act('POST', speedPath(`/bookings/${id}/pay`), { method }, { button: b, say: 'Marked as paid' });
     },
     slip: (id, b) => showPhotoIn(document.getElementById('slip-box'), speedPath(`/bookings/${id}/slip`), b),
-    share: code => shareText(`${t('Your ticket')}: ${pageLink('t/' + code)}`),
+    share: () => shareText(ticketWords()),
+    whatsapp: () => { const { b } = openTicket(); window.open(`https://wa.me/${worldNumber(b.mobile)}?text=${encodeURIComponent(ticketWords())}`, '_blank'); },
+    viber: () => {
+      // Viber opens the chat with this number; not every version fills in the text, so it is copied too.
+      navigator.clipboard?.writeText(ticketWords()).then(() => showToast(t('Message copied. Paste it in the chat if it is empty.')), () => {});
+      location.href = `viber://chat?number=${encodeURIComponent('+' + worldNumber(openTicket().b.mobile))}&draft=${encodeURIComponent(ticketWords())}`;
+    },
+    refuse: async (id, b) => { if(await booking.ask('Ask for another slip?', t('This photo is removed. The customer sees that the slip was not accepted and can send a new one.'), 'Ask for another slip')) booking.act('POST', speedPath(`/bookings/${id}/refuse`), {}, { button: b, say: 'The customer can send a new slip' }); },
     board: (arg, b) => { const [id, person, on] = arg.split('|'); booking.act('POST', speedPath(`/bookings/${id}/board`), { people: person ? [person] : undefined, on: on !== 'no' }, { button: b, say: on === 'no' ? 'Taken off the list' : 'On board' }).then(r => r && booking.view === 'scan' && rescan()); },
     cancel: async id => {
       const x = openTicket().b;
@@ -195,11 +202,11 @@ function passengersForm(trip, pick, o){
   const other = (n, i) => `<details class="sf-seat"><summary><div><b>${esc(tf('Seat {n}', { n }))}</b><small id="sf-say-${i}"></small></div>${uiIcon('chev', 'chev')}</summary><label for="sf-name-${i}">${t('Full name (optional)')}</label><input type="text" id="sf-name-${i}" maxlength="80" autocomplete="off">${kind(i)}${idNo(i)}</details>`;
   const val = x => document.getElementById(`sf-${x}`).value.trim();
   return {
-    title: seats.length > 1 ? 'Who is booking?' : 'Passenger', sub: `${sfWay([trip.stops[pick.from], trip.stops[pick.to]])}, ${dayName(trip.day)}, ${trip.leaves}. ${tf('Seat {n}', { n: seats.join(', ') })}`, save: o.method ? 'Sell' : 'Book these seats',
+    title: seats.length > 1 ? 'Who is booking?' : 'Passenger', sub: `${sfWay([trip.stops[pick.from], trip.stops[pick.to]])}, ${dayName(trip.day)}, ${trip.leaves}. ${tf('Seat {n}', { n: seats.join(', ') })}`, save: 'Book these seats',
     fields: [
       { id: 'mobile', label: 'Mobile number', type: 'tel' }, { id: 'people', type: 'html', html: first },
       seats.length > 1 ? { id: 'others', type: 'html', html: `<b class="week-name">${t('Other seats')}</b><p class="fl-hint" style="margin:2px 0 10px;">${t('They are booked under the same name. Open a seat to add another passenger\u2019s details.')}</p>${seats.slice(1).map((n, i) => other(n, i + 1)).join('')}` } : null,
-      o.method ? { id: 'method', label: 'Payment', type: 'select', value: 'cash', options: [['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')], ['', t('Not paid yet')]] } : null,
+      o.method ? { id: 'method', label: 'Payment', type: 'select', value: '', options: [['', t('Not paid yet')], ['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')]], hint: 'If it is not paid yet, you can send the customer a payment link next.' } : null,
       { id: 'sum', type: 'html', html: `<div class="load-total"><span>${t('Total')}</span><b id="sf-total"></b></div>${o.note ? `<p class="fl-hint" style="margin-top:0;">${esc(o.note)}</p>` : ''}` },
     ],
     wire: root => {
@@ -227,25 +234,40 @@ function passengersForm(trip, pick, o){
 }
 
 /* ---------------- One ticket ---------------- */
+// A number as WhatsApp and Viber want it: with the country, without signs.
+function worldNumber(mobile){ const n = mobile.replace(/\D/g, '').replace(/^00/, ''); return /^[79]\d{6}$/.test(n) ? '960' + n : n; }
+// What the customer gets: the ticket, or the link to pay for it. The same page shows both.
+function ticketWords(){
+  const { b, trip: x } = openTicket(), link = pageLink('t/' + b.code), seats = countOf(b.people.length, '1 seat', '{n} seats');
+  const about = `${seats}, ${x.boatName}, ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}, ${x.leaves}`;
+  return b.paidAt ? `${t('Your ticket')}: ${about}. ${link}` : `${t('Your booking')}: ${about}. ${tf('To pay: {n}.', { n: bothWord(b.total, b.totalUsd) })} ${t('Open this link to pay:')} ${link}`;
+}
 function openTicket(){ const [trip, id] = booking.arg.split('|'), data = booking.get(tripPath(trip)); return { trip: data.trip, b: data.bookings.find(x => x.id === id) }; }
 const ENDED = { late: 'Not paid in time.', trip: 'The trip was cancelled.', staff: 'Cancelled by the boat.', passenger: 'Cancelled by the passenger.' };
 function ticketScreen(data, arg){
   const [tripId, id] = arg.split('|'), b = data.bookings.find(x => x.id === id), x = data.trip;
   if(!b) return `${sfBack(arGo('trip', tripId), t('Back'))}${sfEmpty(t('This booking is no longer here.'))}`;
   const sells = data.canSell, live = b.status !== 'cancelled', lead = isTripLead(), boarded = b.people.some(p => p.boardedAt), open = ['open', 'sea'].includes(x.status);
+  const slip = `<div id="slip-box">${b.hasSlip && sells ? sfBtn(t('See the payment slip'), `${arDo('slip', id)} style="width:100%;margin-bottom:12px;"`) : ''}</div>`;
   return `${sfBack(arGo('trip', tripId), t('Trip'))}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(b.name)}</h2><small>${telLink(b.mobile)}</small><small>${esc(`${sfWay([x.stops[b.from], x.stops[b.to]])}, ${dayName(x.day)}, ${x.leaves}`)}</small></div>${ticketPill(b)}</div>
     ${b.status === 'held' ? `<p class="fl-hint" style="margin:0 2px 10px;">${esc(tf('Kept until {time}, then the seats go back on sale.', { time: fleetWhen(b.keepUntil) }))}</p>` : ''}
     ${!live ? `<p class="fl-hint" style="margin:0 2px 10px;">${t(ENDED[b.ended] || '')}</p>` : ''}
+    ${live && !b.paidAt && sells ? b.hasSlip ? `${slip}<div class="fl-stack" style="margin-bottom:14px;">${sfBtn(t('Approve the payment'), arDo('pay', `${id}|transfer`), 'btn-primary btn-lg')}${sfBtn(t('The slip is not right'), arDo('refuse', id))}</div>`
+      : `${sendCard(b)}${sfGroup(t('Paid to you already?'))}<div class="fl-pair" style="margin-bottom:14px;">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`))}</div>` : ''}
     ${sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), t(p.visitor ? 'Tourist' : 'Local') + (p.child ? `, ${t('child')}` : ''), p.idNo, priceWord(p.fare, p.usd)].filter(Boolean).join(' \u00b7 '), p.boardedAt ? fleetPill('in_transit', t('On board')) : '')))}
     ${sfSums([[t('Total'), bothWord(b.total, b.totalUsd)], b.paidAt ? [t('Paid'), `${t(b.method === 'transfer' ? 'Bank transfer' : 'Cash')}, ${fleetWhen(b.paidAt)}`] : null, !live && b.refund + b.refundUsd ? [t(b.refundedAt ? 'Money given back' : 'Money to give back'), bothWord(b.refund, b.refundUsd)] : null, [t('Ticket code'), spaced(b.code)], [t('Sold by'), b.isPublic ? t('Booked by the passenger') : b.by]])}
-    <div id="slip-box">${b.hasSlip && sells ? sfBtn(t('See the payment slip'), `${arDo('slip', id)} style="width:100%;margin-bottom:12px;"`) : ''}</div>
-    ${live && !b.paidAt && sells ? `<div class="fl-pair">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`), 'btn-primary')}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`), 'btn-primary')}</div>` : ''}
+    ${b.paidAt || !live ? slip + (live && sells ? sendCard(b) : '') : ''}
     ${!live && b.refund + b.refundUsd > 0 && !b.refundedAt && lead ? sfBtn(t('I have given the money back'), arDo('refunded', id), 'btn-primary btn-lg') : ''}
-    ${live ? `<div class="fl-stack">${sfBtn(t('Send the ticket'), arDo('share', b.code))}
+    ${live ? `<div class="fl-stack">${sells ? '' : sfBtn(t('Send the ticket'), arDo('share'))}
       ${open && !boarded && sells ? sfBtn(t('Move to other seats or another trip'), arDo('move', id)) : ''}
       ${boarded && lead ? sfBtn(t('Not on board after all'), arDo('board', `${id}||no`)) : ''}
       ${!boarded && (b.paidAt ? lead : sells) ? sfBtn(t('Cancel the booking'), arDo('cancel', id), 'btn-danger') : ''}</div>` : ''}`;
+}
+// Sends the customer the link, straight to the number in the booking.
+function sendCard(b){
+  return `<div class="fl-card send-card"><b class="week-name">${t(b.paidAt ? 'Send the ticket' : 'Send the payment link')}</b><p class="sub" style="margin:2px 0 12px;">${esc(tf(b.paidAt ? 'To {n}. The link shows the ticket with its QR code.' : 'To {n}. The customer opens it, pays and sends the slip. You then approve it here.', { n: b.mobile }))}</p>
+    <div class="fl-pair" style="margin-bottom:10px;">${sfBtn('WhatsApp', arDo('whatsapp'), 'btn-whatsapp')}${sfBtn('Viber', arDo('viber'), 'btn-viber')}</div>${sfBtn(t('Another way'), `${arDo('share')} style="width:100%;"`)}</div>`;
 }
 function refundForm(b){
   return {

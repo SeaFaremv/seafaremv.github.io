@@ -3,7 +3,8 @@
 // A session is a long random token the phone keeps and sends with every
 // request ("Authorization: Bearer <token>"). Only its hash is stored. It
 // belongs to one role: an owner's covers all boats of their organization, a
-// manager's or staff member's covers one boat, the admin's covers neither.
+// manager's or staff member's covers one boat, the admin's covers neither. A
+// customer's covers their own bookings.
 const crypto = require('crypto');
 
 const SESSION_DAYS = 60; // counted from the last time it was used
@@ -122,6 +123,9 @@ module.exports = function createAuth(sql){
   const endOwnerSessions = organizationId => sql`DELETE FROM sessions WHERE role = 'owner' AND organization_id = ${organizationId}`;
   const endPeopleSessions = (boatId, role, userKeys) => sql`DELETE FROM sessions WHERE boat_id = ${boatId} AND role = ${role} AND user_key = ANY(${userKeys}::text[])`;
   const endSharedStaffSessions = boatId => sql`DELETE FROM sessions WHERE boat_id = ${boatId} AND role = 'staff' AND user_key IS NULL`;
+  // The mobile number of a signed-in customer, or null.
+  async function customerOf(req){ const s = await readSession(req); return s && s.role === 'customer' ? s.userKey : null; }
+  const endCustomerSessions = mobile => sql`DELETE FROM sessions WHERE role = 'customer' AND user_key = ${mobile}`;
   const endOtherAdminSessions = keepHash => sql`DELETE FROM sessions WHERE role = 'admin' AND token_hash <> ${keepHash}`;
 
   // --- Waits ---------------------------------------------------------------
@@ -178,6 +182,6 @@ module.exports = function createAuth(sql){
 
   return {
     ensureSchema, createSession, requireBoat, requireOwner, requireAdmin, endSession, endOwnerSessions,
-    endPeopleSessions, endSharedStaffSessions, endOtherAdminSessions, startAttempt, limit,
+    endPeopleSessions, endSharedStaffSessions, endOtherAdminSessions, customerOf, endCustomerSessions, startAttempt, limit,
   };
 };
