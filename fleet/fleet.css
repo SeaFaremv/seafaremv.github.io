@@ -170,3 +170,13 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .slip-row > div{ min-width:0; }
 .slip-row b,.slip-row span{ display:block; }
 .slip-row.ok{ color:var(--ok-ink); }
+
+/* Who sails, under a trip's date */
+.deck{ margin:0 2px 12px; }
+.deck > div{ display:flex;align-items:baseline;gap:12px; }
+.deck-job{ flex:0 0 58px;color:var(--ink-soft);font-size:calc(13.5px * var(--en-scale)); }
+.deck > div > div{ display:flex;flex-wrap:wrap;align-items:baseline;column-gap:18px;min-width:0; }
+.deck-name{ display:inline-flex;align-items:center;flex-wrap:wrap;gap:0 6px;min-width:0; }
+.deck-name button{ min-height:44px;padding:0;background:none;border:0;color:var(--brand);font:inherit;font-size:calc(15.5px * var(--en-scale));font-weight:500;text-align:start;overflow-wrap:anywhere;min-width:0;cursor:pointer; }
+.deck-top{ display:flex;align-items:flex-start;justify-content:space-between;gap:12px; }
+.deck-top .btn{ width:46px;min-height:46px;padding:0;flex:none; }

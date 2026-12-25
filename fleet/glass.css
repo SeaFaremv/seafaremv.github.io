@@ -4,14 +4,14 @@
    everything that opens on top do blur what is under them. */
 :root{
   --glass:linear-gradient(180deg,rgba(255,255,255,.9),rgba(47,209,197,.07)); --glass-line:rgba(255,255,255,.95); --glass-edge:rgba(10,90,90,.16);
-  --glass-bar:rgba(255,255,255,.8); --glass-pop:rgba(255,255,255,.86); --field:rgba(255,255,255,.82);
+  --glass-bar:rgba(255,255,255,.8); --glass-pop:rgba(255,255,255,.93); --field:rgba(255,255,255,.82);
   --scrim:rgba(6,56,60,.3); --shine:inset 0 1px 0 rgba(255,255,255,.95); --blur:blur(20px) saturate(1.7);
   --glow:0 8px 18px -8px rgba(8,140,130,.6);
   --sea:#fff;
 }
 html[data-theme="dark"]{
   --glass:rgba(42,74,80,.46); --glass-line:rgba(170,235,230,.17); --glass-edge:rgba(0,0,0,.35);
-  --glass-bar:rgba(14,36,40,.8); --glass-pop:rgba(20,46,51,.88); --field:rgba(8,26,30,.6);
+  --glass-bar:rgba(14,36,40,.8); --glass-pop:rgba(20,46,51,.94); --field:rgba(8,26,30,.6);
   --scrim:rgba(0,10,12,.6); --shine:inset 0 1px 0 rgba(200,255,250,.1); --glow:0 8px 18px -10px rgba(47,209,197,.5);
   --sea:radial-gradient(75% 42% at 100% 0%,#0F4A4C 0%,transparent 100%),radial-gradient(80% 46% at 0% 42%,#0E2F45 0%,transparent 100%),radial-gradient(85% 44% at 85% 100%,#0C4643 0%,transparent 100%),#08191C;
 }

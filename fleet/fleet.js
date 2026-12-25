@@ -290,7 +290,7 @@ function renderFleet(){
   const panel = document.getElementById('panel');
   // Redrawing would wipe what is being typed.
   if(fleet.form){ if(!document.getElementById('fl-form')) renderFleetForm(panel); return; }
-  if(fleet.view === 'trip' && !['trip', 'crew'].includes(booking.view)) fleet.view = ''; // left through another page
+  if(fleet.view === 'trip' && booking.view !== 'trip') fleet.view = ''; // left through another page
   if(fleet.view === 'trip'){ booking.draw(); return; }
   if(fleet.view === 'crew'){ crew.arg = CURRENT_BOAT_ID; crew.draw(); return; }
   const list = fleetShowsList(), ready = list ? fleet.boats : fleetBoat();
