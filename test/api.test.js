@@ -96,6 +96,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['POST', '/api/google/sheets/finalize', { boatId: id, sheetId: 'x' }, [O, M]],
     ['POST', '/api/google/sheets/sync-row', { boatId: id, sheetId: 'x', shipment: { id: 'x' } }, [O, M, S]],
     ['POST', '/api/pro-requests', { boatId: id }, [O]],
+    ['GET', `/api/fleet/${id}`, undefined, [O, M, S]],
+    ['POST', `/api/fleet/${id}/entries`, { id: 'role-test-1', kind: 'fault', data: { what: 'x' } }, [O, M, S]],
+    ['PUT', `/api/fleet/${id}/details`, {}, [O]],
+    ['POST', `/api/fleet/${id}/entries/role-test-1/close`, {}, [O, M]],
+    ['DELETE', `/api/fleet/${id}/entries/nothing-here`, undefined, [O, M, S]],
   ];
   await t.test('each address answers only the roles allowed to use it', async () => {
     for(const [method, p, body, allowed] of boatRoutes(A.boatId)){
@@ -116,6 +121,128 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       for(const token of [undefined, A.staff, A.manager, admin]) assert.equal((await call(method, p, { token, body: method === 'POST' ? {} : undefined })).status, 401, p);
     }
     assert.equal((await put(A.data + 'settings', {}, A.staff)).status, 403);
+  });
+  await t.test('fleet', async t => {
+    const C = await crew(await signUp()), D = await signUp();
+    const base = `/api/fleet/${C.boatId}`; let n = 0;
+    const add = (token, kind, data, extra = {}) => { const id = extra.id || `entry-${kind}-${++n}`; return post(base + '/entries', { id, kind, data, ...extra }, token).then(r => ({ ...r, id })); };
+    const ago = h => new Date(Date.now() - h * 3600000).toISOString();
+    const see = async (token = C.token) => { const r = await get(base, token); assert.equal(r.status, 200, r.error); return r; };
+    const row = async (id, token) => (await see(token)).entries.find(e => e.id === id);
+
+    await t.test('an empty boat has nothing wrong with it', async () => {
+      const { boat, entries } = await see();
+      assert.deepEqual([boat.attention, boat.stopped, boat.lastFuel, boat.hours, boat.service, boat.status, entries], [[], null, null, null, null, 'free', []]);
+    });
+    await t.test('owner list has only their boats', async () => {
+      assert.deepEqual((await get('/api/fleet', C.token)).boats.map(b => b.id), [C.boatId]);
+      for(const token of [undefined, C.manager, C.staff, admin]) assert.equal((await get('/api/fleet', token)).status, 401);
+    });
+    await t.test('fuel and hours, with a check when they look wrong', async () => {
+      await call('PUT', base + '/details', { token: C.token, body: { engines: 1, every: 250, serviceAt: 2500, registration: 'P-1' } });
+      assert.equal((await add(C.staff, 'fuel', { litres: 600, total: 9960, hours: [2430] }, { at: ago(48) })).ok, true);
+      const odd = await add(C.staff, 'fuel', { litres: 600, total: 99600 });
+      assert.deepEqual([odd.status, odd.ok, odd.check], [200, false, 'price']);
+      assert.equal((await see()).entries.length, 1);
+      const low = await add(C.staff, 'hours', { hours: [2400] });
+      assert.deepEqual([low.check, low.last], ['lower', [2430]]);
+      assert.equal((await add(C.staff, 'hours', { hours: [2600] })).check, 'high');
+      const kept = await add(C.staff, 'hours', { hours: [2400] }, { confirm: true });
+      assert.equal((await row(kept.id)).data.check, 'lower');
+      assert.equal((await call('DELETE', `${base}/entries/${kept.id}`, { token: C.staff })).status, 200);
+      assert.equal((await add(C.manager, 'hours', { hours: [2436] })).ok, true);
+      const { boat } = await see();
+      assert.deepEqual([boat.hours, boat.service.left, boat.lastFuel.litres], [[2436], 64, 600]);
+      assert.equal((await add(C.staff, 'fuel', { litres: 0, total: 5 })).status, 400);
+    });
+    await t.test('the same entry sent twice, even at once, is saved once', async () => {
+      const send = () => add(C.staff, 'fuel', { litres: 100, total: 1660 }, { id: 'sent-twice-1' });
+      for(const r of await Promise.all([send(), send(), send()])) assert.equal(r.ok, true);
+      assert.equal((await see()).entries.filter(e => e.id === 'sent-twice-1').length, 1);
+      const theirs = await post(`/api/fleet/${D.boatId}/entries`, { id: 'sent-twice-1', kind: 'fuel', data: { litres: 1, total: 1 } }, D.token);
+      assert.equal(theirs.status, 409);
+      assert.equal((await call('PUT', `/api/fleet/${D.boatId}/entries/sent-twice-1`, { token: D.token, body: { data: { litres: 1, total: 1 }, version: 1 } })).status, 404);
+    });
+    await t.test('two people saving at once both keep theirs', async () => {
+      const before = (await see()).entries.length;
+      await Promise.all(Array.from({ length: 8 }, (_, i) => add([C.staff, C.manager, C.token][i % 3], 'fault', { what: 'Fault ' + i })));
+      assert.equal((await see()).entries.length, before + 8);
+      const one = (await see()).entries.find(e => e.data.what === 'Fault 0');
+      const change = what => call('PUT', `${base}/entries/${one.id}`, { token: C.token, body: { data: { what }, version: one.version } });
+      assert.deepEqual((await Promise.all([change('a'), change('b')])).map(r => r.status).sort(), [200, 409]);
+      for(const e of (await see()).entries) if(e.kind === 'fault') await call('DELETE', `${base}/entries/${e.id}`, { token: C.token });
+    });
+    await t.test('staff see and change only what they should', async () => {
+      await add(C.token, 'fuel', { litres: 50, total: 830 });
+      const mine = await see(C.staff);
+      assert.ok(mine.entries.length && mine.entries.every(e => e.by === 'Ali' && e.mine));
+      assert.deepEqual(Object.keys(mine.boat).sort(), ['details', 'hours', 'id', 'name', 'stopped']);
+      assert.deepEqual(mine.boat.details, { engines: 1 });
+      for(const kind of ['repair', 'paper']) assert.equal((await add(C.staff, kind, { what: 'x', type: 'radio', ends: '2027-01-01' })).status, 403);
+      const owners = (await see()).entries.find(e => e.by === 'Owner');
+      const edit = (id, token, data) => call('PUT', `${base}/entries/${id}`, { token, body: { data, version: 1, confirm: true } });
+      assert.equal((await edit(owners.id, C.staff, { litres: 1, total: 1 })).status, 403);
+      const own = await add(C.staff, 'fuel', { litres: 60, total: 996 });
+      assert.equal((await edit(own.id, C.staff, { litres: 61, total: 1012 })).status, 200);
+      await q("UPDATE fleet_entries SET created_at = now() - interval '25 hours' WHERE id = $1", [own.id]);
+      assert.equal((await edit(own.id, C.staff, { litres: 62, total: 1012 })).status, 403);
+      assert.equal((await call('DELETE', `${base}/entries/${own.id}`, { token: C.staff })).status, 403);
+    });
+    await t.test('a stopped boat cannot leave until it is cleared', async () => {
+      const leave = async (token, over) => { const now = await get(C.data + 'trips', C.token); return put(C.data + 'trips', [trip(over)], token, now.version); };
+      assert.equal((await leave(C.token, {})).status, 200);
+      const fault = await add(C.staff, 'fault', { what: 'Steering cable is loose', stops: true });
+      for(const token of [C.token, C.manager]){
+        const r = await leave(token, { departed: true });
+        assert.deepEqual([r.status, r.stopped], [423, 'Steering cable is loose']);
+      }
+      assert.equal((await leave(C.token, { loadingTime: '10:00' })).status, 200);
+      // The person who reported it can't take it back, only add to it.
+      assert.equal((await call('DELETE', `${base}/entries/${fault.id}`, { token: C.staff })).status, 403);
+      assert.equal((await call('PUT', `${base}/entries/${fault.id}`, { token: C.staff, body: { data: { what: 'x', stops: false }, version: 1 } })).status, 403);
+      assert.equal((await see(C.staff)).boat.stopped, 'Steering cable is loose');
+      const seen = (await see()).boat;
+      assert.deepEqual([seen.stopped, seen.attention[0].code], ['Steering cable is loose', 'stopped']);
+      // The repair finishes the fault too.
+      const repair = await add(C.manager, 'repair', { what: 'New cable', cost: 3200, stops: true, faultId: fault.id });
+      assert.equal((await post(`${base}/entries/${repair.id}/close`, {}, C.manager)).status, 200);
+      assert.equal((await see()).boat.stopped, null);
+      assert.equal((await leave(C.manager, { departed: true })).status, 200);
+      // At sea: a new fault doesn't stop this trip, only the next one.
+      await add(C.staff, 'fault', { what: 'Pump', stops: true });
+      assert.equal((await leave(C.token, { departed: true, arrivedIsland: 'Hulhumale' })).status, 200);
+      const now = await get(C.data + 'trips', C.token);
+      assert.equal((await put(C.data + 'trips', [trip({ departed: true, finished: true }), trip({ id: 't2', departed: true })], C.token, now.version)).status, 423);
+      const pump = (await see()).entries.find(e => e.data.what === 'Pump');
+      assert.equal((await post(`${base}/entries/${pump.id}/close`, {}, C.token)).status, 200);
+    });
+    await t.test('finishing a service moves the count once', async () => {
+      const s = await add(C.token, 'repair', { what: '250 hour service', service: true });
+      await Promise.all([1, 2, 3].map(() => post(`${base}/entries/${s.id}/close`, {}, C.token)));
+      assert.deepEqual((await see()).boat.service, { at: 2686, on: null, left: 250, days: null });
+      await add(C.token, 'hours', { hours: [10], replaced: true });
+      assert.equal((await see()).boat.service.left, 250);
+    });
+    await t.test('papers: photo is stored scrambled and only for owner and manager', async () => {
+      const photo = 'data:image/jpeg;base64,/9j/4AAQ';
+      const p = await add(C.token, 'paper', { type: 'insurance', ends: '2020-01-01' }, { photo });
+      const e = await row(p.id);
+      assert.deepEqual([e.hasPhoto, e.photo], [true, undefined]);
+      assert.match((await q('SELECT photo FROM fleet_entries WHERE id = $1', [p.id]))[0].photo, /^enc:/);
+      const at = `${base}/entries/${p.id}/photo`;
+      assert.equal((await get(at, C.manager)).photo, photo);
+      for(const [token, status] of [[undefined, 401], [C.staff, 403], [D.token, 403]]) assert.equal((await get(at, token)).status, status);
+      assert.equal((await get(`/api/fleet/${D.boatId}/entries/${p.id}/photo`, D.token)).status, 404);
+      assert.equal((await call('PUT', `${base}/entries/${p.id}`, { token: C.token, body: { data: { type: 'insurance', ends: '2020-01-02' }, version: 1 } })).status, 200);
+      assert.equal((await get(at, C.token)).photo, photo);
+      for(const bad of ['data:text/html;base64,AAAA', 'data:image/jpeg;base64,"><script>', 5]) assert.equal((await add(C.token, 'paper', { type: 'radio', ends: '2027-01-01' }, { photo: bad })).status, 400);
+      assert.equal((await see()).boat.attention[0].code, 'paper_ended');
+      assert.ok(!(await see(C.staff)).entries.some(x => x.kind === 'paper'));
+    });
+    await t.test('entries go when the boat is deleted', async () => {
+      assert.equal((await call('DELETE', '/api/boats/' + C.boatId, { token: C.token, body: { passkey: C.passkey } })).status, 200);
+      assert.equal((await q('SELECT count(*)::int AS n FROM fleet_entries WHERE boat_id = $1', [C.boatId]))[0].n, 0);
+    });
   });
   await t.test('admin addresses need the admin session', async () => {
     const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');

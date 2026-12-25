@@ -1,6 +1,6 @@
 # Step 2: Fleet
 
-Status: waiting for the owner's approval.
+Status: approved by the owner on 25 December 2026.
 Part of `2026-12-25-fleet-booking-staff-cargo-design.md`.
 Screens: "Step 2: Fleet" row in the "SeaFare joined app design" canvas.
 

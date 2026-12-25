@@ -322,3 +322,4 @@ CREATE TABLE IF NOT EXISTS external_swipe_references (
 -- (see ensureSchema in auth.js): organizations.owner_type, boats.kind,
 -- app_data.save_id, and
 -- the tables sessions, sign_in_attempts and speedboat_interest.
+-- Fleet adds boats.fleet and the table fleet_entries (see fleet-api.js).

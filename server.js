@@ -34,6 +34,8 @@ const access = require('./access');
 const sql = neon(process.env.DATABASE_URL);
 const auth = require('./auth')(sql);
 const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
+const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField });
+const { departing } = require('./fleet-rules');
 const app = express();
 app.set('trust proxy', 1); // one proxy (the host's) sits in front of this server
 
@@ -254,6 +256,17 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), asyn
     if (key === 'rates' && role !== 'owner') {
       const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'rates'`;
       storedValue = access.mergeRates(currentRows.length ? currentRows[0].value : null, storedValue);
+    }
+    if (key === 'trips' && storedValue.some(x => x && x.departed)) {
+      // A boat with a "should not sail" fault or in repair can't leave,
+      // whichever phone asks. A trip already at sea carries on.
+      const stop = await fleet.stoppedBy(boatId);
+      if (stop) {
+        const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'trips'`;
+        if (departing(currentRows.length ? currentRows[0].value : null, storedValue)) {
+          return res.status(423).json({ ok: false, stopped: stop.what, error: 'This boat can\u2019t sail.' });
+        }
+      }
     }
     if (key === 'shipments') {
       storedValue = storedValue.map(s => (s && s.photo) ? { ...s, photo: encryptField(s.photo, boatId) } : s);
@@ -3005,7 +3018,8 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-auth.ensureSchema().then(
+fleet.addRoutes(app);
+auth.ensureSchema().then(fleet.ensureSchema).then(
   () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );
