@@ -266,7 +266,7 @@ async function switchBoat(boatId){
 async function openFleetBoat(boatId, view, tripId){
   if(!(await switchBoat(boatId))) return;
   if(['booking', 'trip'].includes(view) && tripId) booking.show('trip', tripId);
-  if(view === 'booking' || view === 'cargo'){ location.hash = view === 'cargo' ? 'shipments' : view; return; }
+  if(view === 'booking' || view === 'cargo'){ location.hash = view === 'cargo' ? 'dashboard' : view; return; }
   if(view === 'settings'){ settingsBoat = boatId; settingsFromFleet = true; state.settingsTab = 'boat'; location.hash = 'settings'; return; }
   if(view === 'leave'){ staff.show('leave'); staff.stale(); cameFromSettings = false; location.hash = 'people'; return; }
   if(view === 'staff'){ state.settingsTab = 'staff'; location.hash = 'settings'; return; }

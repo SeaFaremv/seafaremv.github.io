@@ -1483,7 +1483,7 @@ function getRoleTabs(){
   const tab = (id, label, icon) => ({ id, label: t(label), icon }), hide = (...ids) => ids.map(id => ({ id, hidden: true }));
   const speed = window.isSpeedboat?.(), both = window.ownsBoth?.();
   const fleetTab = first => tab('fleet', first, speed ? 'speed' : 'fleet'), more = tab('settings', 'More', 'more'), book = tab('booking', 'Speedboat booking', 'seat'), cargo = [tab('dashboard', 'Trip', 'trip'), tab('shipments', 'Cargo', 'cargo')];
-  const lead = first => both ? [fleetTab(first), book, { ...cargo[1], label: t('Supply boat') }, more, ...hide('dashboard', 'people', 'work', 'money', 'invoices', 'track')]
+  const lead = first => both ? [fleetTab(first), book, { ...cargo[0], label: t('Supply boat'), icon: 'cargo' }, more, ...hide('shipments', 'people', 'work', 'money', 'invoices', 'track')]
     : speed ? [fleetTab(first), book, tab('people', 'Staff', 'people'), more, ...hide('work', 'money')]
     : [fleetTab(first), ...cargo, more, ...hide('people', 'work', 'money', 'invoices', 'track')];
   const customer = [{id:'start',hidden:true},{id:'checkin',label:t('Send cargo'),icon:'cargo'},{id:'track',label:t('Find my cargo'),icon:'search'}];
@@ -1493,8 +1493,9 @@ function getRoleTabs(){
     sender: customer, receiver: customer,
   };
 }
-const DEFAULT_TAB = { owner:'dashboard', manager:'dashboard', staff:'dashboard', sender:'start', receiver:'track' };
-function defaultTab(role){ return INTERNAL_ROLES.includes(role) && window.isSpeedboat?.() ? 'booking' : DEFAULT_TAB[role]; }
+// Owner and managers start with the fleet, everybody else with their trip.
+const DEFAULT_TAB = { owner:'fleet', manager:'fleet', staff:'dashboard', sender:'start', receiver:'track' };
+function defaultTab(role){ return role === 'staff' && window.isSpeedboat?.() ? 'booking' : role !== 'staff' && INTERNAL_ROLES.includes(role) && !window.fleetHome ? 'dashboard' : DEFAULT_TAB[role]; }
 const INTERNAL_ROLES = ['owner','manager','staff'];
 
 // Glass theme + font size are device-level (not per-boat), so they're
@@ -1800,7 +1801,7 @@ function renderTabs(){
   el.style.display = state.tab === 'start' ? 'none' : 'flex';
   const waitingStaff = (state.settings.pendingStaff || []).length;
   // Invoices is reached from More, so More stays lit while it's open.
-  const current = (state.tab === 'people' && window.staffFromSettings?.()) || (state.tab === 'fleet' && window.fleetFromSettings?.()) || (state.tab === 'booking' && window.setupFromSettings?.()) ? 'settings' : all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'dashboard' ? 'shipments' : 'settings';
+  const current = (state.tab === 'people' && window.staffFromSettings?.()) || (state.tab === 'fleet' && window.fleetFromSettings?.()) || (state.tab === 'booking' && window.setupFromSettings?.()) ? 'settings' : all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'shipments' ? 'dashboard' : 'settings';
   el.innerHTML = all.filter(x => !x.hidden).map(x => `<button type="button" class="${x.id === current ? 'active' : ''}"${x.id === current ? ' aria-current="page"' : ''} data-tab="${escapeHtml(x.id)}">${uiIcon(x.icon)}<span>${x.label}</span>${x.id === 'settings' && waitingStaff ? `<span class="badge">${waitingStaff}</span>` : ''}</button>`).join('');
   el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.tab;
@@ -1809,7 +1810,7 @@ function renderTabs(){
     window.leaveBoatSettings?.(); window.closePlan?.();
     if(id === 'fleet') window.fleetHome?.();
     window.areaOf?.(id)?.show('');
-    if(id === 'shipments' && window.isSpeedboat?.()){ openACargoBoat(); return; }
+    if(id === 'dashboard' && window.isSpeedboat?.()){ openACargoBoat(); return; }
     if(id === state.tab){ render(); document.getElementById('panel').scrollTop = 0; return; }
     location.hash = state.entryMode === 'customer' ? customerHash(id) : id;
   }));

@@ -62,7 +62,6 @@ function adHome(d){
     !h.phones && ['Notifications on phones', 'Off'], !h.encrypted && ['Encryption', 'Off: APP_DATA_ENCRYPTION_KEY is missing in Render'],
   ].filter(Boolean);
   return `<h2>Home</h2>${adLines()}
-    ${sfList([sfLine('Notifications', d.unread ? countOf(d.unread, '1 new', '{n} new') : 'Nothing new', '', arGo('notes'))])}
     ${sfGroup('Waiting for you')}${sfList(todo) || sfEmpty('Nothing is waiting for you.')}
     ${sfGroup('Today')}${sfList([sfLine(countOf(tr.all, '1 trip', '{n} trips'), tr.all ? `${tr.open} not left yet, ${tr.sea} on the way, ${tr.done} arrived` : 'No boat has a trip today', '', arGo('trips')),
       tr.hidden ? sfLine(countOf(tr.hidden, 'Customers can\u2019t see 1 trip', 'Customers can\u2019t see {n} trips'), 'Tap to see why', '', arGo('trips')) : ''].filter(Boolean))}
@@ -235,7 +234,7 @@ function adPeople(d, q){
 }
 function adMore(){
   const rows = list => `<div class="sf-list">${list.filter(Boolean).map(([icon, words, attr]) => moreRow(icon, words, attr)).join('')}</div>`;
-  return `<h2>More</h2>${rows([['people', 'People', arGo('people')], ['report', 'How the app is used', arGo('usage')], ['bell', 'Notifications', arGo('notes')], ['share', 'Send a message to users', arDo('write')], ['phone', 'Blocked numbers', arGo('blocked')],
+  return `<h2>More</h2>${rows([['people', 'People', arGo('people')], ['report', 'How the app is used', arGo('usage')], ['share', 'Send a message to users', arDo('write')], ['phone', 'Blocked numbers', arGo('blocked')],
     ['check', 'Boats to approve', arGo('requests')], PRO_ON && ['star', 'Asked for Pro', arGo('proRequests')], PRO_ON && ['money', 'Paid for Pro', arGo('payments')], ['text', 'What was done here', arGo('log')], ['gear', 'Settings', arGo('settings')]])}
     <div class="sf-list" style="margin-top:22px;">${moreRow('out', 'Log out', arDo('logout'), '', 'danger')}</div>`;
 }
@@ -400,10 +399,12 @@ adminArea.draw = () => { // the tabs, and what a page needs beside its buttons
   }
   root.querySelectorAll('[data-tell]').forEach(x => x.addEventListener('change', () => adDo('POST', '/api/admin/settings/notifications', 'Saved', Object.fromEntries(AD_TELL.map(([k]) => [k, root.querySelector(`[data-tell="${k}"]`)?.checked ?? adminArea.get('/api/admin/settings').settings[k]])))));
 };
+const adminUnread = () => (state.adminNotifications || []).filter(x => !x.read).length;
 function drawAdminTabs(){
-  const el = document.getElementById('tabs'), view = adminArea.view, under = view === 'company' ? ADMIN_UNDER[adminLook.from] ?? adminLook.from : ADMIN_UNDER[view] ?? view, n = (state.adminNotifications || []).filter(x => !x.read).length;
+  drawBell();
+  const el = document.getElementById('tabs'), view = adminArea.view, under = view === 'company' ? ADMIN_UNDER[adminLook.from] ?? adminLook.from : ADMIN_UNDER[view] ?? view;
   el.style.display = 'flex';
-  el.innerHTML = ADMIN_TABS.map(([id, icon, words]) => `<button type="button" class="${id === under ? 'active' : ''}"${id === under ? ' aria-current="page"' : ''} data-admin-tab="${id}">${uiIcon(icon)}<span>${words}</span>${!id && n ? `<span class="badge">${n > 9 ? '9+' : n}</span>` : ''}</button>`).join('');
+  el.innerHTML = ADMIN_TABS.map(([id, icon, words]) => `<button type="button" class="${id === under ? 'active' : ''}"${id === under ? ' aria-current="page"' : ''} data-admin-tab="${id}">${uiIcon(icon)}<span>${words}</span></button>`).join('');
   el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => { adminArea.stale(); adminArea.go(b.dataset.adminTab); }));
 }
 // The signed-in page: the same tabs and page as the rest of the app.

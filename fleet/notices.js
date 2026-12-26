@@ -107,10 +107,11 @@ function phoneReason(){
 function drawBell(){
   const bell = document.getElementById('header-bell');
   if(!bell) return;
-  const on = !!readerToken() && !(state.entryMode === 'org' && !state.orgAuthed);
+  const admin = typeof adminArea !== 'undefined' && adminArea.isOpen(); // the Super Admin's own list
+  const on = admin || !!readerToken() && !(state.entryMode === 'org' && !state.orgAuthed);
   bell.hidden = !on;
   if(!on) return;
-  const n = notices.unseen > 9 ? '9+' : notices.unseen || '';
+  const all = admin ? adminUnread() : notices.unseen, n = all > 9 ? '9+' : all || '';
   bell.innerHTML = `${uiIcon('bell')}${n ? `<span class="badge">${n}</span>` : ''}`;
   bell.setAttribute('aria-label', n ? tf('Notifications, {n} new', { n }) : t('Notifications'));
 }
@@ -148,6 +149,7 @@ function closeNotices(){
   if(o){ o.remove(); unlockBodyScroll(); }
 }
 function openNotices(){
+  if(typeof adminArea !== 'undefined' && adminArea.isOpen()){ adminArea.stale(); adminArea.go('notes'); return; }
   closeNotices();
   const overlay = document.createElement('div');
   overlay.id = 'notices-overlay';
