@@ -152,7 +152,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
       const has = (rows, id) => rows.some(r => r.boat_id === id), doc = id => docs.find(d => d.boat_id === id) || {};
       res.json({
         ok:true, closed: !!o.setup_done_at, routes: routes.n, boardMins: o.board_mins,
-        people: staff.filter(p => !p.leftAt).map(p => ({ name: p.name, boatId: p.boatId, job: p.loginRole === 'manager' ? 'manager' : p.job })),
+        people: staff.filter(p => !p.leftAt).map(p => ({ id: p.id, name: p.name, boatId: p.boatId, job: p.loginRole === 'manager' ? 'manager' : p.job, signIn: !!p.loginKey })),
         // Boats without an account of their own use the company's.
         company: { named: !!o.company_named, number: !!o.contact_number, bank: !!o.bank_account_number || (boats.length > 0 && boats.every(b => doc(b.id).bank)) },
         boats: boats.map(b => ({

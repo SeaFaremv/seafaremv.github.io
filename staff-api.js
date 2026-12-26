@@ -10,7 +10,7 @@ const access = require('./access');
 const rules = require('./staff-rules');
 const { maldivesDay, day: dateOf } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, createNames } = require('./api-tools');
-const { elsewhereAt } = require('./crew-elsewhere');
+const { elsewhereAt, leavesAt } = require('./crew-elsewhere');
 
 module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat, notices, forgetPhones }){
   const { requireBoat } = auth;
@@ -38,6 +38,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     await sql`ALTER TABLE staff_people ADD COLUMN IF NOT EXISTS waiting JSONB`;
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS staff_rules JSONB`;
     await sql`CREATE INDEX IF NOT EXISTS staff_people_organization_idx ON staff_people (organization_id)`;
+    await sql`ALTER TABLE staff_people ADD COLUMN IF NOT EXISTS boats_before JSONB`;
     await sql`CREATE UNIQUE INDEX IF NOT EXISTS staff_people_login_idx ON staff_people (login_boat, login_role, login_key)`;
     await sql`
       CREATE TABLE IF NOT EXISTS staff_days (
@@ -97,7 +98,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       .filter(u => access.userKey(u)).map(u => ({ boatId: r.boat_id, role, key: access.userKey(u), name: u.name || u.username || 'Staff', mobile: u.mobile || '' }))));
   }
   const worksFrom = p => rules.worksFrom(p, maldivesDay(new Date(p.createdAt).getTime()));
-  const toPerson = p => ({ id: p.id, createdAt: p.created_at, organizationId: p.organization_id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, allow: p.allow, waiting: p.waiting, leftAt: p.left_at });
+  const toPerson = p => ({ id: p.id, createdAt: p.created_at, organizationId: p.organization_id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, allow: p.allow, waiting: p.waiting, before: p.boats_before || [], leftAt: p.left_at });
   // The staff list, after adding anyone who has a sign-in but isn't on it.
   async function everyone(organizationId){
     const list = await signIns(organizationId);
@@ -608,9 +609,10 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       sql`SELECT * FROM staff_pay WHERE person_id = ANY(${ids}::text[]) AND month = ${m}`,
       tripsDone(organizationId, m),
     ]), spans = await elsewhere(organizationId, all, from);
-    // Trips of their boat, without those they were taken off or that went while
+    const boatThen = (p, t) => { const b = p.before.find(x => leavesAt(t) < x.until); return b ? b.boatId : p.boatId; };
+    // Trips of the boat they were on then, without those they were taken off or that went while
     // they were with another boat, and those on another boat.
-    const tripsOf = p => done.filter(t => t.crew && t.crew.add.includes(p.id) || (t.boat_id === p.boatId && !(t.crew && t.crew.off.includes(p.id)) && !(CREW.includes(p.job) && elsewhereAt(spans.get(p.id), t)))).length;
+    const tripsOf = p => done.filter(t => t.crew && t.crew.add.includes(p.id) || (t.boat_id === boatThen(p, t) && !(t.crew && t.crew.off.includes(p.id)) && !(CREW.includes(p.job) && elsewhereAt(spans.get(p.id), t)))).length;
     return all.filter(p => !p.leftAt || saved.some(x => x.person_id === p.id)).map(p => {
       const kept = saved.find(x => x.person_id === p.id), paid = kept && kept.paid_at;
       const count = rules.countMonth(m, days.filter(d => d.person_id === p.id), leave.filter(l => l.person_id === p.id).map(showLeave));

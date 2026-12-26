@@ -587,3 +587,4 @@ CREATE TABLE IF NOT EXISTS delivered_packages (
   day      TEXT NOT NULL,
   PRIMARY KEY (boat_id, id)
 );
+ALTER TABLE staff_people ADD COLUMN IF NOT EXISTS boats_before JSONB; -- the boats somebody was on earlier, and until when

@@ -188,8 +188,15 @@ module.exports = function createTripCrew({ sql, elsewhere, onTrip, standInFor, n
     if(from) await swap(from, q, p);
   }
   // Somebody left this boat: also off its trips they were put on one by one.
-  // On no boat at all (`to` null) they have no trips.
+  // On no boat at all (`to` null) they have no trips. Put on this boat again
+  // later they are on all of its trips, also one they were taken off before,
+  // but for one where somebody else stands in by then.
+  // Which boat they were on until now is kept, for the trips they are paid for.
   async function leftBoat(organizationId, person, from, to){
+    await sql`UPDATE staff_people SET boats_before = COALESCE(boats_before, '[]'::jsonb) || jsonb_build_object('boatId', ${from}::text, 'until', ${Date.now()}::bigint) WHERE id = ${person}`;
+    await sql`UPDATE speed_trips SET crew = jsonb_set(crew, '{off}', (crew->'off') - ${person}::text) WHERE boat_id = ${from}::text AND status = 'open' AND jsonb_exists(crew->'off', ${person}) AND crew->'add' = '[]'::jsonb`;
+    await sql`UPDATE cargo_crews c SET crew = jsonb_set(c.crew, '{off}', (c.crew->'off') - ${person}::text) FROM sailings t
+      WHERE c.boat_id = ${from}::text AND t.boat_id = c.boat_id AND t.id = c.trip_id AND t.status = 'open' AND jsonb_exists(c.crew->'off', ${person}) AND c.crew->'add' = '[]'::jsonb`;
     await sql`
       UPDATE speed_trips SET crew = jsonb_set(crew, '{add}', (crew->'add') - ${person}::text)
       WHERE organization_id = ${organizationId} AND status IN ('open', 'sea') AND jsonb_exists(crew->'add', ${person}) AND (boat_id = ${from}::text OR ${to}::text IS NULL)`;

@@ -1500,6 +1500,39 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.deepEqual([await sails(G.boatId, 'gap-trip'), await sails('gap-two', 'gap-other')], [['gap-captain-1', 'gap-sailor-1'], []]);
   });
 
+  await t.test('staff follow the boat they are put on, and one trip elsewhere before that', async () => {
+    const G = await signUp(), T0 = Date.now() + 5 * 3600000, day = n => new Date(T0 + n * 864e5).toISOString().slice(0, 10), org = (await q('SELECT organization_id AS id FROM boats WHERE id = $1', [G.boatId]))[0].id, A = G.boatId, B = 'follow-b', C = 'follow-c', id = 'follow-sailor';
+    for(const [x, name] of [[B, 'Follow B'], [C, 'Follow C']]) await q("INSERT INTO boats (id,organization_id,name,is_primary) VALUES ($1,$2,$3,false)", [x, org, name]);
+    assert.equal((await post(`/api/staff/${A}/people`, { id, name: 'Sam', job: 'crew', boatId: A }, G.token)).status, 200);
+    const way = (tripId, n, from, to, more) => trip({ id: tripId, active: false, date: day(n), departureTime: '08:00', origin: from, destinations: [to], ...more });
+    const save = async (boat, list) => { const x = await get(`/api/data/${boat}/trips`, G.token); assert.equal((await put(`/api/data/${boat}/trips`, list, G.token, x.version)).status, 200); };
+    await save(A, [way('fa1', 1, 'Male', 'Feridhoo'), way('fa2', 6, 'Male', 'Feridhoo')]);
+    await save(B, [way('fb1', 1, 'Male', 'Maalhos (Baa)'), way('fb2', 3, 'Male', 'Maalhos (Baa)'), way('fb3', 6, 'Male', 'Maalhos (Baa)')]);
+    await save(C, [way('fc1', 3, 'Male', 'Himandhoo'), way('fc2', 4, 'Himandhoo', 'Male')]);
+    const on = async () => { const out = []; for(const boat of [A, B, C]) for(const x of (await get('/api/cargo/' + boat, G.token)).trips) if(x.people.some(p => p.id === id)) out.push(x.id); return out.sort(); };
+    const crewOf = (boat, tripId, body) => call('PUT', `/api/cargo/${boat}/trips/${tripId}/crew`, { token: G.token, body });
+    const move = async (from, to) => assert.equal((await call('PUT', `/api/staff/${A}/people/${id}/boat`, { token: G.token, body: { from, boatId: to } })).status, 200);
+    assert.deepEqual(await on(), ['fa1', 'fa2']);
+    // To another boat: all of its trips, and none of the old boat's.
+    await move(A, B); assert.deepEqual(await on(), ['fb1', 'fb2', 'fb3']);
+    // One trip with a third boat, and back with it: then the own boat again.
+    assert.equal((await crewOf(C, 'fc1', { in: id, back: 'fc2' })).status, 200); assert.deepEqual(await on(), ['fb1', 'fb3', 'fc1', 'fc2']);
+    // Moved in the meantime: that one trip stays, then the new boat's.
+    await move(B, A); assert.deepEqual(await on(), ['fa1', 'fa2', 'fc1', 'fc2']);
+    for(const x of ['fc1', 'fc2']) assert.equal((await crewOf(C, x, { out: id })).status, 200);
+    // Taken off one trip, then to another boat and back: on all trips again.
+    assert.equal((await crewOf(A, 'fa1', { out: id })).status, 200); assert.deepEqual(await on(), ['fa2']);
+    await move(A, B); await move(B, A); assert.deepEqual(await on(), ['fa1', 'fa2']);
+    // Paid by the trip: the ones made with the boat they were on then.
+    assert.equal((await call('PUT', `/api/staff/${A}/people/${id}/pay`, { token: G.token, body: { type: 'trip', rate: 100, local: true } })).status, 200);
+    const old = (n, tripId) => way(tripId, -1, 'Male', 'Feridhoo', { departed: true, finished: true, departureTime: n });
+    await save(A, [old('00:00', 'fd1'), old('00:01', 'fd2')]);
+    const trips = async () => (await get(`/api/staff/${A}/pay/${day(-1).slice(0, 7)}`, G.token)).people.find(p => p.id === id).extra.trips;
+    assert.equal(await trips(), 2);
+    await move(A, B); assert.equal(await trips(), 2);
+    await move(B, null); assert.equal(await trips(), 2);
+  });
+
   await t.test('weekly trips of a cargo boat', async t => {
     const C = await crew(await signUp()), base = `/api/cargo/${C.boatId}`, today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10), day = n => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10), dow = n => new Date(day(n)).getUTCDay();
     const see = async (token = C.token) => { const r = await get(base, token); assert.equal(r.status, 200, r.error); return r; }, docs = async (token = C.token) => (await get(C.data + 'trips', token)).value || [];

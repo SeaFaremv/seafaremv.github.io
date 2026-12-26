@@ -370,3 +370,6 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 #panel .setup-step{ margin:22px 0 0; }
 #panel .setup-step > h3{ margin:0 0 10px;font-size:calc(16.5px * var(--en-scale));font-weight:500; }
 .setup-boat .fl-list{ margin:14px -15px -15px;border:0;border-top:1px solid var(--line);border-radius:0 0 18px 18px;box-shadow:none;background:none; }
+/* Which boat goes, on a trip card in Speedboat booking. */
+.fl-top .trip-boat{ display:flex; align-items:center; gap:6px; color:var(--ink); overflow-wrap:anywhere; }
+.trip-boat svg{ width:18px; height:18px; flex:none; }
