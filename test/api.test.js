@@ -118,7 +118,6 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['POST', '/api/google/sheets/create', { boatId: id }, [O, M]],
     ['POST', '/api/google/sheets/finalize', { boatId: id, sheetId: 'x' }, [O, M]],
     ['POST', '/api/google/sheets/sync-row', { boatId: id, sheetId: 'x', shipment: { id: 'x' } }, [O, M, S]],
-    ['POST', '/api/pro-requests', { boatId: id }, [O]],
     ['GET', `/api/fleet/${id}`, undefined, [O, M, S]],
     ['POST', `/api/fleet/${id}/entries`, { id: 'role-test-1', kind: 'fault', data: { what: 'x' } }, [O, M, S]],
     ['PUT', `/api/fleet/${id}/details`, {}, [O]],
@@ -619,7 +618,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(at + 'code', { mobile: '7803399', boatId: E.boatId, code: texts().pop().code, pin: '715246' })).status, 200);
       assert.deepEqual((await users(E.boatId)).map(u => [u.id, u.name, u.phone]), [['old1', 'Old', true]]);
     });
-    await t.test('a message that fails can be asked for again; a full plan and a stopped account say no', async () => {
+    await t.test('a message that fails can be asked for again; without Pro nobody is refused, a stopped account is', async () => {
       await add('phone-fail', { name: 'Fail', mobile: '7800000' });
       const f = { mobile: '7800000', boatId: E.boatId };
       assert.deepEqual([(await post(at + 'start', f)).status, (await post(at + 'start', f)).status], [502, 502]);
@@ -629,7 +628,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await q('UPDATE organizations SET is_pro = false, plan_limits_enabled = true WHERE id = $1', [E.organizationId]);
       const g = { mobile: '7805555', boatId: E.boatId };
       await post(at + 'start', g);
-      assert.equal((await post(at + 'code', { ...g, code: texts().pop().code, pin: '715246' })).status, 409);
+      assert.equal((await post(at + 'code', { ...g, code: texts().pop().code, pin: '715246' })).status, 200);
       await q("UPDATE organizations SET status = 'suspended' WHERE id = $1", [E.organizationId]);
       assert.equal((await post(at + 'start', g)).status, 403);
     });
@@ -1699,6 +1698,17 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     for(let i = 0; i < 4; i++){ await again(B1); assert.equal((await start(B1, '752222' + i)).next, 'code'); }
     await again(B1);
     assert.equal((await start(B1, '7522229')).status, 429);
+  });
+  await t.test('the whole app works without Pro', async () => {
+    const F = await signUp();
+    await q('UPDATE organizations SET is_pro = false, plan_limits_enabled = true WHERE id = $1', [F.organizationId]);
+    await setSettings(F, s => { s.staffUsers = [1, 2, 3, 4, 5].map(i => ({ id: 'f' + i, name: 'S' + i, pin: '432' + i })); s.managerUsers = [{ id: 'm1', name: 'M', pin: '5551' }]; s.darkTheme = true; });
+    const more = await post('/api/boat-requests', { requestedBoatName: 'Free second', kind: 'cargo' }, F.token);
+    assert.deepEqual([more.status, more.autoApproved], [200, true]);
+    assert.equal((await get(`/api/data/${more.boatId}/trips`, F.token)).status, 200);
+    assert.equal((await get('/api/public/boats/' + F.boatId)).darkTheme, true);
+    // Nobody can pay for what is free.
+    for(const path of ['/api/pro/payment-link', '/api/pro/redotpay-payment-link', '/api/pro-requests']) assert.equal((await post(path, { boatId: F.boatId }, F.token)).status, 410);
   });
   await t.test('the owner changes everything about the company', async () => {
     const A1 = await signUp(), B1 = await signUp(), put = (body, token = A1.token) => call('PUT', '/api/org/details', { token, body });

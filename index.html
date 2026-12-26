@@ -2518,7 +2518,7 @@ function updateHeaderProBadge(){
   const badge = document.getElementById('pro-badge');
   const cornerBadge = document.getElementById('pro-badge-corner');
   if(!badge || !cornerBadge) return;
-  const show = INTERNAL_ROLES.includes(state.role) && isProAccount();
+  const show = PRO_ON && INTERNAL_ROLES.includes(state.role) && isProAccount();
   badge.style.display = show ? '' : 'none';
   cornerBadge.style.display = show ? '' : 'none';
 }
@@ -5055,7 +5055,11 @@ async function handleGpsUpdate(tripId, pos){
    isProAccount() is expiry-aware on purpose -- once proExpiresAt passes
    with no renewal, Pro features lock again automatically without needing
    an admin to manually revoke anything. */
+// Off for now: everybody has the whole app and Pro isn't mentioned. To sell it
+// again turn this on, and PRO_ON in plans.js on the server with it.
+const PRO_ON = false;
 function isProAccount(){
+  if(!PRO_ON) return true;
   const s = state.settings || {};
   if(!s.isPro) return false;
   if(s.proExpiresAt && new Date(s.proExpiresAt).getTime() <= Date.now()) return false;
@@ -5066,6 +5070,7 @@ function isProAccount(){
 // settings -- used before a specific boat's dispatch app (and therefore
 // state.settings) has been opened, e.g. the "Request Additional Boat" flow.
 function isOrgPro(){
+  if(!PRO_ON) return true;
   const o = state.orgData || {};
   if(!o.isPro) return false;
   if(o.proExpiresAt && new Date(o.proExpiresAt).getTime() <= Date.now()) return false;
@@ -5127,7 +5132,7 @@ let _proActivationAckCheckedThisLoad = false;
 // of firing -- nothing "just changed" from that device's point of view,
 // so popping the animation there would be a false alarm, not a catch-up.
 async function checkProActivationAck(){
-  if(_proActivationAckCheckedThisLoad) return;
+  if(!PRO_ON || _proActivationAckCheckedThisLoad) return;
   _proActivationAckCheckedThisLoad = true;
   const nowPro = isProAccount();
   let pending = false;
@@ -5853,7 +5858,7 @@ function renderUpgradeToProRequestArea(alreadyRequested, which){
 // via isProAccount()'s expiry check, this is just the reminder.
 let _proExpiryWarningShownThisLoad = false;
 function checkProExpiryWarning(){
-  if(_proExpiryWarningShownThisLoad) return;
+  if(!PRO_ON || _proExpiryWarningShownThisLoad) return;
   const s = state.settings || {};
   if(!s.isPro || !s.proExpiresAt) return;
   const daysLeft = proDaysLeft();
@@ -7318,7 +7323,7 @@ function renderStaffManagement(){
     </div>
     ${isManager ? '' : `<div class="sf-list" style="margin-bottom:14px;"><button type="button" class="fl-line" id="all-staff-btn"><div><b>${t('All staff')}</b><small>${t('Days of leave, extra hours')}</small></div>${uiIcon('chev', 'chev')}</button></div>`}
     <div id="staff-list"></div>
-    ${(state.settings.planLimitsEnabled && (state.settings.staffUsers||[]).length >= (state.settings.isPro ? 10 : 2)) ? `
+    ${(PRO_ON && state.settings.planLimitsEnabled && (state.settings.staffUsers||[]).length >= (state.settings.isPro ? 10 : 2)) ? `
       <div class="note" style="margin-bottom:10px;">${state.settings.isPro ? t('You\u2019ve reached the 10-staff limit for this boat on the Pro plan.') : t('You\u2019ve reached the 2-staff limit on the Free plan. Upgrade to Pro for up to 10 per boat.')}</div>
       ${!state.settings.isPro ? `<button class="btn btn-amber" id="staff-section-upgrade-btn" style="width:100%;margin-bottom:10px;">${t('Upgrade to Pro')}</button>` : ''}
     ` : ''}
@@ -7412,7 +7417,7 @@ function renderStaffManagement(){
     function closeManagerInviteModal(){ document.getElementById('add-manager-popup-overlay')?.remove(); unlockBodyScroll(); }
 
     document.getElementById('open-manager-invite-btn')?.addEventListener('click', () => {
-      if(state.settings.planLimitsEnabled && !state.settings.isPro){
+      if(PRO_ON && state.settings.planLimitsEnabled && !state.settings.isPro){
         openProFeatureRequiredPopup(t('Adding a manager is a Pro feature. Upgrade to Pro to give someone manager access.'));
         return;
       }
@@ -8605,7 +8610,7 @@ function renderShipmentsTab(){
   if(state.addCustomerOpen){ renderAddCargo(panel); return; }
   const islands = [...new Set(state.shipments.map(s => s.island).filter(Boolean))].sort();
   if(state.cargoIsland && !islands.includes(state.cargoIsland)) state.cargoIsland = '';
-  const nearFreeCap = state.settings.planLimitsEnabled && !state.settings.isPro && state.shipments.length >= 500;
+  const nearFreeCap = PRO_ON && state.settings.planLimitsEnabled && !state.settings.isPro && state.shipments.length >= 500;
   panel.innerHTML = `
     <div class="page-head"><h2>${t('Cargo')}</h2>${addCargoTrips().length ? `<button type="button" class="btn btn-ghost" data-add-cargo>+ ${t('Add cargo')}</button>` : ''}</div>
     ${nearFreeCap ? `<div class="note" style="margin-bottom:14px;">${t("You've reached the 500-shipment limit on the Free plan. You can keep logging shipments, but upgrading to Pro removes this limit entirely.")}
@@ -9914,10 +9919,10 @@ function openAdminOrgPopup(orgId){
         <div class="view-field"><span class="vf-value">${{ waiting:'Waiting for you', yes:'Allowed', refused:'Not allowed' }[o.sells]}</span>
           ${o.sells !== 'yes' ? '<button class="vf-show" data-admin-sales="yes">Allow</button>' : ''}${o.sells !== 'refused' ? '<button class="vf-show" data-admin-sales="no">Don\u2019t allow</button>' : ''}</div>
       </div>` : ''}
-      <div style="margin-top:12px;">
+      ${PRO_ON ? `<div style="margin-top:12px;">
         <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Pro Subscription</div>
         <div id="admin-org-popup-pro">${renderAdminOrgProBlock(o.id)}</div>
-      </div>
+      </div>` : ''}
 
       <div style="margin-top:12px;">
         <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Authenticator Secret</div>
@@ -10201,7 +10206,7 @@ async function renderAdminSettingsPopupBody(){
     <button class="btn btn-primary" id="as-credentials-save-btn" style="width:100%;margin-top:8px;">Save Credentials</button>
     <div id="as-credentials-status" class="tag-meta" style="margin-top:6px;"></div>
 
-    <div class="tag-label" style="margin:16px 0 6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Bank Accounts (shown to owners in the Pro payment popup)</div>
+    <div class="tag-label" style="margin:16px 0 6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Bank Accounts${PRO_ON ? ' (shown to owners in the Pro payment popup)' : ''}</div>
     <label>BML Account Name</label>
     <input type="text" id="as-bank-name" value="${escapeHtml(settings.bankAccountName || '')}">
     <label style="margin-top:6px;">BML Account Number</label>
@@ -10215,7 +10220,7 @@ async function renderAdminSettingsPopupBody(){
 
     <div class="tag-label" style="margin:16px 0 6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Notify Me About</div>
     ${ADMIN_NOTIFY_TOGGLES.map(t => `
-      <label style="display:flex;align-items:center;gap:8px;font-weight:400;margin-bottom:8px;">
+      <label ${!PRO_ON && /Pro/.test(t.key) ? 'hidden ' : ''}style="display:${!PRO_ON && /Pro/.test(t.key) ? 'none' : 'flex'};align-items:center;gap:8px;font-weight:400;margin-bottom:8px;">
         <input type="checkbox" id="as-notify-${t.key}" ${settings[t.key] ? 'checked' : ''} style="width:auto;">
         ${escapeHtml(t.label)}
       </label>
@@ -10297,8 +10302,8 @@ function renderAdminDashboard(){
           <button class="${state.adminTab==='organizations'?'active':''}" data-admintab="organizations">${t("Owners & Boats")}</button>
           <button class="${state.adminTab==='requests'?'active':''}" data-admintab="requests">${t("Boat Requests")}</button>
           <button class="${state.adminTab==='blocked'?'active':''}" data-admintab="blocked">${t("Blocked Users")}</button>
-          <button class="${state.adminTab==='proRequests'?'active':''}" data-admintab="proRequests">Pro Requests${(state.adminProRequests||[]).length ? ` (${(state.adminProRequests||[]).length})` : ''}</button>
-          <button class="${state.adminTab==='proPayments'?'active':''}" data-admintab="proPayments">Paid via Crypto/Swipe${(state.adminProPayments||[]).length ? ` (${(state.adminProPayments||[]).length})` : ''}</button>
+          ${PRO_ON ? `<button class="${state.adminTab==='proRequests'?'active':''}" data-admintab="proRequests">Pro Requests${(state.adminProRequests||[]).length ? ` (${(state.adminProRequests||[]).length})` : ''}</button>
+          <button class="${state.adminTab==='proPayments'?'active':''}" data-admintab="proPayments">Paid via Crypto/Swipe${(state.adminProPayments||[]).length ? ` (${(state.adminProPayments||[]).length})` : ''}</button>` : ''}
           <button class="${state.adminTab==='notifications'?'active':''}" data-admintab="notifications">Notifications${(state.adminNotifications||[]).filter(n=>!n.read).length ? ` (${(state.adminNotifications||[]).filter(n=>!n.read).length})` : ''}</button>
         </div>
         ${state.adminTab !== 'notifications' ? `
@@ -10372,7 +10377,7 @@ function renderAdminTabBody(){
             <span class="status-pill ${o.status==='suspended'?'status-in_transit':'status-delivered'}">${escapeHtml(o.status)}</span>
           </div>
           ${o.priorDeletion ? `<div class="status-pill" style="background:var(--amber);color:#3a2600;margin-bottom:8px;display:inline-block;">\u26a0 Previously deleted \u2014 tap for details</div>` : ''}
-          ${isCurrentlyPro(o) ? `<div class="status-pill status-delivered" style="margin-bottom:8px;display:inline-block;">Pro until ${escapeHtml(fmtDMY((o.pro_expires_at||'').slice(0,10)))}</div>` : ''}
+          ${PRO_ON && isCurrentlyPro(o) ? `<div class="status-pill status-delivered" style="margin-bottom:8px;display:inline-block;">Pro until ${escapeHtml(fmtDMY((o.pro_expires_at||'').slice(0,10)))}</div>` : ''}
           <div class="tag-label" style="font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;margin-bottom:4px;">Boats (${(o.boats||[]).length})</div>
           ${(o.boats||[]).length ? (o.boats||[]).map(b => `<div class="tag-meta" style="margin-bottom:2px;">\u2022 ${escapeHtml(b.name)}${b.is_primary?' (primary)':''} \u2014 ${escapeHtml(b.status)}</div>`).join('') : '<div class="tag-meta">${t("No boats yet.")}</div>'}
         </button>
@@ -10387,7 +10392,7 @@ function renderAdminTabBody(){
       } else {
         const proOrgs = orgs.filter(isCurrentlyPro);
         const freeOrgs = orgs.filter(o => !isCurrentlyPro(o));
-        body.innerHTML = sectionHtml('Pro', proOrgs) + sectionHtml('Free', freeOrgs);
+        body.innerHTML = PRO_ON ? sectionHtml('Pro', proOrgs) + sectionHtml('Free', freeOrgs) : orgs.map(orgCardHtml).join('');
       }
 
       body.querySelectorAll('[data-open-org]').forEach(btn => btn.addEventListener('click', () => {
@@ -11354,7 +11359,7 @@ function renderBlockedDuePaymentChoice(){
     <div class="note" style="border-color:var(--green);margin-bottom:10px;">${t('Payment confirmed. What would you like to do?')}</div>
     <button class="btn btn-primary" id="blocked-resolve-existing-btn" style="width:100%;margin-bottom:8px;">${t('Continue with my previous account')}</button>
     <button class="btn btn-ghost" id="blocked-resolve-new-btn" style="width:100%;">${t('Start a new account instead')}</button>
-    <p class="sub" style="margin-top:8px;">${t('A new account starts on the free plan, not Pro.')}</p>
+    ${PRO_ON ? `<p class="sub" style="margin-top:8px;">${t('A new account starts on the free plan, not Pro.')}</p>` : ''}
   `;
   document.getElementById('blocked-resolve-existing-btn').addEventListener('click', () => submitBlockedDuePaymentResolve('existing'));
   document.getElementById('blocked-resolve-new-btn').addEventListener('click', () => submitBlockedDuePaymentResolve('new'));
@@ -11676,7 +11681,7 @@ function renderFirstBoat(){
       if(!(res.ok && data.ok) && !(loaded && state.orgBoats.length)){ error.textContent = t(data.error || 'Could not add your boat. Try again.'); button.disabled = false; return; }
       if(!loaded){ state.orgData = null; state.orgBoats = null; }
       if(data.boatId) CURRENT_BOAT_ID = data.boatId;
-      const go = () => { state.showPlanChoice = fresh && loaded; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); };
+      const go = () => { state.showPlanChoice = PRO_ON && fresh && loaded; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); };
       if(!own || !data.boatId){ go(); return; }
       // The boat is there; now its number, on the same page.
       const form = document.getElementById('first-boat-form'), body = document.createElement('div');
@@ -11707,7 +11712,7 @@ function renderOrgDashboard(){
           <h2 style="margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span>${escapeHtml(org.companyName || org.ownerName || '')}</span>
             <span class="tag-meta" style="font-size:calc(13px * var(--en-scale));font-weight:400;">${org.mobile ? telLink(org.mobile) : ''}</span>
-            ${isOrgPro() ? `<span class="status-pill status-delivered" style="font-size:calc(11.5px * var(--en-scale));vertical-align:middle;">PRO</span>` : ''}
+            ${PRO_ON && isOrgPro() ? `<span class="status-pill status-delivered" style="font-size:calc(11.5px * var(--en-scale));vertical-align:middle;">PRO</span>` : ''}
           </h2>
           <button class="btn btn-ghost" id="org-logout-btn">${t("Log out")}</button>
         </div>
@@ -11751,10 +11756,10 @@ function renderOrgDashboard(){
           }).join('')}
           </div>
           ${`
-            <button class="btn ${!isOrgPro() ? 'btn-ghost' : (!state.boatRequestOpen && boats.length >= MAX_BOATS_PER_ORG ? 'btn-ghost' : 'btn-amber')}" id="request-boat-toggle-btn" style="margin-top:10px;${!isOrgPro() || (!state.boatRequestOpen && boats.length >= MAX_BOATS_PER_ORG) ? 'opacity:0.65;' : ''}">${!isOrgPro() ? t('Upgrade to Add Another Boat') : (state.boatRequestOpen ? t('Cancel') : (boats.length >= MAX_BOATS_PER_ORG ? t('Maximum Boats Reached') : '+ Request Additional Boat'))}</button>
+            <button class="btn ${!isOrgPro() ? 'btn-ghost' : (!state.boatRequestOpen && boats.length >= MAX_BOATS_PER_ORG ? 'btn-ghost' : 'btn-amber')}" id="request-boat-toggle-btn" style="margin-top:10px;${!isOrgPro() || (!state.boatRequestOpen && boats.length >= MAX_BOATS_PER_ORG) ? 'opacity:0.65;' : ''}">${!isOrgPro() ? t('Upgrade to Add Another Boat') : (state.boatRequestOpen ? t('Cancel') : (boats.length >= MAX_BOATS_PER_ORG ? t('Maximum Boats Reached') : t('Add a boat')))}</button>
             ${(state.boatRequestOpen && isOrgPro()) ? `
               <div style="margin-top:14px;">
-                <p class="sub">${t("You're on Pro — additional boats are granted instantly, no payment or approval needed.")}</p>
+                ${PRO_ON ? `<p class="sub">${t("You're on Pro — additional boats are granted instantly, no payment or approval needed.")}</p>` : ''}
                 <label for="req-boat-kind">${t('Kind of boat')}</label><select id="req-boat-kind"><option value="speedboat" ${org.ownerType === 'speedboat' ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${org.ownerType === 'speedboat' ? '' : 'selected'}>${t('Cargo boat')}</option></select>
                 <label>${t("New boat name")}</label>
                 <input type="text" id="req-boat-name">
@@ -11775,7 +11780,7 @@ function renderOrgDashboard(){
           <div class="tag-meta">Tracking link: ${renderTruncatableLink('acct-tracking-link', org.trackingLink)}</div>
           <div class="tag-meta">${appIcon('whatsapp')}WhatsApp: ${renderTruncatableLink('acct-whatsapp-link', org.whatsappLink)}</div>
           <div class="tag-meta">${appIcon('viber')}Viber: ${renderTruncatableLink('acct-viber-link', org.viberLink)}</div>
-          ${isOrgPro() ? `<div class="tag-meta">Pro until: ${escapeHtml(fmtDMY((org.proExpiresAt||'').slice(0,10)))}</div>` : ''}
+          ${PRO_ON && isOrgPro() ? `<div class="tag-meta">Pro until: ${escapeHtml(fmtDMY((org.proExpiresAt||'').slice(0,10)))}</div>` : ''}
         </div>
 
         <div class="note">${t("Tap a boat to open it.")}</div>

@@ -6,6 +6,7 @@
 // that is its key. So the database itself refuses to sell a seat twice, even
 // when two phones ask at the same moment.
 const crypto = require('crypto');
+const { PRO_ON } = require('./plans');
 const rules = require('./booking-rules');
 const { maldivesDay, day: dateOf, text, number } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, isLead, createNames, createNeeds, NOT_ALLOWED } = require('./api-tools');
@@ -183,7 +184,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   async function tripRow(id){
     return (await sql`
       SELECT t.*, b.name AS boat_name, b.seats, b.fleet, b.status AS boat_status, b.is_primary, o.sells, o.hold_hours, o.board_mins, o.status AS org_status, o.contact_number,
-             (o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro,
+             (${!PRO_ON}::boolean OR o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro,
              EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
       FROM speed_trips t JOIN boats b ON b.id = t.boat_id JOIN organizations o ON o.id = t.organization_id WHERE t.id = ${id}`)[0];
   }
@@ -707,7 +708,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         SELECT t.*, b.name AS boat_name, b.seats, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
         FROM speed_trips t JOIN boats b ON b.id = t.boat_id JOIN organizations o ON o.id = t.organization_id
         WHERE t.status = 'open' AND t.step = 0 AND t.day >= ${today()} AND (${date}::text IS NULL OR t.day = ${date}) AND o.sells = 'yes' AND o.status = 'active' AND b.status = 'active'
-          AND (b.is_primary OR (o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())))
+          AND (b.is_primary OR (${!PRO_ON}::boolean OR o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())))
           AND (${boatId}::text IS NULL OR t.organization_id = (SELECT organization_id FROM boats WHERE id = ${boatId}))
         ORDER BY t.day, t.leaves LIMIT 3000`;
     }

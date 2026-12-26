@@ -45,7 +45,7 @@ function drawCompany(body){
     <div class="sf-list co-list">${lines.map(l => `<button type="button" class="sf-row" data-co="${l.id}" ${l.go ? '' : `aria-expanded="${l === open}"`}>
         <span class="grow">${l.icon ? appIcon(l.icon) : ''}${t(l.label)}${l.small ? `<small>${t(l.small)}</small>` : ''}</span><span class="end">${l === open ? '' : escapeHtml(l.shows) || t('Add')}</span>${uiIcon('chev', 'chev')}</button>
         ${l === open ? `<div class="co-open">${inside(l)}</div>` : ''}`).join('')}
-      ${isOrgPro() && org.proExpiresAt ? `<div class="sf-row" style="cursor:default;"><span class="grow">${t('Pro until')}</span><span class="end">${escapeHtml(fmtDMY(String(org.proExpiresAt).slice(0, 10)))}</span></div>` : ''}</div>`;
+      ${PRO_ON && isOrgPro() && org.proExpiresAt ? `<div class="sf-row" style="cursor:default;"><span class="grow">${t('Pro until')}</span><span class="end">${escapeHtml(fmtDMY(String(org.proExpiresAt).slice(0, 10)))}</span></div>` : ''}</div>`;
   const show = id => { companyPage.open = id; drawCompany(body); };
   body.querySelectorAll('[data-co]').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.co;

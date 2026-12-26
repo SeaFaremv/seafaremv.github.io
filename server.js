@@ -40,6 +40,7 @@ const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
 const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
+const { PRO_ON } = require('./plans');
 const logins = require('./staff-logins')(sql);
 const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: booking.tripsDone, placesChanged: booking.placesChanged, leftBoat: booking.leftBoat, notices, forgetPhones });
 const money = require('./money-api')({ sql, auth });
@@ -252,7 +253,7 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
       // their own endpoint.
       const staffCount = Array.isArray(storedValue.staffUsers) ? storedValue.staffUsers.length : 0;
       const managerCount = Array.isArray(storedValue.managerUsers) ? storedValue.managerUsers.length : 0;
-      if(staffCount > 0 || managerCount > 0){
+      if(PRO_ON && (staffCount > 0 || managerCount > 0)){
         const planRows = await sql`
           SELECT o.plan_limits_enabled, o.is_pro FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${boatId}
         `;
@@ -528,7 +529,9 @@ async function grantProForSwipePayment(record){
 // `reference` Swipe returns (its transaction code) is stored alongside the
 // boat ID so the webhook -- which only knows that reference, not anything
 // about SeaFare -- can find its way back to the right boat.
-app.post('/api/pro/payment-link', requireBoat('owner'), async (req, res) => {
+// A page opened before plans were turned off may still offer to pay.
+const whenSold = (req, res, next) => PRO_ON ? next() : res.status(410).json({ ok:false, error:'You have the full app already. There is nothing to pay.' });
+app.post('/api/pro/payment-link', requireBoat('owner'), whenSold, async (req, res) => {
   try{
     const { boatId } = req;
 
@@ -958,7 +961,7 @@ async function grantProForRedotPayPayment(record){
 // be 6-32 chars of letters/numbers/_-|*, which the existing 'pp-<ts>-<rand>'
 // id shape already satisfies, so it doubles as the correlation key the
 // webhook uses to find this row back (see /api/webhooks/redotpay below).
-app.post('/api/pro/redotpay-payment-link', requireBoat('owner'), async (req, res) => {
+app.post('/api/pro/redotpay-payment-link', requireBoat('owner'), whenSold, async (req, res) => {
   try{
     const { boatId } = req;
 
@@ -1786,7 +1789,7 @@ app.get('/api/admin/pro-payments', requireAdmin, async (req, res) => {
 async function boatCapReached(organizationId){
   const orgRows = await sql`SELECT plan_limits_enabled, is_pro FROM organizations WHERE id = ${organizationId}`;
   const org = orgRows[0];
-  if(!org || !org.plan_limits_enabled || !org.is_pro) return false;
+  if(!org || !org.plan_limits_enabled || PRO_ON && !org.is_pro) return false;
   const countRows = await sql`SELECT COUNT(*)::int AS n FROM boats WHERE organization_id = ${organizationId}`;
   return (countRows[0]?.n || 0) >= 15;
 }
@@ -2600,7 +2603,7 @@ app.post('/api/boat-requests', requireOwner, async (req, res) => {
     const org = rows[0];
     const kind = goodKind(req.body.kind, org.owner_type === 'speedboat' ? 'speedboat' : 'cargo');
 
-    if(org.is_pro){
+    if(!PRO_ON || org.is_pro){
       if(await boatCapReached(organizationId)){
         return res.status(400).json({ ok:false, error:'You\u2019ve reached the 15-boat limit for your plan. Contact support if you need more.' });
       }
@@ -2608,7 +2611,7 @@ app.post('/api/boat-requests', requireOwner, async (req, res) => {
       // Informational only -- nothing for the admin to act on, so this
       // goes through the same notify type as any other new boat, not
       // 'pending_request' (which implies action is needed).
-      await notifyAdmin('new_boat', `${org.boat_name} (Pro) added a new boat: "${requestedBoatName}" -- granted automatically, no approval needed.`, { type:'organization', id: organizationId });
+      await notifyAdmin('new_boat', `${org.boat_name} added a new boat: "${requestedBoatName}" -- granted automatically, no approval needed.`, { type:'organization', id: organizationId });
       return res.json({ ok:true, autoApproved:true, boatId });
     }
 
@@ -2630,7 +2633,7 @@ app.post('/api/boat-requests', requireOwner, async (req, res) => {
 // recorded on the boat's own settings (proRequestPending/proRequestScreenshot,
 // visible in the admin's Pro Requests tab); this just puts it in the
 // notification queue too, same as every other notifyAdmin call.
-app.post('/api/pro-requests', requireBoat('owner'), async (req, res) => {
+app.post('/api/pro-requests', requireBoat('owner'), whenSold, async (req, res) => {
   try{
     const { boatId } = req;
     const rows = await sql`
@@ -2974,7 +2977,7 @@ app.post('/api/google/sheets/finalize', requireBoat('owner', 'manager'), async (
 // Everything a boat's customer link or QR code needs, and nothing more.
 async function publicBoat(req, res){
   const rows = await sql`
-    SELECT b.name, b.kind, b.status, b.suspension_note, (o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro
+    SELECT b.name, b.kind, b.status, b.suspension_note, (${!PRO_ON}::boolean OR o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro
     FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${req.params.id}`;
   if(!rows.length){ res.status(404).json({ ok:false, error:'Unknown boat.' }); return null; }
   if(rows[0].status === 'suspended'){

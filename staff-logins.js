@@ -1,6 +1,8 @@
 // A boat's list of people who can sign in as staff (staffUsers in its
 // settings), changed inside the database so nothing saved at the same moment
 // is lost.
+const { PRO_ON } = require('./plans');
+
 module.exports = function createLogins(sql){
   return {
     // Adds this person, or changes what is given.
@@ -27,6 +29,7 @@ module.exports = function createLogins(sql){
     },
     // Why nobody more can be added to this boat, or ''.
     async full(boatId){
+      if(!PRO_ON) return '';
       const [r] = await sql`SELECT o.plan_limits_enabled AS limited, o.is_pro FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${boatId}`;
       const most = r.is_pro ? 10 : 2;
       return r.limited && (await this.all(boatId)).length >= most ? `Your plan allows up to ${most} staff per boat.` : '';
