@@ -44,7 +44,11 @@ const logins = require('./staff-logins')(sql);
 const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: booking.tripsDone, placesChanged: booking.placesChanged, leftBoat: booking.leftBoat, notices, forgetPhones });
 const money = require('./money-api')({ sql, auth });
 const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret, forgetPhones });
-const boatNumbers = require('./boat-number-api')({ sql, auth, hashSecret, verifySecret, usedElsewhere: async (mobile, organizationId) => !!(await findActiveNumberConflict([mobile], organizationId)) });
+// Blocked numbers of other companies count as used.
+const usedElsewhere = async (mobile, organizationId) => !!(await findActiveNumberConflict([mobile], organizationId))
+  || (await sql`SELECT 1 FROM blocked_numbers WHERE status = 'blocked' AND mobile = ${mobile} AND organization_id IS DISTINCT FROM ${organizationId} LIMIT 1`).length > 0;
+const boatNumbers = require('./boat-number-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret, usedElsewhere });
+const company = require('./company-api')({ sql, auth, encryptField, decryptField, account: org => ownerAccount(org) });
 const customers = require('./customer-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret });
 const { createNeeds, NOT_ALLOWED } = require('./api-tools');
 const needs = createNeeds(allowOf);
@@ -1804,13 +1808,13 @@ async function createBoatForOrganization(organizationId, boatName, kind){
   // Pre-fill this new boat's Payment Details and Trip Defaults contact
   // number from the org's own info (set at signup) -- editable separately
   // per boat from here on.
-  const orgRows = await sql`SELECT contact_number, bank_account_name, bank_account_number FROM organizations WHERE id = ${organizationId}`;
+  const orgRows = await sql`SELECT contact_number, bank_account_name, bank_account_number, viber_link, whatsapp_link FROM organizations WHERE id = ${organizationId}`;
   const org = orgRows[0];
   if(org && (org.bank_account_name || org.bank_account_number || org.contact_number)){
     const initialSettings = {
       bankAccountName: encryptField(decryptField(org.bank_account_name, organizationId) || '', boatId),
       bankAccountNumber: encryptField(decryptField(org.bank_account_number, organizationId) || '', boatId),
-      tripDefaults: { boatContacts: org.contact_number || '', trackingLink: '', viberLink: '' },
+      tripDefaults: { boatContacts: org.contact_number || '', trackingLink: '', viberLink: org.viber_link || '', whatsappLink: org.whatsapp_link || '' },
     };
     await sql`
       INSERT INTO app_data (boat_id, key, value, updated_at)
@@ -2391,11 +2395,11 @@ app.post('/api/signup', async (req, res) => {
     await sql`
       INSERT INTO organizations (
         id, boat_name, owner_name, contact_number, gmail, mobile, passkey_hash,
-        bank_account_name, bank_account_number, tracking_link, viber_link,
+        bank_account_name, bank_account_number, tracking_link, viber_link, whatsapp_link,
         social_links, routes, totp_secret, plan_limits_enabled, owner_type, company_named
       ) VALUES (
         ${orgId}, ${company}, ${b.ownerName}, ${effectiveContactNumber}, ${b.gmail || null}, ${b.mobile}, ${passkeyHash},
-        ${b.bankAccountName ? encryptField(b.bankAccountName, orgId) : null}, ${b.bankAccountNumber ? encryptField(b.bankAccountNumber, orgId) : null}, ${b.trackingLink || null}, ${b.viberLink || null},
+        ${b.bankAccountName ? encryptField(b.bankAccountName, orgId) : null}, ${b.bankAccountNumber ? encryptField(b.bankAccountNumber, orgId) : null}, ${b.trackingLink || null}, ${b.viberLink || null}, ${b.whatsappLink || null},
         ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, ${totpSecret}, true, ${ownerType}, ${!!companyName(b.companyName)}
       )
     `;
@@ -2424,7 +2428,7 @@ app.post('/api/signup', async (req, res) => {
       const initialSettings = {
         bankAccountName: b.bankAccountName ? encryptField(b.bankAccountName, boatId) : '',
         bankAccountNumber: b.bankAccountNumber ? encryptField(b.bankAccountNumber, boatId) : '',
-        tripDefaults: { boatContacts: effectiveContactNumber, trackingLink: b.trackingLink || '', viberLink: b.viberLink || '' },
+        tripDefaults: { boatContacts: effectiveContactNumber, trackingLink: b.trackingLink || '', viberLink: b.viberLink || '', whatsappLink: b.whatsappLink || '' },
       };
       await sql`
         INSERT INTO app_data (boat_id, key, value, updated_at)
@@ -2520,7 +2524,7 @@ async function ownerAccount(org){
       id: org.id, boatName: org.boat_name, companyName: org.boat_name, companyNamed: org.company_named, ownerName: org.owner_name, ownerType: org.owner_type,
       contactNumber: org.contact_number, gmail: org.gmail, mobile: org.mobile,
       bankAccountName: decryptField(org.bank_account_name, org.id), bankAccountNumber: decryptField(org.bank_account_number, org.id),
-      trackingLink: org.tracking_link, viberLink: org.viber_link,
+      trackingLink: org.tracking_link, viberLink: org.viber_link, whatsappLink: org.whatsapp_link,
       socialLinks: org.social_links, routes: org.routes,
       isPro: org.is_pro, proExpiresAt: org.pro_expires_at,
     },
@@ -2655,7 +2659,7 @@ app.post('/api/boats/first-free', requireOwner, async (req, res) => {
     if(!boatName){
       return res.status(400).json({ ok:false, error:'Missing required fields.' });
     }
-    const rows = await sql`SELECT contact_number, bank_account_name, bank_account_number, tracking_link, viber_link, owner_type FROM organizations WHERE id = ${organizationId}`;
+    const rows = await sql`SELECT contact_number, bank_account_name, bank_account_number, tracking_link, viber_link, whatsapp_link, owner_type FROM organizations WHERE id = ${organizationId}`;
     const org = rows[0];
     const kind = goodKind(req.body.kind, org.owner_type === 'speedboat' ? 'speedboat' : 'cargo');
     const existing = await sql`SELECT id FROM boats WHERE organization_id = ${organizationId} LIMIT 1`;
@@ -2672,7 +2676,7 @@ app.post('/api/boats/first-free', requireOwner, async (req, res) => {
       const initialSettings = {
         bankAccountName: encryptField(decryptField(org.bank_account_name, organizationId) || '', boatId),
         bankAccountNumber: encryptField(decryptField(org.bank_account_number, organizationId) || '', boatId),
-        tripDefaults: { boatContacts: org.contact_number || '', trackingLink: org.tracking_link || '', viberLink: org.viber_link || '' },
+        tripDefaults: { boatContacts: org.contact_number || '', trackingLink: org.tracking_link || '', viberLink: org.viber_link || '', whatsappLink: org.whatsapp_link || '' },
       };
       await sql`
         INSERT INTO app_data (boat_id, key, value, updated_at)
@@ -2998,7 +3002,7 @@ app.get('/api/public/boats/:id', limit('boat', 300, 10), publicRoute(async (req,
   res.json({
     ok:true, name: boat.name, kind: boat.kind,
     darkTheme: !!(boat.is_pro && settings.darkTheme),
-    contacts: { boatContacts: contacts.boatContacts || '', trackingLink: contacts.trackingLink || '', viberLink: contacts.viberLink || '' },
+    contacts: { boatContacts: contacts.boatContacts || '', trackingLink: contacts.trackingLink || '', viberLink: contacts.viberLink || '', whatsappLink: contacts.whatsappLink || '' },
     trip: access.publicTrip(await readDoc(req.params.id, 'trips')),
   });
 }));
@@ -3071,7 +3075,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-for(const part of [fleet, staff, staffSignIn, boatNumbers, booking, customers, money, notify]) part.addRoutes(app);
+for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, customers, money, notify]) part.addRoutes(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
 async function createTables(){
@@ -3082,7 +3086,7 @@ async function createTables(){
   await sql.transaction(steps.map(s => sql(s))); // all of them or none
   console.log('Empty database: tables created.');
 }
-createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(booking.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
   () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

@@ -1512,11 +1512,12 @@ button:focus-visible,a:focus-visible,[tabindex]:focus-visible{ outline:3px solid
 
 /* Header */
 header.app-head{ color:var(--ink);background:var(--card);border-bottom:1px solid var(--line);padding:12px 16px; }
-.brand{ gap:10px; }
+.brand{ gap:10px;flex:1 1 0;min-width:0; }
+.brand > div:last-child{ min-width:0; }
 .brand-mark{ background:var(--fill);border-radius:10px; }
 .brand-mark svg{ stroke:var(--on-fill);width:66%;height:66%; }
 .brand h1{ color:var(--ink);font-size:calc(16px * var(--en-scale));font-weight:500;line-height:1.2; }
-.brand span#clock{ color:var(--ink-soft);font-size:calc(12px * var(--en-scale));margin-top:0;max-width:62vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.brand span#clock{ color:var(--ink-soft);font-size:calc(12px * var(--en-scale));margin-top:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .brand span#clock:empty{ display:none; }
 .pro-badge-inline{ color:var(--amber); }
 .pro-corner-badge{ display:none !important; }
@@ -1831,18 +1832,19 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=25">
-<link rel="stylesheet" href="/fleet/glass.css?v=25">
-<script src="/fleet/fleet.js?v=25"></script>
-<script src="/fleet/area.js?v=25"></script>
-<script src="/fleet/staff.js?v=25"></script>
-<script src="/fleet/crew.js?v=25"></script>
-<script src="/fleet/signin.js?v=25"></script>
-<script src="/fleet/number.js?v=25"></script>
-<script src="/fleet/booking.js?v=25"></script>
-<script src="/fleet/money.js?v=25"></script>
-<script src="/fleet/public.js?v=25"></script>
-<script src="/fleet/notices.js?v=25"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=26">
+<link rel="stylesheet" href="/fleet/glass.css?v=26">
+<script src="/fleet/fleet.js?v=26"></script>
+<script src="/fleet/area.js?v=26"></script>
+<script src="/fleet/staff.js?v=26"></script>
+<script src="/fleet/crew.js?v=26"></script>
+<script src="/fleet/signin.js?v=26"></script>
+<script src="/fleet/number.js?v=26"></script>
+<script src="/fleet/company.js?v=26"></script>
+<script src="/fleet/booking.js?v=26"></script>
+<script src="/fleet/money.js?v=26"></script>
+<script src="/fleet/public.js?v=26"></script>
+<script src="/fleet/notices.js?v=26"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -3292,7 +3294,7 @@ Departure Location: ${t.location||''}
 Tracking link : ${t.trackingLink||''}
 Boat Contact Details: ${t.boatContacts||''}
 
-Viber invitation link: ${t.viberLink||''}
+Viber invitation link: ${t.viberLink||''}${t.whatsappLink ? `\nWhatsApp: ${/^\d+$/.test(t.whatsappLink) ? `https://wa.me/${worldNumber(t.whatsappLink)}` : t.whatsappLink}` : ''}
 
 Thankyou \ud83d\ude0a${boatName ? `\n~${boatName}~` : ''}`;
 }
@@ -3365,7 +3367,7 @@ let state = {
   expandedShipmentIds: new Set(),
   customerDirectoryIsland: '',
   shareDraft: {},
-  settingsEdit: { ownerPin:false, ownerEmail:false, ownerPhone:false, bank:false, tripTracking:false, tripViber:false },
+  settingsEdit: { ownerPin:false, ownerEmail:false, ownerPhone:false, bank:false, tripTracking:false, tripViber:false, tripWhatsapp:false },
   pinRevealed: false,
   trackQuery: '',
 };
@@ -3738,12 +3740,20 @@ function openACargoBoat(){
   if(state.orgBoats) open(); else loadOrg().then(ok => ok ? open() : showToast(t('Could not load. Check your connection and try again.'), 3000));
 }
 // Under the app name: whose boat this is and who is signed in.
+let headerLoading = false;
 function updateHeaderLine(){
   window.drawBell?.();
   const el = document.getElementById('clock');
   if(!el) return;
   const signedIn = state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role);
   if(!signedIn && !(state.entryMode === 'customer' && state.role)){ el.textContent = ''; return; }
+  // The owner is signed in for the whole company. With several boats, a page
+  // about one of them names it.
+  if(signedIn && state.role === 'owner'){
+    if(!state.orgBoats && !headerLoading){ headerLoading = true; loadOrg().finally(() => { headerLoading = false; if(state.orgBoats) updateHeaderLine(); }); }
+    const org = state.orgData || {}, one = (state.orgBoats || []).length > 1 && !['fleet', 'booking', 'people', 'settings'].includes(state.tab) && _boatNameCache[CURRENT_BOAT_ID];
+    if(org.companyNamed){ el.textContent = `${org.companyName} \u00b7 ${one || getRoles().owner.name}`; return; }
+  }
   const boat = _boatNameCache[CURRENT_BOAT_ID];
   if(!boat) getCurrentBoatName().then(() => { if(_boatNameCache[CURRENT_BOAT_ID]) updateHeaderLine(); });
   el.textContent = [boat, signedIn ? getRoles()[state.role].name : '', signedIn ? state.staffName : ''].filter(Boolean).join(' \u00b7 ');
@@ -7582,13 +7592,17 @@ function openDeleteBoatPopup(){
   input.addEventListener('keydown', e => { if(e.key === 'Enter') go(); });
 }
 
+// name, key in the boat's settings, its edit switch, label, example
+const CHAT_LINKS = [
+  ['whatsapp', 'whatsappLink', 'tripWhatsapp', 'WhatsApp number or group link', 'e.g. 7777777 or https://chat.whatsapp.com/...'],
+  ['viber', 'viberLink', 'tripViber', 'Viber number or group link', 'e.g. 7777777 or https://invite.viber.com/...'],
+];
 function renderTripSettings(){
   const body = document.getElementById('settings-body');
   const edit = state.settingsEdit;
 
   const tripD = state.settings.tripDefaults || {};
   const trackingSet = !!tripD.trackingLink;
-  const viberSet = !!tripD.viberLink;
 
   body.classList.toggle('only-contacts', !!window.isSpeedboat?.());
   // The number is changed with a code (fleet/number.js), by the owner only.
@@ -7615,22 +7629,20 @@ function renderTripSettings(){
       </div>
     `;
 
-  const viberField = (edit.tripViber || !viberSet) ? `
-      <label>${appIcon('viber')}${t("Viber group link")}</label>
-      <input type="text" id="trip-viber-input" placeholder="${t("e.g. https://invite.viber.com/...")}" value="${escapeHtml(tripD.viberLink||'')}">
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-primary" id="save-trip-viber-btn" style="flex:1;">Save Viber Link</button>
-        ${viberSet ? `<button class="btn btn-ghost" id="cancel-trip-viber-btn">${t("Cancel")}</button>` : ''}
-      </div>
-    ` : `
-      <label>${appIcon('viber')}${t("Viber group link")}</label>
-      <div class="view-field">
-        <span class="vf-value" style="word-break:break-all;">${escapeHtml(tripD.viberLink) || '\u2014'}</span>
-        <button class="vf-edit" id="edit-trip-viber-btn">${t("Edit")}</button>
-      </div>
-    `;
-
-  const tripField = contactsField + trackingField + viberField;
+  const chatField = ([name, key, open, label, example]) => {
+    const now = tripD[key] || '';
+    return `<label>${appIcon(name)}${t(label)}</label>${edit[open] || !now ? `
+      <input type="text" id="trip-${name}-input" placeholder="${t(example)}" value="${escapeHtml(now)}">
+      <div style="display:flex;gap:8px;margin-bottom:14px;">
+        <button class="btn btn-primary" id="save-trip-${name}-btn" style="flex:1;">${t('Save')}</button>
+        ${now ? `<button class="btn btn-ghost" id="cancel-trip-${name}-btn">${t("Cancel")}</button>` : ''}
+      </div>` : `
+      <div class="view-field" style="margin-bottom:14px;">
+        <span class="vf-value" style="word-break:break-all;">${escapeHtml(now)}</span>
+        <button class="vf-edit" id="edit-trip-${name}-btn">${t("Edit")}</button>
+      </div>`}`;
+  };
+  const tripField = contactsField + trackingField + CHAT_LINKS.map(chatField).join('');
 
   const routes = state.settings.routes || [];
   const allIslandsForCoords = getAllKnownIslands();
@@ -7721,14 +7733,16 @@ function renderTripSettings(){
     renderTripSettings();
   });
 
-  byId('edit-trip-viber-btn')?.addEventListener('click', () => { state.settingsEdit.tripViber = true; renderTripSettings(); });
-  byId('cancel-trip-viber-btn')?.addEventListener('click', () => { state.settingsEdit.tripViber = false; renderTripSettings(); });
-  byId('save-trip-viber-btn')?.addEventListener('click', async () => {
-    const viberLink = byId('trip-viber-input').value.trim();
-    await withFreshSettings(fresh => { fresh.tripDefaults = Object.assign({}, fresh.tripDefaults, { viberLink }); });
-    state.settingsEdit.tripViber = false;
-    renderTripSettings();
-  });
+  for(const [name, key, open] of CHAT_LINKS){
+    byId(`edit-trip-${name}-btn`)?.addEventListener('click', () => { state.settingsEdit[open] = true; renderTripSettings(); });
+    byId(`cancel-trip-${name}-btn`)?.addEventListener('click', () => { state.settingsEdit[open] = false; renderTripSettings(); });
+    byId(`save-trip-${name}-btn`)?.addEventListener('click', async () => {
+      const link = byId(`trip-${name}-input`).value.trim();
+      await withFreshSettings(fresh => { fresh.tripDefaults = Object.assign({}, fresh.tripDefaults, { [key]: link }); });
+      state.settingsEdit[open] = false;
+      renderTripSettings();
+    });
+  }
 
   byId('add-route-btn')?.addEventListener('click', async () => {
     const origin = byId('route-origin-input').value.trim();
@@ -8906,52 +8920,6 @@ function renderSettings(){
   document.getElementById('settings-back-btn').addEventListener('click', () => { if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
   ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, boarding:() => boardingTime.draw(), number:() => renderBoatNumber() })[state.settingsTab]();
 }
-// The owner's own details, for all their boats.
-function renderAccountDetails(){
-  const body = document.getElementById('settings-body');
-  const draw = () => {
-    const org = state.orgData || {};
-    const row = (label, html, sign = '') => `<div class="sf-row" style="cursor:default;"><span class="grow">${sign}${t(label)}</span><span class="end" style="min-width:0;overflow-wrap:anywhere;">${html || '\u2014'}</span></div>`;
-    body.innerHTML = `
-      ${state.orgSignupTotpSecret ? `<div class="note" style="margin-bottom:14px;"><b>Save this authenticator secret now \u2014 it won't be shown again:</b><br><span class="mono" style="word-break:break-all;">${escapeHtml(state.orgSignupTotpSecret)}</span></div>` : ''}
-      <form id="company-form" novalidate><label for="company-name">${t('Company name')}</label><input type="text" id="company-name" maxlength="80" autocomplete="off" value="${escapeHtml(org.companyName || '')}">
-        <p class="sub" style="margin-top:-8px;">${t('All your boats are under this company.')}</p><div class="pin-error" id="company-error" role="alert"></div>
-        <button type="submit" class="btn btn-primary" id="company-save" style="width:100%;margin-bottom:16px;">${t('Save')}</button></form>
-      <div class="sf-list">
-        ${row('Boats', String((state.orgBoats || []).length))}
-        ${row('Owner', escapeHtml(org.ownerName))}
-        ${row('Owner mobile', org.mobile ? telLink(org.mobile) : '')}
-        ${row('Company number', org.contactNumber ? telLink(org.contactNumber) : '')}
-        ${row('Gmail', escapeHtml(org.gmail))}
-        ${row('Bank', escapeHtml([org.bankAccountName, org.bankAccountNumber].filter(Boolean).join(' \u00b7 ')))}
-        ${row('Tracking link', renderTruncatableLink('acct-tracking-link', org.trackingLink))}
-        ${row('Viber', renderTruncatableLink('acct-viber-link', org.viberLink), appIcon('viber'))}
-        ${isOrgPro() && org.proExpiresAt ? row('Pro until', escapeHtml(fmtDMY(String(org.proExpiresAt).slice(0, 10)))) : ''}
-      </div>`;
-    wireTruncatableLinks(['acct-tracking-link', 'acct-viber-link']);
-    document.getElementById('company-form').addEventListener('submit', async e => {
-      e.preventDefault();
-      const name = document.getElementById('company-name').value.trim(), error = document.getElementById('company-error'), button = document.getElementById('company-save');
-      error.textContent = name ? '' : t('Enter the name of your company.');
-      if(!name || button.disabled) return;
-      button.disabled = true;
-      try{
-        const res = await api('/api/org/company', { method: 'PUT', body: { name } }), data = await res.json().catch(() => ({}));
-        if(!res.ok || !data.ok){ error.textContent = t(data.error || 'Could not save. Check your connection and try again.'); return; }
-        Object.assign(state.orgData, { companyName: data.companyName, companyNamed: true });
-        showToast(t('Saved'));
-      }catch(err){ console.error('company name failed', err); error.textContent = t('Could not save. Check your connection and try again.'); }
-      finally{ button.disabled = false; }
-    });
-  };
-  if(state.orgData && state.orgBoats){ draw(); return; }
-  body.innerHTML = `<div class="empty">${t('Loading\u2026')}</div>`;
-  loadOrg().then(ok => {
-    if(!body.isConnected) return;
-    if(ok) draw(); else body.innerHTML = `<div class="empty">${t('Could not load. Check your connection and try again.')}</div>`;
-  });
-}
-
 /* ---------------- Customers: start, send, find ---------------- */
 function customerHash(tab){ return `c/${CURRENT_BOAT_ID}/${tab}`; }
 function renderCustomerStart(){
@@ -9125,7 +9093,7 @@ function renderTrips(leftoverNote){
   // A form that's already open keeps what has been typed.
   if(document.getElementById('create-trip-btn')) return;
   const d = state.settings.tripDefaults || {};
-  const hasDefaults = !!(d.boatContacts || d.trackingLink || d.viberLink);
+  const hasDefaults = !!(d.boatContacts || d.trackingLink || d.viberLink || d.whatsappLink);
   const boatRoutes = state.settings.routes || [];
   const allKnownIslands = [...new Set([...boatRoutes.map(r => r.origin), ...boatRoutes.flatMap(r => r.destinations || [])])];
   const last = (state.trips||[]).filter(x => x.finished).sort((a,b) => new Date(b.createdAt||0) - new Date(a.createdAt||0))[0];
@@ -9229,7 +9197,7 @@ function renderTrips(leftoverNote){
     if(loadingTime && departureTime && departureTime < loadingTime){ alert(t('Departure time cannot be before loading time.')); return; }
     const btn = byId('create-trip-btn');
     btn.disabled = true; btn.textContent = t('Saving\u2026');
-    const trip = { id:'trip-'+Date.now(), origin, destinations, date, loadingTime, departureTime, location, boatContacts:def.boatContacts||'', trackingLink:def.trackingLink||'', viberLink:def.viberLink||'', active:true, createdAt:new Date().toISOString() };
+    const trip = { id:'trip-'+Date.now(), origin, destinations, date, loadingTime, departureTime, location, boatContacts:def.boatContacts||'', trackingLink:def.trackingLink||'', viberLink:def.viberLink||'', whatsappLink:def.whatsappLink||'', active:true, createdAt:new Date().toISOString() };
     try{
       await withFreshTrips(list => { list.forEach(x => { x.active = false; }); list.push(trip); });
     }catch(e){
@@ -10857,7 +10825,7 @@ function renderSignupForm(){
 // closes; submitSignup() reads from state.signupExtras rather than the
 // DOM for these fields.
 function defaultSignupExtras(){
-  return { contactNumber:'', gmail:'', bankAccountName:'', bankAccountNumber:'', routes:'', trackingLink:'', viberLink:'', socialLinks:'' };
+  return { contactNumber:'', gmail:'', bankAccountName:'', bankAccountNumber:'', routes:'', trackingLink:'', viberLink:'', whatsappLink:'', socialLinks:'' };
 }
 function renderSuExtrasSummary(){
   const el = document.getElementById('su-extras-summary');
@@ -10898,6 +10866,8 @@ function openSignupExtrasPopup(){
 
       <label>${t("Tracking link (optional)")}</label>
       <input type="text" id="su-tracking" placeholder="${t("e.g. https://m.followme.mv/public/...")}" autocomplete="off" value="${escapeHtml(x.trackingLink)}">
+      <label>${appIcon('whatsapp')}${t("WhatsApp number or group link (optional)")}</label>
+      <input type="text" id="su-whatsapp" placeholder="${t("e.g. 7777777 or https://chat.whatsapp.com/...")}" autocomplete="off" value="${escapeHtml(x.whatsappLink)}">
       <label>${appIcon('viber')}${t("Viber group link (optional)")}</label>
       <input type="text" id="su-viber" placeholder="${t("e.g. https://invite.viber.com/...")}" autocomplete="off" value="${escapeHtml(x.viberLink)}">
       <label>${t("Other social media links (one per line, optional)")}</label>
@@ -10916,7 +10886,7 @@ function saveAndCloseSignupExtrasPopup(){
   state.signupExtras = {
     contactNumber: val('su-contact'), gmail: val('su-gmail'),
     bankAccountName: val('su-bank-name'), bankAccountNumber: val('su-bank-number'),
-    routes: val('su-routes'), trackingLink: val('su-tracking'), viberLink: val('su-viber'),
+    routes: val('su-routes'), trackingLink: val('su-tracking'), viberLink: val('su-viber'), whatsappLink: val('su-whatsapp'),
     socialLinks: val('su-social'),
   };
   closeSignupExtrasPopup();
@@ -11213,6 +11183,7 @@ async function submitSignup(){
     routes: extras.routes.split('\n').map(s=>s.trim()).filter(Boolean),
     trackingLink: extras.trackingLink,
     viberLink: extras.viberLink,
+    whatsappLink: extras.whatsappLink,
     socialLinks: extras.socialLinks.split('\n').map(s=>s.trim()).filter(Boolean),
     passkey: val('su-passkey'),
     ownerType: state.signupOwns,
@@ -11258,7 +11229,7 @@ async function submitSignup(){
         id: data.organizationId, ownerType: data.ownerType, companyName: body.companyName, companyNamed: true, ownerName: body.ownerName,
         contactNumber: body.contactNumber || body.mobile, gmail: body.gmail, mobile: body.mobile,
         bankAccountName: body.bankAccountName, bankAccountNumber: body.bankAccountNumber,
-        trackingLink: body.trackingLink, viberLink: body.viberLink,
+        trackingLink: body.trackingLink, viberLink: body.viberLink, whatsappLink: body.whatsappLink,
         socialLinks: body.socialLinks, routes: body.routes,
       };
       state.orgBoats = []; // the next screen adds the first one
@@ -11802,6 +11773,7 @@ function renderOrgDashboard(){
           <div class="tag-meta">Gmail: ${escapeHtml(org.gmail||'\u2014')}</div>
           <div class="tag-meta">Bank: ${escapeHtml(org.bankAccountName||'\u2014')} ${org.bankAccountNumber ? '\u00b7 '+escapeHtml(org.bankAccountNumber) : ''}</div>
           <div class="tag-meta">Tracking link: ${renderTruncatableLink('acct-tracking-link', org.trackingLink)}</div>
+          <div class="tag-meta">${appIcon('whatsapp')}WhatsApp: ${renderTruncatableLink('acct-whatsapp-link', org.whatsappLink)}</div>
           <div class="tag-meta">${appIcon('viber')}Viber: ${renderTruncatableLink('acct-viber-link', org.viberLink)}</div>
           ${isOrgPro() ? `<div class="tag-meta">Pro until: ${escapeHtml(fmtDMY((org.proExpiresAt||'').slice(0,10)))}</div>` : ''}
         </div>
@@ -11811,7 +11783,7 @@ function renderOrgDashboard(){
     </div>
   `;
 
-  wireTruncatableLinks(['acct-tracking-link', 'acct-viber-link']);
+  wireTruncatableLinks(['acct-tracking-link', 'acct-viber-link', 'acct-whatsapp-link']);
   document.getElementById('org-logout-btn').addEventListener('click', logOutOfCompany);
   document.querySelectorAll('[data-open-dispatch]').forEach(b => b.addEventListener('click', async () => {
     const boatId = b.dataset.openDispatch;
@@ -12901,6 +12873,6 @@ applyStaticTranslations();
 
 init();
 </script>
-<script src="/fleet/motion.js?v=25"></script>
+<script src="/fleet/motion.js?v=26"></script>
 </body>
 </html>

@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS organizations (
   bank_account_number     TEXT,
   tracking_link           TEXT,
   viber_link              TEXT,
+  whatsapp_link           TEXT,
   social_links            JSONB NOT NULL DEFAULT '[]'::jsonb,
   routes                  JSONB NOT NULL DEFAULT '[]'::jsonb,
   totp_secret             TEXT NOT NULL,
@@ -542,14 +543,15 @@ CREATE INDEX IF NOT EXISTS costs_organization_idx ON costs (organization_id, day
 
 -- A boat's own mobile number, confirmed with a code. Empty: the company's.
 ALTER TABLE boats ADD COLUMN IF NOT EXISTS mobile TEXT;
-CREATE TABLE IF NOT EXISTS boat_codes (
-  boat_id     TEXT PRIMARY KEY REFERENCES boats(id) ON DELETE CASCADE,
-  mobile      TEXT NOT NULL,
-  code_hash   TEXT NOT NULL,
-  tries       INTEGER NOT NULL DEFAULT 0,
-  sends       INTEGER NOT NULL DEFAULT 1,
-  first_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-  sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+CREATE TABLE IF NOT EXISTS number_codes (
+  id               TEXT PRIMARY KEY,   -- boat:<id>, company:<id> or owner:<id>
+  organization_id  TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  mobile           TEXT NOT NULL,
+  code_hash        TEXT NOT NULL,
+  tries            INTEGER NOT NULL DEFAULT 0,
+  sends            INTEGER NOT NULL DEFAULT 1,
+  first_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- What people were told, how far they have read, and the phones it is sent to

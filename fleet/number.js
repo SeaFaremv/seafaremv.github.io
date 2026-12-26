@@ -11,8 +11,8 @@ function companyNumbers(exceptBoatId){
   (state.orgBoats || []).forEach(b => { if(b.id !== exceptBoatId) add(b.mobile, b.name); });
   return [...list].map(([number, who]) => ({ number, who: who.join(', ') }));
 }
-function numberField(id, numbers){
-  return `<label for="${id}">${t('Mobile number of this boat')}</label>
+function numberField(id, numbers, label){
+  return `<label for="${id}">${t(label || 'Mobile number of this boat')}</label>
     <div class="num-pick"><input type="tel" id="${id}" autocomplete="off" placeholder="${t('Write a new number')}">
       ${numbers.length ? `<button type="button" class="num-arrow" id="${id}-arrow" aria-label="${t('Choose a number')}" aria-expanded="false" aria-controls="${id}-list">${uiIcon('chev')}</button>` : ''}</div>
     <div class="fl-list num-list" id="${id}-list" hidden>${numbers.map(n => `<button type="button" class="fl-line" data-number="${escapeHtml(n.number)}"><div><b>${escapeHtml(n.number)} <span>(${escapeHtml(n.who)})</span></b></div></button>`).join('')}</div>`;
@@ -32,10 +32,11 @@ function numberIn(id){
 }
 
 // The box and then the code, drawn in `body`. `start` is a number typed
-// already. `skip` leaves the boat with the number it has.
-function boatNumberSteps(body, { boatId, start, skip, onDone }){
-  const at = `/api/boats/${boatId}/number`, el = id => body.querySelector('#number-' + id);
-  let mobile = start || '', until = 0, timer = null;
+// already. `skip` leaves the boat with the number it has. For the company's
+// and the owner's number `at` is the address, and `password` asks for that too.
+function boatNumberSteps(body, { boatId, at = `/api/boats/${boatId}/number`, password, start, skip, onDone }){
+  const el = id => body.querySelector('#number-' + id);
+  let mobile = start || '', secret = '', until = 0, timer = null;
   const say = words => { if(el('error')) el('error').textContent = t(words); };
   const frame = (inside, button, more) => {
     clearInterval(timer);
@@ -58,7 +59,7 @@ function boatNumberSteps(body, { boatId, start, skip, onDone }){
   };
   const done = () => { clearInterval(timer); showToast(t('Saved')); onDone(); };
   const ask = async again => {
-    const r = await send('/start', { mobile });
+    const r = await send('/start', password ? { mobile, passkey: secret } : { mobile });
     if(!r) return;
     if(r.done){ done(); return; }
     until = Date.now() + r.waitSeconds * 1000;
@@ -67,7 +68,8 @@ function boatNumberSteps(body, { boatId, start, skip, onDone }){
     else if(again) showToast(t('Code sent'));
   };
   function choose(){
-    frame(`${numberField('number-mobile', companyNumbers(boatId))}<p class="fl-hint">${t('We send a code to a new number to confirm it.')}</p>`, 'Save');
+    const field = boatId ? `${numberField('number-mobile', companyNumbers(boatId))}<p class="fl-hint">${t('We send a code to a new number to confirm it.')}</p>` : numberField('number-mobile', password ? [] : companyNumbers(), 'New mobile number');
+    frame(`${field}${password ? `<label for="number-password">${t('Your password')}</label><input type="password" id="number-password" autocomplete="current-password">` : ''}`, 'Save');
     wireNumberField('number-mobile');
     el('mobile').value = mobile;
     el('form').addEventListener('submit', e => {
@@ -75,7 +77,8 @@ function boatNumberSteps(body, { boatId, start, skip, onDone }){
       if(el('go').disabled) return;
       const typed = numberIn('number-mobile');
       if(!typed){ say(typed === '' ? 'Write a number, or choose one with the arrow.' : 'Check the mobile number.'); return; }
-      mobile = typed;
+      if(password && !el('password').value){ say('Enter your password.'); return; }
+      mobile = typed; secret = password ? el('password').value : '';
       ask();
     });
   }

@@ -232,3 +232,12 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .notice-banner small{ display:block;color:var(--ink-soft);font-size:calc(13px * var(--en-scale));margin-top:2px; }
 @keyframes notice-in{ from{ transform:translateY(-14px);opacity:0; } }
 @media (prefers-reduced-motion:reduce){ .notice-banner{ animation:none; } }
+
+/* Company and owner: a line opens where it is. */
+.co-list .sf-row .grow{ min-width:0; }
+.co-list .sf-row small{ display:block;color:var(--ink-soft);font-weight:400;font-size:calc(12.5px * var(--en-scale)); }
+.co-list .sf-row .end{ min-width:0;max-width:58%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+.co-list [aria-expanded="true"]{ border-bottom:0; }
+.co-list .chev{ transition:transform .2s; }
+.co-list [aria-expanded="true"] .chev{ transform:rotate(90deg); }
+.co-open{ padding:4px 14px 16px;border-bottom:1px solid var(--line); }

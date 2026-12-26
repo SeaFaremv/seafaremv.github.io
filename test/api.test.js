@@ -1637,7 +1637,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal(first.status, 200);
     assert.equal((await post('/api/boats/first-free', { boatName: 'Two', contactNumber: '7' }, C.token)).status, 400);
     const { value } = await get(`/api/data/${first.boatId}/settings`, C.token);
-    assert.deepEqual(value.tripDefaults, { boatContacts: '7411111', trackingLink: 'https://example.com/t', viberLink: '' });
+    assert.deepEqual(value.tripDefaults, { boatContacts: '7411111', trackingLink: 'https://example.com/t', viberLink: '', whatsappLink: '' });
     me = await get('/api/org/me', C.token);
     assert.deepEqual([me.boats[0].name, me.boats[0].is_primary, me.boats[0].kind], ['Speedy', true, 'speedboat']);
     // An account from before: named after its boat until the owner names it.
@@ -1653,7 +1653,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   await t.test('a boat has the company number or its own, confirmed with a code', async () => {
     const A1 = await signUp(), B1 = await signUp(), at = b => `/api/boats/${b.boatId}/number`;
     const start = (b, mobile, token = b.token) => post(at(b) + '/start', { mobile }, token), code = (b, mobile, c) => post(at(b) + '/code', { mobile, code: c }, b.token);
-    const again = b => q("UPDATE boat_codes SET sent_at = sent_at - interval '61 seconds' WHERE boat_id = $1", [b.boatId]);
+    const again = b => q("UPDATE number_codes SET sent_at = sent_at - interval '61 seconds' WHERE id = 'boat:' || $1", [b.boatId]);
     const contacts = async b => (await get(b.data + 'settings', b.token)).value.tripDefaults;
     await call('PUT', B1.data + 'settings', { token: B1.token, body: { value: { ...(await get(B1.data + 'settings', B1.token)).value, tripDefaults: { boatContacts: B1.mobile, viberLink: 'v' } }, version: (await get(B1.data + 'settings', B1.token)).version } });
     assert.equal((await start(A1, '7511111', B1.token)).status, 403);
@@ -1699,6 +1699,59 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     for(let i = 0; i < 4; i++){ await again(B1); assert.equal((await start(B1, '752222' + i)).next, 'code'); }
     await again(B1);
     assert.equal((await start(B1, '7522229')).status, 429);
+  });
+  await t.test('the owner changes everything about the company', async () => {
+    const A1 = await signUp(), B1 = await signUp(), put = (body, token = A1.token) => call('PUT', '/api/org/details', { token, body });
+    const settings = async b => (await get(`/api/data/${b.boatId}/settings`, b.token)).value;
+    await q('UPDATE organizations SET is_pro = true WHERE id = $1', [A1.organizationId]);
+    const second = { ...A1, boatId: (await post('/api/boat-requests', { requestedBoatName: 'Second', kind: 'cargo' }, A1.token)).boatId };
+    for(const token of [null]) assert.equal((await put({ ownerName: 'X' }, token)).status, 401);
+    for(const bad of [{}, { ownerName: ' ' }, { companyName: '' }, { companyName: 'Boat ' + B1.mobile }, { gmail: 'x' }, { bankAccountName: 'A' }, { bankAccountName: '', bankAccountNumber: '7730000111' }, { bankAccountName: 'A', bankAccountNumber: 'abc12' },
+      { viberLink: 'javascript:alert(1)' }, { viberLink: 'https://example.com/x' }, { whatsappLink: '3301234' }, { whatsappLink: 'https://notwhatsapp.com/x' }, { trackingLink: 'hello' }, { trackingLink: '7711111' }]) assert.ok((await put(bad)).status >= 400, JSON.stringify(bad));
+    const r = await put({ ownerName: ' Ann  Ali ', companyName: 'Coral ' + A1.mobile, gmail: 'ann@example.com' });
+    assert.deepEqual([r.status, r.organization.ownerName, r.organization.companyName, r.organization.gmail], [200, 'Ann Ali', 'Coral ' + A1.mobile, 'ann@example.com']);
+    // The company's account and links go to boats without their own.
+    await put({ bankAccountName: 'Coral', bankAccountNumber: '7730 000 111', whatsappLink: '+960 771 1111', viberLink: 'invite.viber.com/?g=1', trackingLink: 'https://m.followme.mv/1' });
+    let v = await settings(A1);
+    assert.deepEqual([v.bankAccountName, v.bankAccountNumber, v.tripDefaults.whatsappLink, v.tripDefaults.viberLink, v.tripDefaults.trackingLink || ''], ['Coral', '7730000111', '7711111', 'https://invite.viber.com/?g=1', '']);
+    assert.equal(v.tripDefaults.boatContacts, A1.mobile);
+    const sv = await get(`/api/data/${second.boatId}/settings`, A1.token);
+    await call('PUT', `/api/data/${second.boatId}/settings`, { token: A1.token, body: { value: { ...sv.value, bankAccountNumber: '7730000999' }, version: sv.version } });
+    await put({ bankAccountName: 'Coral', bankAccountNumber: '7730000222', whatsappLink: '' });
+    assert.deepEqual([(await settings(A1)).bankAccountNumber, (await settings(second)).bankAccountNumber, (await settings(second)).tripDefaults.whatsappLink], ['7730000222', '7730000999', '']);
+    assert.equal((await get('/api/org/me', B1.token)).organization.bankAccountNumber || '', '');
+
+    // The number customers see: a code, and the boats that show it go along.
+    const at = (kind, step, body, token = A1.token) => post(`/api/org/number/${kind}/${step}`, body, token);
+    assert.equal((await at('company', 'start', { mobile: '7533331' }, null)).status, 401);
+    assert.equal((await at('company', 'start', { mobile: B1.mobile })).status, 409);
+    await q('UPDATE boats SET mobile = $1 WHERE id = $2', ['7533330', second.boatId]);
+    await at('company', 'start', { mobile: '7533331' });
+    assert.equal((await at('company', 'code', { mobile: '7533331', code: texts().pop().code })).number, '7533331');
+    assert.deepEqual([(await settings(A1)).tripDefaults.boatContacts, (await settings(second)).tripDefaults.boatContacts], ['7533331', A1.mobile]);
+
+    // The number they sign in with: password and a code, never one in use.
+    const mine = (mobile, passkey = A1.passkey) => at('owner', 'start', { mobile, passkey });
+    assert.equal((await mine('7533332', 'wrong')).status, 400);
+    assert.equal((await mine(B1.mobile)).status, 409);
+    const C1 = await signUp(), cs = await get(C1.data + 'settings', C1.token);
+    assert.equal((await call('PUT', C1.data + 'settings', { token: C1.token, body: { version: cs.version, value: { ...cs.value, staffUsers: [{ id: 'own-1', name: 'Moosa', mobile: '7544441', pin: '4321', status: 'approved' }] } } })).status, 200);
+    assert.equal((await mine('7544441')).status, 409);
+    assert.equal((await mine('7533330')).next, 'code'); // even one a boat confirmed
+    await q("UPDATE number_codes SET sent_at = sent_at - interval '61 seconds'");
+    assert.equal((await mine('7533332')).next, 'code');
+    assert.equal((await get('/api/org/me', A1.token)).organization.mobile, A1.mobile);
+    assert.equal((await at('owner', 'code', { mobile: '7533332', code: texts().pop().code })).done, true);
+    const me = (await get('/api/org/me', A1.token)).organization;
+    assert.deepEqual([me.mobile, me.contactNumber], ['7533332', '7533331']);
+    assert.equal((await post('/api/org-login', { mobile: '7533332', passkey: A1.passkey })).status, 200);
+    assert.equal((await post('/api/org-login', { mobile: A1.mobile, passkey: A1.passkey })).status, 401);
+    // Once the code is typed, a number somebody else took meanwhile is refused.
+    await q("UPDATE number_codes SET sent_at = sent_at - interval '61 seconds'");
+    await mine('7533334');
+    const late = texts().pop().code;
+    await q('UPDATE organizations SET mobile = $1 WHERE id = $2', ['7533334', B1.organizationId]);
+    assert.equal((await at('owner', 'code', { mobile: '7533334', code: late })).status, 409);
   });
   await t.test('a suspended boat is closed to everybody', async () => {
     const C = await crew(await signUp());
