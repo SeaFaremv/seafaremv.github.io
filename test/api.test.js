@@ -1621,9 +1621,9 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   });
 
   await t.test('admin addresses need the admin session', async () => {
-    const source = ['server.js', 'admin-api.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+    const source = ['server.js', 'admin-api.js', 'admin-usage-api.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
     const routes = [...source.matchAll(/^ *app\.(get|post|put|delete)\('(\/api\/admin\/[^']+)'/gm)].map(m => [m[1].toUpperCase(), m[2].replace(/:\w+/g, 'none')]).filter(r => r[1] !== '/api/admin/login');
-    assert.ok(routes.length > 28);
+    assert.ok(routes.length > 31);
     assert.ok(routes.some(r => r[1] === '/api/admin/overview'));
     for(const [method, p] of routes){
       for(const token of [undefined, A.token]) assert.equal((await call(method, p, { token, body: method === 'GET' ? undefined : { username: 'boss', passkey: 'secret1' } })).status, 401, `${method} ${p}`);
@@ -2083,6 +2083,73 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await get('/api/admin/log', admin)).log.length, log.length, 'what was refused is not in it');
     assert.equal((await post('/api/admin/sign-out-others', {}, admin)).status, 200);
     assert.deepEqual([(await get('/api/admin/log', other)).status, (await get('/api/admin/log', admin)).devices], [401, 1]);
+  });
+  await t.test('the super admin sees what each boat did in the app', async () => {
+    const today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10), month = today.slice(0, 7), at = new Date().toISOString();
+    const F = await crew(await signUp({ ownerType: 'speedboat', companyName: 'Manta Express', boatName: 'Manta 1' })), K = await crew(await signUp({ companyName: 'Tuna Supply', boatName: 'Tuna 1' }));
+    const lines = async () => { const x = await get('/api/admin/usage-lines', admin); return x.points.at(-1); }, was = await lines();
+    const own = async (method, p, body) => { const x = await call(method, `/api/speed/${F.boatId}${p}`, { token: F.token, body }); assert.equal(x.status, 200, `${method} ${p}: ${x.error}`); return x; };
+    await own('PUT', '/seats', { port: { rows: 2, cols: 2 }, star: { rows: 2, cols: 2 }, off: [], passengers: 8 });
+    await own('PUT', '/routes/usage-route', { stops: ['Male', 'Maafushi'], fares: { '0-1': { local: 150, usd: 20 } }, childPct: 50, parcel: 40 });
+    await own('POST', '/trips', { id: 'usage-trip-1', boatId: F.boatId, routeId: 'usage-route', day: today, leaves: '23:59' });
+    const book = (id, seats, method) => own('POST', '/trips/usage-trip-1/bookings', { id, from: 0, to: 1, name: 'Zaina', mobile: '7655001', method, people: seats.map(seat => ({ name: 'Z' + seat, seat })) });
+    await book('usage-book-1', ['1', '2'], 'cash'); await book('usage-book-2', ['3']); await book('usage-book-3', ['4']);
+    await own('POST', '/bookings/usage-book-3/cancel', {});
+    await q("UPDATE speed_trips SET status = 'done' WHERE id = 'usage-trip-1'");
+    for(const [i, status, paid] of [[1, 'collected', true], [2, 'collected', false], [3, 'waiting', false]]){
+      await q("INSERT INTO speed_parcels (id, code, trip_id, data, price, status, made_by, paid_at) VALUES ($1, $1, 'usage-trip-1', '{\"from\":0,\"to\":1}', 40, 'waiting', 'x', CASE WHEN $2 THEN now() END)", ['usage-parcel-' + i, paid]);
+      if(status === 'collected') await own('POST', `/parcels/usage-parcel-${i}`, { status });
+    }
+
+    // A supply boat: two delivered here, one on the way, and older ones already folded into the month.
+    const save = async (key, value) => { const x = await get(K.data + key, K.token); assert.equal((await put(K.data + key, value, K.token, x.version)).status, 200, key); };
+    const pack = (id, more) => ({ id, name: 'Hidden Sender', mobile: '7000009', island: 'Feridhoo', status: 'delivered', items: [], total: 100, createdAt: at, deliveredAt: at, ...more });
+    const packs = [pack('U1', { paid: true, invoiceId: 'i1' }), pack('U2', { invoiceId: 'i2', total: 50 }), pack('U3', { status: 'loaded', deliveredAt: null }), pack('U4', { paid: true, foldedIntoReport: true, total: 999 })];
+    await save('shipments', packs);
+    await save('trips', [trip({ id: 'u1', date: today, finished: true, departed: true }), trip({ id: 'u2', date: '2026-01-05' }), trip({ id: 'u3', date: today, cancelled: true })]);
+    await setSettings(K, s => { s.monthlyReports = { [month]: { revenue: 700, shipmentCount: 7, byIsland: { Maalhos: { count: 7, revenue: 700 } } } }; });
+
+    const of = async id => get(`/api/admin/boats/${id}/usage`, admin), f = await of(F.boatId), k = await of(K.boatId);
+    const pick = (x, ...keys) => keys.map(y => x[y]);
+    assert.deepEqual(pick(f.total, 'done', 'bookings', 'seats', 'lost', 'mvr', 'pkgPaid', 'pkgPaidMvr', 'pkgDue', 'pkgDueMvr'), [1, 2, 3, 1, 300, 1, 40, 1, 40]);
+    assert.deepEqual(pick(k.total, 'done', 'cancelled', 'unmarked', 'pkgPaid', 'pkgPaidMvr', 'pkgDue', 'pkgDueMvr'), [1, 1, 1, 8, 800, 1, 50]);
+    assert.deepEqual([k.months.map(x => x.month), k.months[0].done, k.places[0]], [[month, '2026-01'], 1, { place: 'Maalhos', count: 7 }]);
+    assert.deepEqual([f.places, f.trips.map(x => x.id)], [[{ place: 'Male \u2192 Maafushi', count: 3 }], ['usage-trip-1']]);
+    assert.deepEqual(k.people.map(p => [p.name, p.role, p.days]).sort(), [['Ali', 'staff', 1], ['Mona', 'manager', 1], ['Owner', 'owner', 1]]);
+    assert.equal((await get('/api/admin/boats/none/usage', admin)).status, 404);
+
+    // All boats of a month, or since the start.
+    const month1 = await get('/api/admin/usage', admin), all = await get('/api/admin/usage?month=all', admin), old = await get('/api/admin/usage?month=2026-01', admin);
+    const row = (x, id) => x.boats.find(b => b.id === id);
+    assert.deepEqual([row(month1, K.boatId).pkgPaid, row(month1, K.boatId).unmarked, row(all, K.boatId).unmarked, row(old, K.boatId).unmarked, row(old, F.boatId).bookings], [8, 0, 1, 1, 0]);
+    assert.ok(month1.people.owners >= 2 && month1.people.staff >= 4 && month1.joined.companies >= 2);
+    assert.equal(all.total.pkgPaidMvr, all.boats.reduce((n, b) => n + b.pkgPaidMvr, 0));
+    assert.equal((await get('/api/admin/usage?month=2026-13', admin)).status, 400);
+    assert.doesNotMatch(JSON.stringify([f, k, month1]), /Hidden Sender|7000009/);
+
+    // The graph: today's point, which keeps a package after the boat's list forgot it, and not one that was undone.
+    const now = await lines(), more = x => pick(x, 'people', 'trips', 'bookings', 'packages').map((n, i) => n - pick(was, 'people', 'trips', 'bookings', 'packages')[i]);
+    assert.deepEqual([now.at, more(now)], [today, [0, 2, 2, 5]]);
+    await save('shipments', [{ ...packs[1], status: 'loaded', deliveredAt: null }]);
+    assert.equal((await lines()).packages, now.packages - 1);
+    const range = p => get(`/api/admin/usage-lines?${p}`, admin), all2 = await range('all=1'), year = await range(`from=2026-01-01&to=${today}`), one = await range(`from=${today}&to=${today}`);
+    assert.deepEqual([(await range('')).points.length, all2.to, one.points.length, one.byMonth, year.byMonth, year.points[0].at, year.points.at(-1).at], [30, today, 1, false, true, '2026-01', month]);
+    assert.ok(all2.points.at(-1).people >= 7 && year.points.at(-1).packages >= 8);
+    for(const p of ['from=2026-02-30&to=2026-03-01', 'from=x', `from=${today}&to=2026-01-01`, 'from=2099-01-01&to=2099-01-02']) assert.equal((await range(p)).status, 400, p);
+
+    // Setup: what is there and what is missing, for the owner only.
+    const F1 = await get('/api/fleet/setup', F.token), K1 = await get('/api/fleet/setup', K.token);
+    assert.deepEqual([F1.routes, F1.boats.map(b => [b.name, b.seats, b.details, b.times, b.papers])], [1, [['Manta 1', 8, false, false, false]]]);
+    assert.deepEqual([K1.routes, K1.boats.length, K1.boats[0].times, K1.boats[0].seats], [0, 1, false, 0]);
+    const at2 = `/api/staff/${F.boatId}/people`;
+    assert.equal((await call('POST', at2, { token: F.token, body: { id: 'setup-captain', name: 'Cap', job: 'captain', boatId: F.boatId } })).status, 200);
+    await own('PUT', '/schedules/setup-times', { boatId: F.boatId, routeId: 'usage-route', back: false, days: [0, 1, 2, 3, 4, 5, 6], leaves: '10:00', from: today });
+    const F3 = await get('/api/fleet/setup', F.token), F2 = F3.boats[0], jobs = x => x.people.map(p => `${p.name} ${p.job}`).sort();
+    assert.deepEqual([F2.times, jobs(F1), jobs(F3)], [true, ['Ali crew', 'Bee crew', 'Mona manager'], ['Ali crew', 'Bee crew', 'Cap captain', 'Mona manager']]);
+    assert.ok([401, 403].includes((await call('POST', '/api/fleet/setup/done', { token: K.manager })).status));
+    await call('POST', '/api/fleet/setup/done', { token: F.token });
+    assert.deepEqual([F1.closed, (await get('/api/fleet/setup', F.token)).closed, (await get('/api/fleet/setup', K.token)).closed], [false, true, false]);
+    assert.ok([401, 403].includes((await get('/api/fleet/setup', K.manager || K.staff)).status));
   });
   await t.test('new admin credentials end the other admin sessions', async () => {
     const other = (await post('/api/admin/login', { username: 'boss', passkey: 'secret1' })).token;

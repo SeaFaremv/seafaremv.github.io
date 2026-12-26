@@ -7,13 +7,13 @@
 
 const ADMIN_TABS = [['', 'home', 'Home'], ['companies', 'fleet', 'Companies'], ['trips', 'route', 'Trips'], ['tickets', 'seat', 'Tickets'], ['more', 'more', 'More']];
 // The tab a page belongs to.
-const ADMIN_UNDER = { company: 'companies', notes: '', people: 'more', blocked: 'more', log: 'more', settings: 'more', requests: 'more', proRequests: 'more', payments: 'more' };
+const ADMIN_UNDER = { company: 'companies', boat: 'companies', usage: '', notes: '', people: 'more', blocked: 'more', log: 'more', settings: 'more', requests: 'more', proRequests: 'more', payments: 'more' };
 const ADMIN_NOTES = {
   new_signup: 'New company', resignup_after_deletion: 'Signed up again after being deleted', new_boat: 'New boat', boat_deleted: 'Boat deleted', sales_request: 'Wants to sell tickets', pending_request: 'Asks for a boat',
   speedboat_interest: 'Speedboat interest', pro_request: 'Asks for Pro', pro_paid_via_swipe: 'Paid with Swipe', pro_paid_via_redotpay: 'Paid with crypto',
 };
 const adminNoteTitle = n => ADMIN_NOTES[n.type] || 'Something new';
-const adminLook = { filter: 'all', find: '', from: 'companies', secret: null };
+const adminLook = { filter: 'all', find: '', from: 'companies', boatFrom: 'company', range: '30', dates: [], lines: null, asked: '', secret: null };
 const adminSend = (method, path, body) => withRetries(signal => api(path, { method, signal, body: body || {} }), { retries: 0, timeoutMs: 60000 });
 
 const adPill = (kind, words) => fleetPill({ good: 'delivered', wait: 'pending', none: 'in_transit' }[kind], words);
@@ -61,13 +61,13 @@ function adHome(d){
     !h.messages && ['Codes by text message', 'Off: the MsgOwl key is missing in Render'], h.lastMessage && !h.lastMessage.ok && ['Codes by text message', `The last one failed, ${adWhen(h.lastMessage.at)}. MsgOwl said: ${h.lastMessage.why}`],
     !h.phones && ['Notifications on phones', 'Off'], !h.encrypted && ['Encryption', 'Off: APP_DATA_ENCRYPTION_KEY is missing in Render'],
   ].filter(Boolean);
-  return `<h2>Home</h2>
+  return `<h2>Home</h2>${adLines()}
     ${sfList([sfLine('Notifications', d.unread ? countOf(d.unread, '1 new', '{n} new') : 'Nothing new', '', arGo('notes'))])}
     ${sfGroup('Waiting for you')}${sfList(todo) || sfEmpty('Nothing is waiting for you.')}
     ${sfGroup('Today')}${sfList([sfLine(countOf(tr.all, '1 trip', '{n} trips'), tr.all ? `${tr.open} not left yet, ${tr.sea} on the way, ${tr.done} arrived` : 'No boat has a trip today', '', arGo('trips')),
       tr.hidden ? sfLine(countOf(tr.hidden, 'Customers can\u2019t see 1 trip', 'Customers can\u2019t see {n} trips'), 'Tap to see why', '', arGo('trips')) : ''].filter(Boolean))}
     ${sfGroup('Last 7 days')}${sfSums([['Seats booked', fleetNumber(d.week.seats)], ['Paid for tickets', bothWord(d.week.mvr, d.week.usd)], ['New companies', c.newCompanies]])}
-    ${sfGroup('In the app')}${sfSums([['Companies', c.suspended ? `${c.companies}, ${c.suspended} suspended` : c.companies], ['Speedboats', c.speedboats], ['Supply boats', c.cargo], ['Staff', c.staff], ['Customers who signed up', c.customers]])}
+    ${sfGroup('In the app')}${sfList([sfLine('How the app is used', 'Trips, tickets and packages of every boat', '', arGo('usage'))])}${sfSums([['Companies', c.suspended ? `${c.companies}, ${c.suspended} suspended` : c.companies], ['Speedboats', c.speedboats], ['Supply boats', c.cargo], ['Staff', c.staff], ['Customers who signed up', c.customers]])}
     ${sfGroup('The system')}${wrong.length ? `<div class="fl-card">${wrong.map(([a, b]) => `<p class="ad-warn"><b>${esc(a)}</b><br>${esc(b)}</p>`).join('')}</div>` : ''}
     ${sfSums([!wrong.length && ['Everything', 'Working'], ['Last code sent', h.lastMessage && h.lastMessage.ok ? adWhen(h.lastMessage.at) : h.lastMessage ? 'Failed' : 'None since the last restart'], ['Version', h.version]])}`;
 }
@@ -82,16 +82,10 @@ function adCompanies(d){
     <div id="ad-none" ${list.length ? 'hidden' : ''}>${sfEmpty('No company found.')}</div>`;
 }
 function adCompany(d, id){
-  const o = d.organizations.find(x => x.id === id), back = adBack(adminLook.from, { '': 'Home', companies: 'Companies', trips: 'Trips', tickets: 'Tickets', notes: 'Notifications', people: 'People' }[adminLook.from] || 'Back', adminLook.fromArg ?? undefined);
+  const o = d.organizations.find(x => x.id === id), back = adBack(adminLook.from, { '': 'Home', companies: 'Companies', trips: 'Trips', tickets: 'Tickets', notes: 'Notifications', people: 'People', boat: 'Boat' }[adminLook.from] || 'Back', adminLook.fromArg ?? undefined);
   if(!o) return `${back}${sfEmpty('This company is not in the app any more.')}`;
   const m = adminArea.get(`/api/admin/organizations/${encodeURIComponent(id)}/more`).more, off = o.status === 'suspended', speed = adHasSpeed(o), old = o.priorDeletion;
-  const boat = b => {
-    const extra = m.boats.find(x => x.id === b.id) || {}, stopped = b.status === 'suspended', number = extra.mobile || b.contact_number;
-    return `<details class="fl-card"><summary class="fl-top"><div><b>${esc(b.name)}</b><small>${adKind(b)}</small></div>${stopped ? adPill('wait', 'Suspended') : uiIcon('chev', 'chev')}</summary>
-      ${sfSums([['Mobile number', number || 'Same as the owner'], b.kind === 'speedboat' && ['Seats', extra.seats ? 'Set up' : 'Not set up yet'], ['Added', adWhen(b.created_at)]])}
-      ${stopped ? `<p class="ad-warn">${esc([b.suspension_note, off ? '' : `${adDeleted(b.suspended_at)}.`].filter(Boolean).join(' '))}</p>` : ''}
-      ${off ? '' : `<div class="fl-pair">${sfBtn(stopped ? 'Open again' : 'Suspend', arDo(stopped ? 'boatOn' : 'boatOff', b.id))}${sfBtn('Delete', arDo('boatGone', b.id), 'btn-danger')}</div>`}</details>`;
-  };
+  const boat = b => `<button type="button" class="fl-card fl-tap" ${arDo('boat', b.id)}><div class="fl-top"><div><b>${esc(b.name)}</b><small>${adKind(b)}</small></div>${b.status === 'suspended' ? adPill('wait', 'Suspended') : uiIcon('chev', 'chev')}</div></button>`;
   const sells = { waiting: 'Waiting for you', no: 'Waiting for you', yes: 'Allowed', refused: 'Not allowed' }[o.sells];
   return `${back}<div class="fl-top ad-head"><h2>${esc(o.boat_name)}</h2>${off ? adPill('wait', 'Suspended') : adPill('good', 'Active')}</div>
     ${off ? `<div class="fl-card"><p class="ad-warn">${esc([o.suspension_note, `${adDeleted(o.suspended_at)}.`, m.due ? `Owes ${m.dueCurrency} ${fleetNumber(m.due)}.` : ''].filter(Boolean).join(' '))}</p></div>` : ''}
@@ -107,6 +101,121 @@ function adCompany(d, id){
     ${sfGroup('Trips, next 7 days')}${m.trips.map(x => adTrip(x, true)).join('') || sfEmpty('No trips planned.')}
     ${sfGroup('Authenticator secret')}<div class="fl-card"><p class="fl-hint">For an owner who lost the authenticator app and forgot the PIN. Give it only to the owner.</p>${adminLook.secret && adminLook.secret.id === id ? `<p class="ad-secret">${esc(adminLook.secret.words || 'Not set')}</p>` : ''}${sfBtn(adminLook.secret && adminLook.secret.id === id ? 'Hide' : 'Show', arDo('secret', id))}</div>
     <div class="fl-stack">${sfBtn(off ? 'Open the company again' : 'Suspend the company', arDo(off ? 'orgOn' : 'orgOff', id))}${sfBtn('Delete the company', arDo('orgGone', id), 'btn-danger')}</div>`;
+}
+/* ---------------- The graph on Home ----------------
+   Four counts on one scale. Pressing or sliding on it shows one day; the same
+   numbers are in the table under it. */
+const AD_LINES = [['people', 'Opened the app', '#2a78d6'], ['trips', 'Trips done', '#eb6834'], ['bookings', 'Bookings made', '#1baa7f'], ['packages', 'Packages delivered', '#8a5cd6']];
+const AD_RANGES = [['7', '7 days'], ['30', '30 days'], ['12', '12 months'], ['all', 'All time']];
+// The days that are shown: a quick choice, or the two dates themselves.
+function adDates(){
+  const now = todayHere(), r = adminLook.range;
+  return r === '7' ? [dayPlus(now, -6), now] : r === '30' ? [dayPlus(now, -29), now] : r === '12' ? [`${adMonthPlus(now.slice(0, 7), -11)}-01`, now] : adminLook.dates;
+}
+const adLinesPath = () => adminLook.range === 'all' ? '/api/admin/usage-lines?all=1' : `/api/admin/usage-lines?from=${adDates()[0]}&to=${adDates()[1]}`;
+const adAt = at => at.length === 7 ? adMonth(at) : dayName(at), adTick = at => at.length === 7 ? adMonth(at).slice(0, 3) : `${+at.slice(8)}/${+at.slice(5, 7)}`;
+const AD_W = 340, AD_H = 170, AD_L = 30, AD_R = 10, AD_T = 10, AD_B = 24;
+const adWhole = d => d.byMonth ? `${adMonth(d.from.slice(0, 7)).replace(/^(...)\S*/, '$1')} to ${adMonth(d.to.slice(0, 7)).replace(/^(...)\S*/, '$1')}` : d.from === d.to ? fmtDMY(d.from) : `${fmtDMY(d.from)} to ${fmtDMY(d.to)}`;
+function adTop(rows){ // a round number of 4 steps above the highest point
+  const most = Math.max(4, ...rows.flatMap(r => AD_LINES.map(([k]) => r[k]))), p = 10 ** Math.floor(Math.log10(most / 4));
+  return 4 * [1, 2, 5, 10].map(n => n * p).find(n => n * 4 >= most);
+}
+const adX = (i, n) => AD_L + (AD_W - AD_L - AD_R) * (n > 1 ? i / (n - 1) : 1);
+function adLines(){
+  const now = adminArea.get(adLinesPath()), d = now || adminLook.lines; // the ones before, until the new ones are there
+  const picked = adminLook.range === 'all' ? [d ? d.from : '', d ? d.to : ''] : adDates();
+  const box = (i, words) => `<div><label for="ad-date-${i}">${words}</label><input type="date" id="ad-date-${i}" value="${esc(picked[i])}" max="${todayHere()}" ${arDo(i ? 'dateTo' : 'dateFrom')}></div>`;
+  const head = `<div class="filter-scroll-row ad-chips">${AD_RANGES.map(([id, words]) => `<button type="button" class="filter-chip ${id === adminLook.range ? 'active' : ''}" aria-pressed="${id === adminLook.range}" ${arDo('range', id)}>${words}</button>`).join('')}</div>
+    <div class="ad-dates">${box(0, 'From')}${box(1, 'To')}</div>`;
+  // Asked for, answered, and still not there: it could not be loaded.
+  const failed = !now && !adminArea.loading && adminLook.asked === adLinesPath();
+  adminLook.asked = now ? '' : adLinesPath();
+  if(!d || failed) return `${head}<div class="fl-card ad-graph">${sfEmpty(failed ? 'Could not load. Check your connection and try again.' : 'Loading\u2026')}</div>`;
+  adminLook.lines = d;
+  const rows = d.points, top = adTop(rows), y = v => AD_T + (AD_H - AD_T - AD_B) * (1 - v / top), last = rows.length - 1;
+  const ticks = [...new Set([0, 1, 2, 3].map(i => Math.round(last * i / 3)))], sum = k => rows.reduce((n, r) => n + r[k], 0), months = d.byMonth, late = d.since && (months ? d.since.slice(0, 7) : d.since) > rows[0].at;
+  return `${head}
+    <div class="fl-card ad-graph${now ? '' : ' waiting'}"><div class="ad-graph-head"><b>Use of the app</b><small id="ad-when">${esc(adWhole(d))}</small></div>
+    <svg id="ad-lines" viewBox="0 0 ${AD_W} ${AD_H}" tabindex="0" role="img" aria-label="Line graph of the use of the app. The numbers are in the table below.">
+      ${[0, 1, 2, 3, 4].map(i => `<line x1="${AD_L}" x2="${AD_W - AD_R}" y1="${y(top * i / 4)}" y2="${y(top * i / 4)}" class="${i ? 'grid' : 'base'}"/><text x="${AD_L - 6}" y="${y(top * i / 4) + 3.5}" text-anchor="end">${fleetNumber(top * i / 4)}</text>`).join('')}
+      ${ticks.map(i => `<text x="${adX(i, rows.length)}" y="${AD_H - 6}" text-anchor="${i === last ? 'end' : i ? 'middle' : 'start'}">${esc(adTick(rows[i].at))}</text>`).join('')}
+      <line id="ad-cross" class="cross" y1="${AD_T}" y2="${AD_H - AD_B}" visibility="hidden"/>
+      ${AD_LINES.map(([k, words, colour]) => `<polyline points="${rows.map((r, i) => `${adX(i, rows.length).toFixed(1)},${y(r[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="${colour}"/><circle data-dot="${k}" cx="${adX(last, rows.length)}" cy="${y(rows[last][k])}" r="4" fill="${colour}"/>`).join('')}
+    </svg>
+    <div class="ad-key">${AD_LINES.map(([k, words, colour]) => `<div><i data-colour="${colour}"></i><span>${words}</span><b data-sum="${k}">${k === 'people' ? `up to ${fleetNumber(Math.max(...rows.map(r => r.people)))}` : fleetNumber(sum(k))}</b></div>`).join('')}</div>
+    ${late ? `<p class="fl-hint ad-under">People${months ? '' : ' and packages'} are counted since ${esc(fmtDMY(d.since))}.</p>` : ''}${months && !['12', 'all'].includes(adminLook.range) ? '<p class="fl-hint ad-under">Whole months are shown for more than 62 days.</p>' : ''}
+    <details><summary class="ad-more">Show the numbers ${uiIcon('chev', 'chev')}</summary><table class="ad-table"><thead><tr><th scope="col">${months ? 'Month' : 'Day'}</th><th scope="col">People</th><th scope="col">Trips</th><th scope="col">Bookings</th><th scope="col">Packages</th></tr></thead>
+      <tbody>${[...rows].reverse().map(r => `<tr><th scope="row">${esc(months ? `${adTick(r.at)} ${r.at.slice(0, 4)}` : fmtDMY(r.at))}</th>${AD_LINES.map(([k]) => `<td>${fleetNumber(r[k])}</td>`).join('')}</tr>`).join('')}</tbody></table></details></div>`;
+}
+function adDate(i, v){
+  const d = adminLook.range === 'all' && adminLook.lines ? [adminLook.lines.from, adminLook.lines.to] : [...adDates()];
+  if(v) d[i] = v > todayHere() ? todayHere() : v;
+  if(d[0] > d[1]) d[1 - i] = d[i]; // the other one goes along
+  Object.assign(adminLook, v ? { range: 'dates', dates: d } : {});
+  adminArea.draw();
+}
+function wireLines(root){
+  const svg = root.querySelector('#ad-lines');
+  if(!svg) return;
+  root.querySelectorAll('[data-colour]').forEach(i => { i.style.background = i.dataset.colour; });
+  const rows = adminLook.lines.points, top = adTop(rows), cross = root.querySelector('#ad-cross');
+  let at = rows.length - 1;
+  const show = i => {
+    at = Math.max(0, Math.min(rows.length - 1, i));
+    const x = adX(at, rows.length);
+    cross.setAttribute('x1', x); cross.setAttribute('x2', x); cross.setAttribute('visibility', 'visible');
+    root.querySelector('#ad-when').textContent = adAt(rows[at].at);
+    for(const [k] of AD_LINES){
+      root.querySelector(`[data-sum="${k}"]`).textContent = fleetNumber(rows[at][k]);
+      const dot = root.querySelector(`[data-dot="${k}"]`);
+      dot.setAttribute('cx', x); dot.setAttribute('cy', AD_T + (AD_H - AD_T - AD_B) * (1 - rows[at][k] / top));
+    }
+  };
+  const point = e => { const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) / r.width * AD_W; show(Math.round((x - AD_L) / (AD_W - AD_L - AD_R) * (rows.length - 1))); };
+  svg.addEventListener('pointerdown', point); svg.addEventListener('pointermove', point);
+  svg.addEventListener('keydown', e => { const by = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if(by){ e.preventDefault(); show(at + by); } });
+}
+
+/* ---------------- How the app is used ---------------- */
+const adMonth = m => `${['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'][m.slice(5) - 1]} ${m.slice(0, 4)}`;
+const adMonthPlus = (m, n) => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5) - 1 + n, 1)).toISOString().slice(0, 7);
+// What was done, as lines. A kind of boat only shows what it can do.
+function adCounts(x, kind){
+  const n = v => fleetNumber(v), speed = kind !== 'cargo';
+  return sfSums([['Trips done', n(x.done)], x.sea && ['On the way now', n(x.sea)], x.cancelled && ['Trips cancelled', n(x.cancelled)], x.unmarked && ['Past trips never marked as left', n(x.unmarked)],
+    speed && ['Bookings made', n(x.bookings)], speed && x.bookings && ['Seats booked', n(x.seats)], speed && x.bookings && ['Booked by customers in the app', n(x.byCustomers)], speed && x.lost && ['Bookings cancelled', n(x.lost)],
+    speed && ['Paid for tickets', bothWord(x.mvr, x.usd)], x.entries && ['Fuel, repairs and papers written', n(x.entries)]])
+    + `<div class="fl-card"><table class="ad-table"><thead><tr><th scope="col">Packages delivered</th><th scope="col">Packages</th><th scope="col">MVR</th></tr></thead><tbody>${[['Paid', x.pkgPaid, x.pkgPaidMvr], ['Not paid', x.pkgDue, x.pkgDueMvr], ['Total', x.pkgPaid + x.pkgDue, x.pkgPaidMvr + x.pkgDueMvr]]
+      .map(([words, many, mvr]) => `<tr><th scope="row">${words}</th><td>${n(many)}</td><td>${n(mvr)}</td></tr>`).join('')}</tbody></table></div>`;
+}
+const adDid = x => [countOf(x.done, '1 trip done', '{n} trips done'), x.kind === 'speedboat' ? countOf(x.bookings, '1 booking', '{n} bookings') : '', x.pkgPaid + x.pkgDue || x.kind !== 'speedboat' ? countOf(x.pkgPaid + x.pkgDue, '1 package delivered', '{n} packages delivered') : ''].filter(Boolean).join(', ');
+const adSince = day => `<p class="fl-hint ad-under">${day ? `Counted since ${esc(fmtDMY(day))}.` : 'Counted from now on.'}</p>`;
+function adUsage(d){
+  const all = d.month === 'all', worked = d.boats.filter(b => b.done || b.sea || b.bookings || b.packages), quiet = d.boats.filter(b => !worked.includes(b));
+  const line = b => sfLine(b.name, `${b.company === b.name ? '' : `${b.company}. `}${worked.includes(b) ? adDid(b) : adKind(b)}`, '', arDo('boat', b.id));
+  return `${adBack('', 'Home')}<h2>How the app is used</h2>
+    <div class="filter-scroll-row ad-chips"><button type="button" class="filter-chip ${all ? '' : 'active'}" aria-pressed="${!all}" ${arDo('month', d.now)}>By month</button><button type="button" class="filter-chip ${all ? 'active' : ''}" aria-pressed="${all}" ${arDo('month', 'all')}>Since the start</button></div>
+    ${all ? '' : sfStepper(esc(adMonth(d.month)), arGo('usage', adMonthPlus(d.month, -1)), d.month < d.now ? arGo('usage', adMonthPlus(d.month, 1)) : 'disabled')}
+    ${sfGroup('All boats')}${adCounts(d.total, '')}
+    ${sfGroup('Who opened the app')}${sfSums([['Owners', d.people.owners], ['Staff', d.people.staff], ['Customers', d.people.customers]])}${adSince(d.since)}
+    ${sfGroup('Joined')}${sfSums([['Companies', d.joined.companies], ['Customers', d.joined.customers]])}
+    ${worked.length ? sfGroup(`Boats that used it (${worked.length})`) + sfList(worked.map(line)) : ''}
+    ${quiet.length ? sfGroup(`Boats with nothing ${all ? 'yet' : 'this month'} (${quiet.length})`) + sfList(quiet.map(line)) : ''}`;
+}
+function adBoatPage(d, id){
+  const o = d.organizations.find(x => (x.boats || []).some(b => b.id === id)), from = adminLook.boatFrom, back = from === 'company' && !o ? adBack('companies', 'Companies') : adBack(from, from === 'usage' ? 'How the app is used' : 'Company', adminLook.boatArg ?? undefined);
+  if(!o) return `${back}${sfEmpty('This boat is not in the app any more.')}`;
+  const b = o.boats.find(x => x.id === id), u = adminArea.get(`/api/admin/boats/${encodeURIComponent(id)}/usage`), stopped = b.status === 'suspended', off = o.status === 'suspended', speed = b.kind === 'speedboat';
+  return `${back}<div class="fl-top ad-head"><h2>${esc(b.name)}</h2>${stopped || off ? adPill('wait', 'Suspended') : adPill('good', 'Active')}</div>
+    ${stopped && !off ? `<div class="fl-card"><p class="ad-warn">${esc([b.suspension_note, `${adDeleted(b.suspended_at)}.`].filter(Boolean).join(' '))}</p></div>` : ''}
+    ${sfList([sfLine(o.boat_name, `${adKind(b)} of this company`, '', arDo('boatCompany', o.id))])}
+    ${sfGroup('Since the start')}${adCounts(u.total, speed ? 'speedboat' : 'cargo')}
+    ${sfGroup('Month by month')}${u.months.map(m => `<details class="fl-card"><summary class="fl-top"><div><b>${esc(adMonth(m.month))}</b><small>${esc(adDid({ ...m, kind: b.kind }))}</small></div>${uiIcon('chev', 'chev')}</summary>${adCounts(m, speed ? 'speedboat' : 'cargo')}</details>`).join('') || sfEmpty('Nothing done in the app yet.')}
+    ${u.places.length ? sfGroup(speed ? 'Most booked ways' : 'Where its packages go') + sfSums(u.places.map(p => [p.place, countOf(p.count, speed ? '1 seat' : '1 package', speed ? '{n} seats' : '{n} packages')])) : ''}
+    ${sfGroup('Who opened the app, last 30 days')}${sfList(u.people.map(p => sfLine(p.name, `${{ owner: 'Owner', manager: 'Manager' }[p.role] || 'Staff'}, ${countOf(p.days, '1 day', '{n} days')}, last on ${p.last === u.today ? 'today' : fmtDMY(p.last)}`))) || sfEmpty('Nobody yet.')}${adSince(u.since)}
+    ${sfGroup('Latest trips')}${u.trips.map(x => adTrip(x, true)).join('') || sfEmpty('No trips in the last 30 days.')}
+    ${sfGroup('Boat')}${sfSums([['Mobile number', u.boat.mobile || b.contact_number || 'Same as the owner'], speed && ['Seats', u.boat.seats ? 'Set up' : 'Not set up yet'], ['Added', adWhen(b.created_at)]])}
+    ${off ? '' : `<div class="fl-pair">${sfBtn(stopped ? 'Open again' : 'Suspend', arDo(stopped ? 'boatOn' : 'boatOff', id))}${sfBtn('Delete', arDo('boatGone', id), 'btn-danger')}</div>`}`;
 }
 function adPro(o){
   const on = o.is_pro && (!o.pro_expires_at || new Date(o.pro_expires_at) > new Date());
@@ -126,8 +235,8 @@ function adPeople(d, q){
 }
 function adMore(){
   const rows = list => `<div class="sf-list">${list.filter(Boolean).map(([icon, words, attr]) => moreRow(icon, words, attr)).join('')}</div>`;
-  return `<h2>More</h2>${rows([['people', 'People', arGo('people')], ['bell', 'Notifications', arGo('notes')], ['share', 'Send a message to users', arDo('write')], ['phone', 'Blocked numbers', arGo('blocked')],
-    ['check', 'Boats to approve', arGo('requests')], PRO_ON && ['star', 'Asked for Pro', arGo('proRequests')], PRO_ON && ['money', 'Paid for Pro', arGo('payments')], ['report', 'What was done here', arGo('log')], ['gear', 'Settings', arGo('settings')]])}
+  return `<h2>More</h2>${rows([['people', 'People', arGo('people')], ['report', 'How the app is used', arGo('usage')], ['bell', 'Notifications', arGo('notes')], ['share', 'Send a message to users', arDo('write')], ['phone', 'Blocked numbers', arGo('blocked')],
+    ['check', 'Boats to approve', arGo('requests')], PRO_ON && ['star', 'Asked for Pro', arGo('proRequests')], PRO_ON && ['money', 'Paid for Pro', arGo('payments')], ['text', 'What was done here', arGo('log')], ['gear', 'Settings', arGo('settings')]])}
     <div class="sf-list" style="margin-top:22px;">${moreRow('out', 'Log out', arDo('logout'), '', 'danger')}</div>`;
 }
 function adNotes(d){
@@ -171,6 +280,16 @@ function adComing(id){
 }
 const adminDo = {
   company(id){ if(adminArea.view !== 'company') Object.assign(adminLook, { from: adminArea.view, fromArg: adminArea.arg, secret: null }); adminArea.go('company', id); },
+  boat(id){
+    if(!(adminArea.view === 'company' && adminLook.from === 'boat')) Object.assign(adminLook, { boatFrom: adminArea.view, boatArg: adminArea.arg });
+    adminArea.go('boat', id);
+  },
+  // Back to the company the boat was opened from, or to the company from anywhere else.
+  boatCompany(id){ if(adminLook.boatFrom === 'company') adminArea.go('company', id); else adminDo.company(id); },
+  range(r){ adminLook.range = r; adminArea.draw(); },
+  dateFrom: v => adDate(0, v),
+  dateTo: v => adDate(1, v),
+  month: m => adminArea.go('usage', m),
   filter(id){ adminLook.filter = id; adminArea.draw(); },
   allow: id => adDo('POST', `/api/admin/organizations/${id}/sales`, 'Allowed. The owner is told.', { allow: true }),
   async refuse(id){ if(await adminArea.ask('Keep customers from buying its tickets?', 'Its trips are not shown to customers. Tickets already sold stay.', 'Yes, stop it', 'No')) adDo('POST', `/api/admin/organizations/${id}/sales`, 'Saved. The owner is told.', { allow: false }); },
@@ -184,7 +303,11 @@ const adminDo = {
   orgGone: id => adSure(`Delete ${adOrg(id).boat_name} for good?`, async () => { await adminSend('DELETE', `/api/admin/organizations/${id}`); adminArea.show('companies'); adminArea.clear(); }, { more: `All its boats, trips, tickets, cargo and staff are deleted. This can\u2019t be undone. ${adComing(id)}` }),
   boatOff: id => adSure(`Suspend ${adBoat(id).name}?`, note => adminSend('POST', `/api/admin/boats/${id}/suspend`, { note }), { note: true, more: 'Nobody can use this boat in the app. After 15 days it is deleted by itself.' }),
   boatOn: id => adSure(`Open ${adBoat(id).name} again?`, () => adminSend('POST', `/api/admin/boats/${id}/unsuspend`)),
-  boatGone: id => adSure(`Delete ${adBoat(id).name} for good?`, () => adminSend('DELETE', `/api/admin/boats/${id}`), { more: 'Its trips, tickets and cargo are deleted with it. This can\u2019t be undone.' }),
+  boatGone: id => adSure(`Delete ${adBoat(id).name} for good?`, async () => {
+    const company = (adminArea.get('/api/admin/organizations').organizations.find(o => o.boats.some(b => b.id === id)) || {}).id;
+    await adminSend('DELETE', `/api/admin/boats/${id}`);
+    adminArea.show('company', company); adminArea.clear();
+  }, { more: 'Its trips, tickets and cargo are deleted with it. This can\u2019t be undone.' }),
   proOn: id => adSure('Give Pro for 30 days?', () => adminApproveProForOrganization(id)),
   proOff: id => adSure('Take Pro away?', () => adminRevokeProForOrganization(id)),
   unblock: id => adSure('Unblock this number?', () => adminSend('POST', `/api/admin/blocked-numbers/${id}/unblock`)),
@@ -246,13 +369,14 @@ const adminDo = {
 const adminArea = createArea({
   isOpen: () => state.entryMode === 'admin' && state.adminAuthed,
   source: (view, arg) => ({
-    '': '/api/admin/overview', companies: '/api/admin/organizations', company: ['/api/admin/organizations', `/api/admin/organizations/${encodeURIComponent(arg)}/more`], trips: `/api/admin/trips${arg ? `?day=${encodeURIComponent(arg)}` : ''}`,
+    '': ['/api/admin/overview', adLinesPath()], companies: '/api/admin/organizations', company: ['/api/admin/organizations', `/api/admin/organizations/${encodeURIComponent(arg)}/more`], usage: `/api/admin/usage${arg ? `?month=${encodeURIComponent(arg)}` : ''}`, boat: ['/api/admin/organizations', `/api/admin/boats/${encodeURIComponent(arg)}/usage`], trips: `/api/admin/trips${arg ? `?day=${encodeURIComponent(arg)}` : ''}`,
     tickets: `/api/admin/tickets?q=${encodeURIComponent(arg || '')}`, people: `/api/admin/people?q=${encodeURIComponent(arg || '')}`, notes: '/api/admin/notifications', blocked: '/api/admin/blocked-numbers', requests: '/api/admin/boat-requests',
     proRequests: '/api/admin/pro-requests', payments: '/api/admin/pro-payments', log: '/api/admin/log', settings: '/api/admin/settings',
   }[view]),
-  screens: { '': adHome, companies: adCompanies, company: adCompany, trips: adTrips, tickets: adTickets, people: adPeople, more: adMore, notes: adNotes, blocked: adBlocked, requests: adRequests, proRequests: adProRequests, payments: adPayments, log: adLog, settings: adSettings },
+  soft: path => path.startsWith('/api/admin/usage-lines'),
+  screens: { '': adHome, companies: adCompanies, company: adCompany, boat: adBoatPage, usage: adUsage, trips: adTrips, tickets: adTickets, people: adPeople, more: adMore, notes: adNotes, blocked: adBlocked, requests: adRequests, proRequests: adProRequests, payments: adPayments, log: adLog, settings: adSettings },
   on: adminDo,
-  reset: () => Object.assign(adminLook, { filter: 'all', find: '', from: 'companies', fromArg: null, secret: null }),
+  reset: () => Object.assign(adminLook, { filter: 'all', find: '', from: 'companies', fromArg: null, boatFrom: 'company', boatArg: null, range: '30', dates: [], lines: null, asked: '', secret: null }),
 });
 const adminDraw = adminArea.draw;
 adminArea.draw = () => { // the tabs, and what a page needs beside its buttons
@@ -262,6 +386,7 @@ adminArea.draw = () => { // the tabs, and what a page needs beside its buttons
   adminDraw();
   root.querySelectorAll('details summary').forEach(x => { if(open.includes(x.textContent)) x.parentElement.open = true; });
   for(const [id, view] of [['ad-ticket-find', 'tickets'], ['ad-people-find', 'people']]) document.getElementById(id)?.addEventListener('submit', e => { e.preventDefault(); adminArea.go(view, e.target.querySelector('input').value.trim() || undefined); });
+  wireLines(root);
   const find = document.getElementById('ad-company-find');
   if(find){
     const look = () => {

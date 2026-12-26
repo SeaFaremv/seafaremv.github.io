@@ -22,7 +22,8 @@ const sfSums = rows => `<div class="fl-card fl-stats">${rows.filter(Boolean).map
 
 /* ---------------- An area: a set of screens over the server's answers ----------------
    screens[view](data, arg) returns the page. source(view, arg) names the address
-   its data comes from (or several; the first one's answer is `data`). */
+   its data comes from (or several; the first one's answer is `data`). The page
+   doesn't wait for the ones soft(path) says yes to. */
 function createArea(o){
   const answers = {}, asked = {};
   const area = {
@@ -44,7 +45,7 @@ function createArea(o){
       if(!area.isOpen()) return;
       const root = area.root();
       if(area.form){ if(!root.querySelector('#sf-form')) drawForm(area, root); return; }
-      const paths = area.paths(), ready = paths.every(p => answers[p]);
+      const paths = area.paths(), ready = paths.every(p => answers[p] || o.soft?.(p));
       if(!ready){
         const failed = area.failed && !area.loading;
         root.innerHTML = `${area.view ? sfBack('data-ar-home', t('Back')) : ''}<div class="empty" style="padding:48px 20px;">${failed ? `${t(area.failed)}<br><button type="button" class="btn btn-primary" data-ar-again style="margin-top:16px;">${t('Try again')}</button>` : t('Loading\u2026')}</div>`;

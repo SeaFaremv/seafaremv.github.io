@@ -6,6 +6,7 @@
 // manager's or staff member's covers one boat, the admin's covers neither. A
 // customer's covers their own bookings.
 const crypto = require('crypto');
+const { maldivesDay } = require('./fleet-rules');
 
 const SESSION_DAYS = 60; // counted from the last time it was used
 const hashToken = token => crypto.createHash('sha256').update(String(token)).digest('hex');
@@ -27,6 +28,18 @@ module.exports = function createAuth(sql){
         created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
         last_used_at     TIMESTAMPTZ NOT NULL DEFAULT now()
       )`;
+    // The days somebody opened the app, for the super admin (admin-usage-api.js).
+    await sql`
+      CREATE TABLE IF NOT EXISTS app_use (
+        day              TEXT NOT NULL,
+        who              TEXT NOT NULL,
+        role             TEXT NOT NULL,
+        user_key         TEXT,
+        organization_id  TEXT REFERENCES organizations(id) ON DELETE CASCADE,
+        boat_id          TEXT REFERENCES boats(id) ON DELETE CASCADE,
+        PRIMARY KEY (day, who)
+      )`;
+    await sql`DELETE FROM app_use WHERE day < ${maldivesDay(Date.now() - 400 * 86400000)}`;
     await sql`CREATE INDEX IF NOT EXISTS sessions_boat_id_idx ON sessions (boat_id)`;
     await sql`CREATE INDEX IF NOT EXISTS sessions_organization_id_idx ON sessions (organization_id)`;
     await sql`
@@ -43,11 +56,19 @@ module.exports = function createAuth(sql){
       )`;
   }
 
+  // One line a day for each person. Never in the way of what they came to do.
+  async function countUse({ role, organizationId, boatId, userKey }){
+    if(role === 'admin') return;
+    const who = [role, boatId || organizationId || '', userKey || ''].join(':');
+    try{ await sql`INSERT INTO app_use (day, who, role, user_key, organization_id, boat_id) VALUES (${maldivesDay(Date.now())}, ${who}, ${role}, ${userKey}, ${organizationId}, ${boatId}) ON CONFLICT DO NOTHING`; }
+    catch(e){ console.error('use not counted', e); }
+  }
   async function createSession({ role, organizationId = null, boatId = null, userKey = null }){
     const token = crypto.randomBytes(32).toString('base64url');
     await sql`
       INSERT INTO sessions (token_hash, role, organization_id, boat_id, user_key)
       VALUES (${hashToken(token)}, ${role}, ${organizationId}, ${boatId}, ${userKey})`;
+    await countUse({ role, organizationId, boatId, userKey });
     // Tidied here because sign-ins are rare: no timer needed.
     await sql`DELETE FROM sessions WHERE last_used_at < now() - make_interval(days => ${SESSION_DAYS})`;
     await sql`DELETE FROM sign_in_attempts WHERE last_at < now() - interval '7 days'`;
@@ -74,9 +95,11 @@ module.exports = function createAuth(sql){
       WHERE s.token_hash = ${hash} AND s.last_used_at > now() - make_interval(days => ${SESSION_DAYS})`;
     const s = rows[0];
     if(!s) return null;
-    // Once an hour is enough to keep the 60 days sliding.
-    if(Date.now() - new Date(s.last_used_at).getTime() > 3600000){
+    // Once an hour is enough to keep the 60 days sliding, and the first time each day.
+    const before = new Date(s.last_used_at).getTime();
+    if(Date.now() - before > 3600000 || maldivesDay(before) !== maldivesDay(Date.now())){
       await sql`UPDATE sessions SET last_used_at = now() WHERE token_hash = ${hash}`;
+      await countUse({ role: s.role, organizationId: s.organization_id, boatId: s.boat_id, userKey: s.user_key });
     }
     return { hash, role: s.role, organizationId: s.organization_id, boatId: s.boat_id, userKey: s.user_key, target: s };
   }

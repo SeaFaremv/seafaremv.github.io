@@ -9,12 +9,13 @@ const rules = require('./fleet-rules');
 const { seatList } = require('./booking-rules');
 const { LEADS, EVERYONE, answer, no, madeByKey, isLead, goodId, photoOf, createNames, NOT_ALLOWED } = require('./api-tools');
 
-module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus, cargoTrips, crewOf, allowOf }){
+module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus, cargoTrips, crewOf, everyone, allowOf }){
   const { requireBoat, requireOwner } = auth;
 
   // Adds what this version needs and changes nothing that already exists.
   async function ensureSchema(){
     await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS fleet JSONB`;
+    await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS setup_done_at TIMESTAMPTZ`;
     await sql`
       CREATE TABLE IF NOT EXISTS fleet_entries (
         id           TEXT PRIMARY KEY,
@@ -133,6 +134,38 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
     app.get('/api/fleet', requireOwner, answer(async (req, res) => {
       const boats = await sql`SELECT id, name, kind, fleet, seats FROM boats WHERE organization_id = ${req.session.organizationId} AND status <> 'suspended' ORDER BY created_at`;
       res.json({ ok:true, boats: await overview(boats, req.session.organizationId) });
+    }));
+
+    // What the owner has filled in, for Setup. Only whether it is there.
+    app.get('/api/fleet/setup', requireOwner, answer(async (req, res) => {
+      const org = req.session.organizationId, boats = await sql`SELECT id, name, kind, fleet, seats FROM boats WHERE organization_id = ${org} AND status <> 'suspended' ORDER BY created_at`, ids = boats.map(b => b.id);
+      const [[o], docs, papers, plans, times, [routes], staff] = await Promise.all([
+        sql`SELECT company_named, contact_number, bank_account_number, setup_done_at, board_mins FROM organizations WHERE id = ${org}`,
+        sql`SELECT boat_id, bool_or(key = 'rates' AND jsonb_typeof(value) = 'array' AND value <> '[]'::jsonb) AS prices, bool_or(key = 'settings' AND COALESCE(value->'tripDefaults'->>'trackingLink', '') <> '') AS tracking,
+              bool_or(key = 'settings' AND COALESCE(value->>'bankAccountNumber', '') <> '') AS bank FROM app_data WHERE boat_id = ANY(${ids}::text[]) AND key IN ('rates', 'settings') GROUP BY boat_id`,
+        sql`SELECT DISTINCT boat_id FROM fleet_entries WHERE boat_id = ANY(${ids}::text[]) AND kind = 'paper'`,
+        sql`SELECT DISTINCT boat_id FROM cargo_plans WHERE boat_id = ANY(${ids}::text[])`,
+        sql`SELECT DISTINCT boat_id FROM speed_schedules WHERE boat_id = ANY(${ids}::text[]) AND (to_day IS NULL OR to_day >= ${today()})`,
+        sql`SELECT count(*)::int AS n FROM speed_routes WHERE organization_id = ${org} AND NOT gone`,
+        everyone(org),
+      ]);
+      const has = (rows, id) => rows.some(r => r.boat_id === id), doc = id => docs.find(d => d.boat_id === id) || {};
+      res.json({
+        ok:true, closed: !!o.setup_done_at, routes: routes.n, boardMins: o.board_mins,
+        people: staff.filter(p => !p.leftAt).map(p => ({ name: p.name, boatId: p.boatId, job: p.loginRole === 'manager' ? 'manager' : p.job })),
+        // Boats without an account of their own use the company's.
+        company: { named: !!o.company_named, number: !!o.contact_number, bank: !!o.bank_account_number || (boats.length > 0 && boats.every(b => doc(b.id).bank)) },
+        boats: boats.map(b => ({
+          id: b.id, name: b.name, kind: b.kind, seats: seatList(b.seats).length, details: ['registration', 'length', 'every', 'serviceAt', 'serviceOn'].some(k => b.fleet && b.fleet[k]), papers: has(papers, b.id), times: has(b.kind === 'speedboat' ? times : plans, b.id),
+          prices: !!doc(b.id).prices, tracking: !!doc(b.id).tracking,
+        })),
+      });
+    }));
+
+    // The owner is finished with Setup: it is not shown again, on any phone.
+    app.post('/api/fleet/setup/done', requireOwner, answer(async (req, res) => {
+      await sql`UPDATE organizations SET setup_done_at = COALESCE(setup_done_at, now()) WHERE id = ${req.session.organizationId}`;
+      res.json({ ok:true });
     }));
 
     app.get('/api/fleet/:boatId', requireBoat(...EVERYONE), answer(async (req, res) => {

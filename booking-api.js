@@ -618,6 +618,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       else if(rules.PARCEL_STEPS.includes(v.status)){
         if(!isLead(req.session) && rules.PARCEL_STEPS.indexOf(v.status) < rules.PARCEL_STEPS.indexOf(p.status)) return no(res, 403, 'Only the owner or a manager can change this.');
         await sql`UPDATE speed_parcels SET status = ${v.status} WHERE id = ${p.id}`;
+        // The day it was delivered, for the super admin's graph.
+        if(v.status === 'collected') await sql`INSERT INTO delivered_packages (boat_id, id, day) SELECT boat_id, ${p.id}, ${today()} FROM speed_trips WHERE id = ${p.trip_id} ON CONFLICT DO NOTHING`;
+        else await sql`DELETE FROM delivered_packages WHERE id = ${p.id}`;
       } else return no(res, 400, 'Something went wrong. Try again.');
       res.json({ ok:true });
     }));
@@ -759,7 +762,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       WHERE t.day BETWEEN ${from} AND ${to} AND (${organizationId}::text IS NULL OR o.id = ${organizationId}) ORDER BY t.day, t.leaves LIMIT 500`;
     // Why customers can't find a trip, if they can't.
     const hidden = t => isPublicTrip(t) ? '' : t.org_status !== 'active' ? 'The company is suspended' : t.boat_status !== 'active' ? 'The boat is suspended' : t.sells !== 'yes' ? 'Ticket sales are not allowed yet' : 'The company needs Pro';
-    return (await withNumbers(rows)).map((t, i) => ({ id: t.id, kind: 'speedboat', boat: t.boatName, company: rows[i].company, organizationId: rows[i].organization_id, day: t.day, leaves: t.leaves, stops: t.stops, status: t.status, seats: t.seats, sold: t.sold, boarded: t.boarded, slips: t.slips, unpaid: t.unpaid, hidden: hidden(rows[i]) }));
+    return (await withNumbers(rows)).map((t, i) => ({ id: t.id, kind: 'speedboat', boatId: rows[i].boat_id, boat: t.boatName, company: rows[i].company, organizationId: rows[i].organization_id, day: t.day, leaves: t.leaves, stops: t.stops, status: t.status, seats: t.seats, sold: t.sold, boarded: t.boarded, slips: t.slips, unpaid: t.unpaid, hidden: hidden(rows[i]) }));
   }
   async function findTickets(q, most){
     await releaseAll();

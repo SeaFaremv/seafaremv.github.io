@@ -6856,12 +6856,13 @@ function renderMore(){
       owner && !speed && moreRow('qr','Customers and boat QR code','data-sub="customers"'),
       moreRow('seat','Buy a speedboat ticket','data-act="tickets"'),
     ].map(x => x || ''))}
-    <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}</div>
+    <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}${owner ? moreRow('check','Setup','data-sub="setup" hidden','<span id="setup-left"></span>') : ''}</div>
     <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>
     <p class="made-by">seePlan<br>by <a href="https://viyafaari.app" target="_blank" rel="noopener">viyafaari.app</a></p>`;
   panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
   wireMoreRows(panel);
   document.getElementById('settings-open').addEventListener('click', () => { settingsPart = ''; openSettingsPopup(); });
+  if(owner) setupBadge(document.getElementById('setup-left'));
   if(settingsAgain){ settingsAgain = false; openSettingsPopup(); }
 }
 function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
@@ -6937,23 +6938,24 @@ function closeSettingsPopup(){
 window.addEventListener('hashchange', () => { if(location.hash !== '#settings') closeSettingsPopup(); });
 // Back from one setting: the popup is open again where it was.
 function backToSettings(){
+  if(fromSetup){ backToSetup(); return; }
   if(window.inBoatSettings?.()){ navigateToSettingsSubtab('boat'); document.getElementById('panel').scrollTop = 0; return; }
   settingsAgain = true; navigateToSettingsSubtab('menu'); document.getElementById('panel').scrollTop = 0;
 }
 function renderSettings(){
   const panel = document.getElementById('panel');
   const isManager = state.role === 'manager';
-  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat','number'];
+  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat','number','setup'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
   if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
-  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time', number:'Mobile number' };
-  const page = ['reports', 'customers'].includes(state.settingsTab); // these are on More itself
+  const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time', number:'Mobile number' };
+  const page = ['reports', 'customers', 'setup'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
-    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(window.inBoatSettings?.() ? window.settingsBoatName() : t(page ? 'More' : 'Settings'))}</button>
+    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : window.inBoatSettings?.() ? window.settingsBoatName() : t(page ? 'More' : 'Settings'))}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>${window.whichBoat?.(state.settingsTab) || ''}
     <div id="settings-body"></div>`;
   document.getElementById('settings-back-btn').addEventListener('click', () => { if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
-  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, boarding:() => boardingTime.draw(), number:() => renderBoatNumber() })[state.settingsTab]();
+  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, setup:drawSetup, boarding:() => boardingTime.draw(), number:() => renderBoatNumber() })[state.settingsTab]();
 }
 /* ---------------- Customers: start, send, find ---------------- */
 function customerHash(tab){ return `c/${CURRENT_BOAT_ID}/${tab}`; }

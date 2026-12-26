@@ -40,7 +40,7 @@ const staffGaps = require('./staff-gaps')({ sql, notify, onTrip: (...x) => staff
 const tripCrew = require('./trip-crew')({ sql, elsewhere, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
 const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
-const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), cargoTrips: cargo, allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
+const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), cargoTrips: cargo, allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days), everyone: id => staff.everyone(id) });
 const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices });
 const admin = require('./admin-api')({ sql, auth, notify, booking, encrypted: !!process.env.APP_DATA_ENCRYPTION_KEY });
 const { PRO_ON } = require('./plans');
@@ -282,6 +282,7 @@ app.put('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
     }
     const saved = await saveDoc(boatId, key, storedValue, version, saveId);
     if (saved === null) return outOfDate();
+    if (key === 'shipments') await admin.packages(boatId, storedValue);
     notices.cargo(req.session.target.boat_org, boatId, news, req.session);
     // Anyone removed from the boat, or given a new PIN, is signed out now.
     if (key === 'settings') {

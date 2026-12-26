@@ -280,8 +280,8 @@ async function openFleetBoat(boatId, view, tripId){
 let settingsBoat = ''; // set while a page was opened from there, and leads back
 let settingsFromFleet = false; // opened with the button on the boat's card
 function inBoatSettings(){ return state.role === 'owner' && !!settingsBoat && settingsBoat === CURRENT_BOAT_ID; }
-function fleetFromSettings(){ return state.tab === 'fleet' && !!(fleet.form?.fromMore || (inBoatSettings() && ['papers', 'fuel', 'faults'].includes(fleet.view))); }
-function leaveBoatSettings(){ settingsBoat = ''; settingsFromFleet = false; }
+function fleetFromSettings(){ return state.tab === 'fleet' && !!(fleet.form?.fromMore || (inBoatSettings() && ['papers', 'fuel', 'faults'].includes(fleet.view)) || (fromSetup && fleet.view === 'crew')); }
+function leaveBoatSettings(){ fromSetup = false; settingsBoat = ''; settingsFromFleet = false; }
 function settingsBoatName(){ return ((state.orgBoats || []).find(b => b.id === CURRENT_BOAT_ID) || {}).name || t('Boat'); }
 const usableBoats = () => { const all = state.orgBoats || []; return all.filter(b => b.status !== 'suspended' && (b.is_primary || isOrgPro() || all.length === 1)); };
 // These are kept for each boat. Opened from the settings, the owner says which.
@@ -344,7 +344,7 @@ function oneBoatSettings(panel){
     if(go === 'weeks'){ leaveBoatSettings(); openPlan('weeks'); return; }
     if(go === 'seats'){ openBookingSetting('seats', CURRENT_BOAT_ID); return; }
     if(!['details', 'papers', 'fuel', 'faults'].includes(go)){ panel.scrollTop = 0; navigateToSettingsSubtab(go); return; }
-    if(!fleetBoat() && !(await loadFleetBoat())){ alert(t('Could not load. Check your connection and try again.')); return; }
+    if(!(await loadFleetBoat()) && !fleetBoat()){ alert(t('Could not load. Check your connection and try again.')); return; }
     Object.assign(fleet, go === 'details' ? { view: 'boat', form: { kind: 'details', fromMore: true } } : { view: go, form: null });
     location.hash = 'fleet';
   }));
@@ -384,7 +384,7 @@ function renderFleet(){
   if(!ready || Date.now() - fleet.loadedAt > 5000) refreshFleet();
 }
 function backButton(to, words){ return `<button type="button" class="btn-link sf-back" data-fl-view="${to}">${uiIcon('back')}${escapeHtml(words)}</button>`; }
-function backToBoat(b){ return fleetFromSettings() ? `<button type="button" class="btn-link sf-back" data-fl-settings>${uiIcon('back')}${escapeHtml(b.name)}</button>` : backButton('boat', b.name); }
+function backToBoat(b){ return fleetFromSettings() ? `<button type="button" class="btn-link sf-back" data-fl-settings>${uiIcon('back')}${escapeHtml(fromSetup ? t('Setup') : b.name)}</button>` : backButton('boat', b.name); }
 
 function listScreen(){
   const details = new Map(fleet.boats.map(b => [b.id, b])), all = state.orgBoats || fleet.boats;
@@ -582,7 +582,7 @@ function renderFleetForm(panel){
   };
   const [title, inside, save] = forms[kind]();
   const removable = entry && entry.canEdit;
-  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="fl-back">${uiIcon('back')}${escapeHtml(fleetFromSettings() && kind === 'details' ? settingsBoatName() : t('Back'))}</button>
+  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="fl-back">${uiIcon('back')}${escapeHtml(fromSetup && fleet.form.fromMore ? t('Setup') : fleetFromSettings() && kind === 'details' ? settingsBoatName() : t('Back'))}</button>
     <h2>${t(title)}</h2><p class="sub">${escapeHtml(kind === 'boat' ? (state.orgData?.companyNamed ? tf('It is added under {company}.', { company: state.orgData.companyName }) : t('It is added to your account at once.')) : [(b && b.name) || _boatNameCache[CURRENT_BOAT_ID], entry ? fleetWhen(entry.at) : ''].filter(Boolean).join(', '))}</p>
     <form id="fl-form" class="sf-card" novalidate>${inside}<div class="pin-error" id="fl-error" role="alert"></div>
       <button type="submit" class="btn btn-primary btn-lg" id="fl-save">${t(save)}</button></form>

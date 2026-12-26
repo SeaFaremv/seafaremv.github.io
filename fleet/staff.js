@@ -25,6 +25,8 @@ const staff = createArea({
   screens: { '': staffHome, person: personScreen, setup: personSettings, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen, payslip: payslipScreen },
   on: {
     add: () => staff.openForm(personForm()),
+    setup: () => backToSettings(),
+    return: () => staffReturn(),
     allow: async (arg, b) => {
       const [id, key] = arg.split('|'), on = b.getAttribute('aria-checked') !== 'true';
       b.setAttribute('aria-checked', on); // at once; drawn again from the answer
@@ -135,8 +137,9 @@ async function staffListIn(box){
   try{ const data = await fleetGet(staffPath()); if(box.isConnected) draw(data); }
   catch(e){ console.error('staff list failed', e); if(box.isConnected && !known) box.innerHTML = `<div class="empty">${t(fleetFailure(e))}</div>`; }
 }
-let cameFromSettings = false, justAdded = false;
+let cameFromSettings = false, justAdded = false, staffReturn = null; // staffReturn: back to the page a person was opened from
 async function openStaffPerson(id){
+  staffReturn = null;
   if(!id && !staff.get(staffPath())){ staff.show(''); await staff.refresh(); if(!staff.get(staffPath())){ alert(t(staff.failed)); return; } }
   staff.show(id ? 'setup' : '', id || null); staff.stale();
   cameFromSettings = true;
@@ -145,15 +148,15 @@ async function openStaffPerson(id){
 }
 // A person's settings and their days are two pages; the one opened first leads back.
 const personBack = id => cameFromSettings ? sfBack(arGo('setup', id), t('Settings')) : sfBack(arGo(''), t('Staff'));
-const setupBackOf = id => cameFromSettings ? sfBack(arDo('settings'), t('Staff settings')) : justAdded ? sfBack(arGo(''), t('Staff')) : sfBack(arGo('person', id), t('Back'));
+const setupBackOf = id => fromSetup ? sfBack(arDo('setup'), t('Setup')) : staffReturn ? sfBack(arDo('return'), t('Back')) : cameFromSettings ? sfBack(arDo('settings'), t('Staff settings')) : justAdded ? sfBack(arGo(''), t('Staff')) : sfBack(arGo('person', id), t('Back'));
 function staffFromSettings(){ return cameFromSettings && (!!staff.view || !!staff.form); } // also asked by the tabs
 
 function staffHome(data){
-  cameFromSettings = justAdded = false;
+  cameFromSettings = justAdded = false; staffReturn = null;
   const { people } = data, here = people.filter(p => p.now === 'work').length, waiting = data.leave.filter(l => l.status === 'waiting');
   const due = people.flatMap(p => p.papers.filter(x => x.due).map(x => ({ p, x }))), pending = ((state.settings || {}).pendingStaff || []).length;
   const line = p => sfLine(p.name, [t(JOB_NAMES[p.job]), data.boats.length > 1 || !p.boatId ? boatOf(data, p) : ''].filter(Boolean).join(', '), dayPill(p.now), arGo('person', p.id));
-  return `${staffInMore() ? sfBack(arDo('more'), t('More')) : ''}<h2>${t('Staff')}</h2><p class="sub">${people.length === 1 ? tf('1 person, {b} at work today', { b: here }) : tf('{a} people, {b} at work today', { a: people.length, b: here })}</p>
+  return `${fromSetup ? sfBack(arDo('setup'), t('Setup')) : staffInMore() ? sfBack(arDo('more'), t('More')) : ''}<h2>${t('Staff')}</h2><p class="sub">${people.length === 1 ? tf('1 person, {b} at work today', { b: here }) : tf('{a} people, {b} at work today', { a: people.length, b: here })}</p>
     ${waiting.length ? sfGroup(t('Leave request')) + waiting.map(l => leaveRequest(data, l)).join('') : ''}
     ${due.length ? sfGroup(t('Needs attention')) + sfList(due.map(({ p, x }) => sfLine(`${p.name}: ${crewPaperName(x)}`, tf('Ends {date}', { date: fmtDMY(x.ends) }), x.ends < data.today ? fleetPill('bad', t('Ended')) : fleetPill('pending', t('Soon')), arGo('person', p.id)))) : ''}
     ${people.length ? sfList(people.map(line)) : sfEmpty(t('Nobody is on the list yet.'))}
@@ -285,17 +288,17 @@ function downloadFile(file){
 }
 
 /* ---------------- Forms ---------------- */
-function personForm(p, boatId){
-  const data = staff.get(staffPath()), id = p ? p.id : newEntryId();
+function personForm(p, boatId, jobs){
+  const data = staff.get(staffPath()), id = p ? p.id : newEntryId(), only = jobs && jobs.length === 1 && jobs[0];
   return {
-    title: p ? 'Name, job and boat' : 'Add a person', sub: p ? '' : t('They sign in to the app with this mobile number. You get the link after saving.'),
+    title: p ? 'Name, job and boat' : { captain: 'Add a captain', crew: 'Add crew', engineer: 'Add an engineer' }[only] || 'Add a person', sub: p ? '' : t('They sign in to the app with this mobile number. You get the link after saving.'),
     fields: [
       { id: 'name', label: 'Name', type: 'text', value: p && p.name }, { id: 'mobile', label: 'Mobile number', type: 'tel', value: p && p.mobile, hint: 'Leave it empty for somebody who doesn\u2019t use the app.' },
-      { id: 'job', label: 'Job', type: 'select', value: p ? p.job : 'crew', options: options(JOB_NAMES), hint: 'Captains and the ticket office can book seats for customers. You can change this for each person.' },
+      only ? null : { id: 'job', label: 'Job', type: 'select', value: p ? p.job : jobs ? jobs[0] : 'crew', options: options(JOB_NAMES).filter(([job]) => !jobs || jobs.includes(job)), hint: 'Captains and the ticket office can book seats for customers. You can change this for each person.' },
       state.role === 'owner' ? { id: 'boatId', label: 'Boat', type: 'select', value: p ? p.boatId || '' : boatId || (data.boats[0] || {}).id, options: [...data.boats.map(b => [b.id, b.name]), ['', t('No boat, or all boats')]] } : null,
     ],
     check: v => v.name ? '' : 'Enter the name.',
-    submit: v => sfSend(p ? 'PUT' : 'POST', staffPath(p ? `/people/${id}` : '/people'), { ...v, id }),
+    submit: v => sfSend(p ? 'PUT' : 'POST', staffPath(p ? `/people/${id}` : '/people'), { ...(only && { job: only }), ...v, id }),
     done: () => { showToast(t('Saved')); if(!p) justAdded = true; staff.go('setup', id); },
     ...(p && { remove: { label: 'Remove from staff', ask: 'Remove this person?', more: p.signIn ? 'Their sign-in to the app stops working too.' : '', path: staffPath(`/people/${id}`), done: () => { refreshSettings(); if(cameFromSettings) toStaffSettings(); else staff.go(''); } } }),
   };
@@ -337,8 +340,9 @@ function rulesForm(set){
     done: () => { showToast(t('Saved')); toStaffSettings(); },
   };
 }
-function toStaffSettings(){ staff.show(''); staff.stale(); navigateToSettingsSubtab('staff'); }
+function toStaffSettings(){ if(fromSetup){ backToSettings(); return; } staff.show(''); staff.stale(); navigateToSettingsSubtab('staff'); }
 async function openAllStaff(){
+  staffReturn = null;
   staff.show(''); staff.stale(); await staff.refresh();
   const data = staff.get(staffPath());
   if(!data || !data.rules){ alert(t(staff.failed || 'The app is being updated. Try again in a few minutes.')); return; }

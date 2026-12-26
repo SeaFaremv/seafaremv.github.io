@@ -5,6 +5,7 @@
 //
 // Pay, ID card numbers, slips and bank accounts are not shown here.
 const sms = require('./sms');
+const createUsage = require('./admin-usage-api');
 const { answer, no } = require('./api-tools');
 const { maldivesDay, day: dateOf, text } = require('./fleet-rules');
 
@@ -43,7 +44,10 @@ module.exports = function createAdmin({ sql, auth, notify, booking, encrypted })
         about  TEXT NOT NULL DEFAULT ''
       )`;
     await sql`DELETE FROM admin_log WHERE at < now() - make_interval(days => ${KEEP_LOG_DAYS})`;
+    await usage.ensureSchema();
   }
+
+  const usage = createUsage({ sql, auth, tripsBetween: (...a) => tripsBetween(...a) });
 
   /* ---------------- What was done here ---------------- */
   // The name is read before the work: afterwards it may be gone.
@@ -83,7 +87,7 @@ module.exports = function createAdmin({ sql, auth, notify, booking, encrypted })
     WHERE d.key = 'trips' AND x->>'date' BETWEEN ${from} AND ${to} AND (${organizationId}::text IS NULL OR o.id = ${organizationId})
     ORDER BY x->>'date', x->>'departureTime' LIMIT 500`;
   const showCargo = r => ({
-    id: String(r.trip.id), kind: 'cargo', boat: r.boat, company: r.company, organizationId: r.organization_id, day: r.trip.date, leaves: r.trip.departureTime || '',
+    id: String(r.trip.id), kind: 'cargo', boatId: r.boat_id, boat: r.boat, company: r.company, organizationId: r.organization_id, day: r.trip.date, leaves: r.trip.departureTime || '',
     stops: [r.trip.origin, ...(Array.isArray(r.trip.destinations) ? r.trip.destinations : [])].filter(x => typeof x === 'string' && x),
     status: r.trip.cancelled ? 'cancelled' : r.trip.finished ? 'done' : r.trip.departed ? 'sea' : 'open',
   });
@@ -93,6 +97,7 @@ module.exports = function createAdmin({ sql, auth, notify, booking, encrypted })
   }
 
   function addRoutes(app){
+    usage.addRoutes(app);
     app.get('/api/admin/overview', requireAdmin, answer(async (req, res) => {
       const now = today();
       const [[n], waiting, leaving, trips, [asked]] = await Promise.all([
@@ -189,5 +194,5 @@ module.exports = function createAdmin({ sql, auth, notify, booking, encrypted })
       res.json({ ok:true });
     }));
   }
-  return { ensureSchema, addRoutes, watch };
+  return { ensureSchema, addRoutes, watch, packages: usage.packages };
 };

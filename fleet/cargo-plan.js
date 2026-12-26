@@ -11,6 +11,7 @@ const plan = createArea({
   screens: { '': comingTrips, weeks: weeklyTrips, trip: plannedTrip },
   on: {
     leave: () => leavePlan(),
+    setup: () => backToSettings(),
     trip: id => openPlan('trip', id),
     form: arg => openPlanForm(arg),
     crew: arg => {
@@ -112,7 +113,7 @@ function comingTrips(data){
 }
 function weeklyTrips(data){
   const line = p => sfLine(`${p.leaves} ${sfWay([p.origin, ...p.destinations])}`, [daysWords(p.days), p.loading ? `${t('Loading')} ${p.loading}` : '', p.from > data.today ? tf('from {date}', { date: fmtDMY(p.from) }) : '', p.to ? tf('until {date}', { date: fmtDMY(p.to) }) : ''].filter(Boolean).join(', '), '', arDo('form', p.id));
-  return `${sfBack(arGo(''), t('Coming trips'))}<h2>${t('Weekly trips')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
+  return `${fromSetup ? sfBack(arDo('setup'), t('Setup')) : sfBack(arGo(''), t('Coming trips'))}<h2>${t('Weekly trips')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
     ${sfList(data.plans.map(line)) || sfEmpty(t('No weekly trips yet.'))}
     ${sfBtn(t('Add a weekly trip'), `${arDo('form', 'week')} style="width:100%;"`, 'btn-primary')}`;
 }

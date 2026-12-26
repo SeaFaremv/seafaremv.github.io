@@ -569,3 +569,21 @@ CREATE TABLE IF NOT EXISTS push_keys (
   public_key   TEXT NOT NULL,
   private_key  TEXT NOT NULL
 );
+
+-- The days people opened the app, and the day each package was delivered (super admin)
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS setup_done_at TIMESTAMPTZ; -- the owner is finished with Setup
+CREATE TABLE IF NOT EXISTS app_use (
+  day              TEXT NOT NULL,
+  who              TEXT NOT NULL,
+  role             TEXT NOT NULL,
+  user_key         TEXT,
+  organization_id  TEXT REFERENCES organizations(id) ON DELETE CASCADE,
+  boat_id          TEXT REFERENCES boats(id) ON DELETE CASCADE,
+  PRIMARY KEY (day, who)
+);
+CREATE TABLE IF NOT EXISTS delivered_packages (
+  boat_id  TEXT NOT NULL REFERENCES boats(id) ON DELETE CASCADE,
+  id       TEXT NOT NULL,
+  day      TEXT NOT NULL,
+  PRIMARY KEY (boat_id, id)
+);

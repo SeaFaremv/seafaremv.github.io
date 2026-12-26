@@ -20,6 +20,7 @@ api-tools.js          <- small things the files below share
 staff-api.js          <- staff list, work days, leave, papers, salaries
 staff-rules.js        <- how a salary is worked out
 admin-api.js          <- super admin: overview, trips, tickets, people, messages, list of what was done
+admin-usage-api.js    <- super admin: what each boat did (trips, tickets, packages) and who opens the app
 booking-api.js        <- speedboat seats, routes, trips, tickets, parcels, passenger pages
 booking-rules.js      <- seat numbers, prices, who can still board where
 customer-api.js       <- customers' sign-up, sign-in (also with a boat's PIN) and their tickets
@@ -60,12 +61,12 @@ If you're keeping your existing Render service and just swapping databases:
 1. Go to your service on [Render](https://dashboard.render.com) -> **Environment**.
 2. Update `DATABASE_URL` to the new Neon connection string from step 1.
 3. Save -- Render will automatically redeploy with the new value.
-4. While you're there, upload the latest `server.js`, `auth.js`, `access.js`, `fleet-api.js`, `fleet-rules.js`, `api-tools.js`, `staff-api.js`, `staff-rules.js`, `booking-api.js`, `booking-rules.js`, `money-api.js`, `admin-api.js`, `neon-schema.sql` and `package.json`
+4. While you're there, upload the latest `server.js`, `auth.js`, `access.js`, `fleet-api.js`, `fleet-rules.js`, `api-tools.js`, `staff-api.js`, `staff-rules.js`, `booking-api.js`, `booking-rules.js`, `money-api.js`, `admin-api.js`, `admin-usage-api.js`, `neon-schema.sql` and `package.json`
    (replace the files in your GitHub repo that Render deploys from, then
    push).
 
 If you're setting up a **new** Render service too:
-1. Push `server.js`, `auth.js`, `access.js`, `fleet-api.js`, `fleet-rules.js`, `api-tools.js`, `staff-api.js`, `staff-rules.js`, `booking-api.js`, `booking-rules.js`, `money-api.js`, `admin-api.js`, `package.json`, and `neon-schema.sql` to a GitHub repo.
+1. Push `server.js`, `auth.js`, `access.js`, `fleet-api.js`, `fleet-rules.js`, `api-tools.js`, `staff-api.js`, `staff-rules.js`, `booking-api.js`, `booking-rules.js`, `money-api.js`, `admin-api.js`, `admin-usage-api.js`, `package.json`, and `neon-schema.sql` to a GitHub repo.
 2. On Render, **New -> Web Service**, connect that repo.
 3. Build command: `npm install`. Start command: `npm start`.
 4. Under **Environment**, add every variable from `env.example` that applies

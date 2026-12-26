@@ -7,6 +7,7 @@ function renderAccountDetails(){
   companyPage.open = '';
   if(state.orgData && state.orgBoats){
     if(state.orgData.companyNamed === false) companyPage.open = 'company';
+    if(companyPage.want){ companyPage.open = companyPage.want; companyPage.want = ''; }
     drawCompany(body);
     return;
   }
@@ -58,7 +59,7 @@ function drawCompany(body){
   const saved = async () => { // the boats' settings may have changed along
     await Promise.all([refreshData(), loadOrg()]);
     updateHeaderLine();
-    if(body.isConnected) show('');
+    if(body.isConnected && fromSetup) backToSettings(); else if(body.isConnected) show('');
   };
   if(open.number){
     boatNumberSteps(document.getElementById('number-body'), { at: `/api/org/number/${open.number}`, password: open.number === 'owner', onDone: saved });

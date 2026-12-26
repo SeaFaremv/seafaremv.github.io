@@ -14,7 +14,7 @@ const place = { tripId: '', boatId: '', day: '', personId: '', job: '', path: ''
 const crewPath = () => `/api/staff/${place.boatId}/crew?day=${place.day}`;
 let fromMore = false; // the seats, prices and times were opened from the settings under More
 function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'sales'].includes(booking.view); }
-const setupBack = () => fromMore ? sfBack(arDo('more'), inBoatSettings() ? settingsBoatName() : t('Settings')) : sfBack(arGo(''), t('Speedboat booking'));
+const setupBack = () => fromMore ? sfBack(arDo('more'), fromSetup ? t('Setup') : inBoatSettings() ? settingsBoatName() : t('Settings')) : sfBack(arGo(''), t('Speedboat booking'));
 function openBookingSetting(view, arg){ fromMore = true; seatEdit.boatId = ''; booking.show(view, arg); location.hash = 'booking'; }
 const move = { booking: null, day: '', tripId: '', seats: [] };
 const seatEdit = { boatId: '', layout: null, undo: [], passengers: '' };
@@ -112,7 +112,7 @@ const booking = createArea({
     passengers: v => { seatEdit.passengers = v.replace(/\D/g, ''); booking.draw(); },
     saveseats: async (id, b) => {
       const r = await booking.send('PUT', `/api/speed/${id}/seats`, { ...seatEdit.layout, passengers: Number(seatEdit.passengers) || 0 }, { button: b });
-      if(r){ seatEdit.undo = []; if(booking.get(speedPath()).boats.length > 1 && !(fromMore && inBoatSettings())) booking.go('setup'); else if(fromMore) booking.draw(); else booking.go(''); }
+      if(r){ seatEdit.undo = []; if(fromMore && fromSetup) backToSettings(); else if(booking.get(speedPath()).boats.length > 1 && !(fromMore && inBoatSettings())) booking.go('setup'); else if(fromMore) booking.draw(); else booking.go(''); }
     },
     route: id => booking.openForm(id ? pricesForm(booking.get(speedPath()).routes.find(r => r.id === id)) : stopsForm()),
     schedule: id => booking.openForm(scheduleForm(booking.get(speedPath()).schedules.find(s => s.id === id))),
@@ -172,7 +172,12 @@ const deck = createArea({
   screens: { '': tripCrew },
   on: {
     close: () => closeDeck(),
-    newperson: () => { closeDeck(); crew.show('', place.boatId); openPerson(null); },
+    // Only for the place that was tapped: a captain for the captain's.
+    newperson: () => {
+      const p = place.personId && crewNow().here.find(x => x.id === place.personId);
+      closeDeck();
+      openPerson(null, place.boatId, place.job === 'captain' ? ['captain'] : p ? [p.job] : ['crew', 'engineer']);
+    },
     // Somebody takes the place, on this trip only. Whole boats are changed with
     // Change staff on the boat's card (crew.js).
     put: async (id, b) => {

@@ -7,8 +7,9 @@ const crew = createArea({
   source: (view, boatId) => `/api/staff/${boatId}/crew`,
   screens: { '': crewOfBoat },
   on: {
-    back: () => { fleet.loadedAt = 0; if(crew.fromList){ fleetHome(); render(); } else fleetGo('boat'); },
-    add: () => openPerson(null),
+    back: () => { fleet.loadedAt = 0; if(fromSetup) backToSettings(); else if(crew.fromList){ fleetHome(); render(); } else fleetGo('boat'); },
+    // From Setup's line for the captain, only a captain is added.
+    add: () => openPerson(null, '', fromSetup ? ['captain'] : null),
     person: async (id, b) => {
       const data = crew.get(crew.paths()[0]), p = data.people.find(x => x.id === id), here = p.boatId === crew.arg;
       const away = data.boats.filter(x => x.id !== crew.arg && here).map(x => ({ label: tf('Move to {boat}', { boat: x.name }), value: { to: x.id } }));
@@ -60,18 +61,26 @@ function crewChanged(){ fleet.loadedAt = 0; staff.stale(); crew.stale(); booking
 function crewOfBoat(data, boatId){
   const name = id => (data.boats.find(x => x.id === id) || {}).name || '', here = data.people.filter(p => p.boatId === boatId), others = data.people.filter(p => p.boatId !== boatId && p.canMove && !p.swapOnly);
   const away = p => p.away[0] ? dayPill(p.away[0].status) : '';
-  return `${sfBack(arDo('back'), crew.fromList ? t('Fleet') : name(boatId))}<h2>${t('Staff')}</h2><p class="sub">${esc(name(boatId))}</p>
+  return `${sfBack(arDo('back'), fromSetup ? t('Setup') : crew.fromList ? t('Fleet') : name(boatId))}<h2>${t('Staff')}</h2><p class="sub">${esc(name(boatId))}</p>
     ${here.length ? sfList(here.map(p => sfLine(p.name, t(JOB_NAMES[p.job]), away(p), p.canEdit ? arDo('person', p.id) : ''))) : sfEmpty(t('Nobody is on this boat yet.'))}
     <div class="fl-stack">${sfBtn(t('Add a new person'), arDo('add'))}</div>
     ${others.length ? sfGroup(t('Tap to put on this boat')) + sfList(others.map(p => sfLine(p.name, [t(JOB_NAMES[p.job]), boatOf(data, p)].join(', '), away(p), arDo('person', p.id)))) : ''}`;
 }
-// The person's form in Staff.
-async function openPerson(id){
-  const boatId = crew.arg;
+// The person's form in Staff. Back, there and after saving, is the page it was
+// opened from. `jobs`: the only ones that can be chosen.
+async function openPerson(id, boat, jobs){
+  const boatId = boat || crew.arg, from = location.hash, trip = plan.shown && [plan.view, plan.arg, plan.fromFleet];
   staff.show('');
   staff.stale();
   await staff.refresh();
   if(!staff.get(staffPath()) || (id && !staffPerson(id))){ alert(t('Could not load. Check your connection and try again.')); return; }
-  staff.form = personForm(id ? staffPerson(id) : null, boatId);
+  staffReturn = () => {
+    staffReturn = null;
+    staff.show('');
+    crewChanged();
+    if(trip) openPlan(...trip); else location.hash = from;
+    if(from === '#dashboard') tripsChanged().then(() => { if(state.tab === 'dashboard') renderDashboard(); });
+  };
+  staff.form = { ...personForm(id ? staffPerson(id) : null, boatId, jobs), back: staffReturn };
   location.hash = 'people';
 }
