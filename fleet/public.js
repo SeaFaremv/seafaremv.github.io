@@ -117,7 +117,7 @@ function openPassengerPage(parts){
   if(customerNow()?.token) _tokens.customer = customerNow().token;
   if(parts[0] === 'my') passenger.show(_tokens.customer ? 'mine' : 'signin');
   else if(parts[0] === 't') passenger.show('ticket', (parts[1] || '').toUpperCase());
-  else { if(trip4.boat !== (parts[1] || '')) Object.assign(trip4, { boat: parts[1] || '', from: '', to: '' }); passenger.show(''); }
+  else { if(trip4.boat !== (parts[1] || '')) Object.assign(trip4, { boat: parts[1] || '', from: '', to: '', fromIn: '', toIn: '' }); passenger.show(''); }
   passenger.stale(); passenger.clear(); passenger.draw();
 }
 function customerSignIn(){
@@ -133,16 +133,12 @@ function myTicketList(data){
 }
 function searchScreen(data){
   const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2));
-  // The places boats sell tickets to; before there are any, every island.
-  const options = (list, v) => list.map(s => `<option ${s === v ? 'selected' : ''}>${esc(s)}</option>`).join('');
-  const places = v => data.stops.length ? options(data.stops, v) : Object.entries(MALDIVES_ATOLLS).map(([atoll, list]) => `<optgroup label="${esc(atoll)}">${options(list, v)}</optgroup>`).join('');
-  const pick = (id, label, v) => `<label for="find-${id}">${t(label)}</label><select id="find-${id}"><option value="">${t('Choose')}</option>${places(v)}</select>`;
   return `<h2>${t('Book a speedboat')}</h2><p>${t('Pick your seats and pay by bank transfer.')}</p>
-    ${mine.length ? sfGroup(t('My tickets')) + sfList(mine.map(x => sfLine(x.title.split(', ')[0], `${dayName(x.day)}, ${spaced(x.code)}`, '', arDo('open', `t/${x.code}`)))) : ''}
-    <form id="public-find" class="sf-card" novalidate>${pick('from', 'From', trip4.from)}${pick('to', 'To', trip4.to)}<label for="find-day">${t('Date')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
+    <form id="public-find" class="sf-card" novalidate>${placeFields(data.stops)}<label for="find-day">${t('Date')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
       <div class="pin-error" id="find-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg">${t('Search trips')}</button></form>
-    <form id="public-code" style="margin-top:18px;"><label for="code-text">${t('Have a ticket code?')}</label><div class="sf-two"><input type="text" id="code-text" autocapitalize="characters" autocomplete="off" maxlength="14"><button type="submit" class="btn btn-ghost">${t('Open')}</button></div></form>
-    <button type="button" class="btn btn-ghost" ${arDo('open', '')} style="width:100%;border-color:transparent;margin-top:10px;">${t('Back to the first page')}</button>`;
+    <form id="public-code"><label for="code-text">${t('Have a ticket code?')}</label><div class="sf-two"><input type="text" id="code-text" autocapitalize="characters" autocomplete="off" maxlength="14"><button type="submit" class="btn btn-ghost">${t('Open')}</button></div></form>
+    ${mine.length ? sfGroup(t('My tickets')) + sfList(mine.map(x => sfLine(x.title.split(', ')[0], `${dayName(x.day)}, ${spaced(x.code)}`, '', arDo('open', `t/${x.code}`)))) : ''}
+    <button type="button" class="btn btn-ghost" ${arDo('open', '')} id="book-back">${t('Back to the first page')}</button>`;
 }
 const passengerWire = passenger.wire;
 passenger.wire = root => {
@@ -152,11 +148,13 @@ passenger.wire = root => {
   const v = id => document.getElementById(id).value.trim();
   root.querySelector('#public-find')?.addEventListener('submit', e => {
     e.preventDefault();
-    Object.assign(trip4, { from: v('find-from'), to: v('find-to'), day: v('find-day') });
-    const wrong = !trip4.from || !trip4.to || !trip4.day ? 'Choose from, to and the date.' : trip4.from === trip4.to ? 'Choose two different places.' : '';
+    trip4.day = v('find-day');
+    const wrong = !trip4.from || !trip4.to || !trip4.day ? 'Choose from, to and the date.' : samePlace(trip4.from, trip4.to) ? 'Choose two different places.' : '';
     document.getElementById('find-error').textContent = wrong && t(wrong);
     if(!wrong) passenger.go('trips');
   });
+  root.querySelector('#find-day')?.addEventListener('change', e => { trip4.day = e.target.value; });
+  wirePlaceFields(root);
   root.querySelector('#public-code')?.addEventListener('submit', e => { e.preventDefault(); const code = v('code-text').replace(/[^A-Za-z0-9]/g, '').toUpperCase(); if(code) location.hash = `t/${code}`; });
 };
 function foundTrips(data){
