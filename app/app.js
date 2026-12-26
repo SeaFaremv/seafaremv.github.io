@@ -4319,7 +4319,7 @@ function trackTimelineHtml(s){
   const labels = statusStepLabels();
   const tripEnded = (s.tripEnded || isTripFinished(s.tripId)) && s.status !== 'delivered';
   return steps.map((step,i) => {
-    let label = labels[step];
+    let label = step === 'pending' && s.asked ? t('Waiting for the boat to accept') : step === 'pending' && s.acceptedAt ? t('Accepted') : labels[step];
     let redLabel = false;
     if(tripEnded && step === s.status){ label = t('Trip Ended'); redLabel = true; }
     if(tripEnded && step === 'delivered'){ label = t('Not Delivered'); redLabel = true; }
@@ -6305,21 +6305,25 @@ function askChoice(title, message, choices, stop, close){
 /* ---------------- Trip (home for owner, manager and staff) ---------------- */
 function renderTripCard(trip){
   const mine = state.shipments.filter(s => s.tripId === trip.id);
-  const pending = mine.filter(s => s.status === 'pending').length;
+  const pending = mine.filter(s => s.status === 'pending' && !s.asked).length, asked = mine.filter(s => s.asked).length;
   const aboard = mine.filter(isOnBoard).length;
-  const stage = !trip.departed ? 0 : (!trip.arrivedIsland ? 1 : 2);
+  const stage = !trip.departed ? (trip.loadingAt ? 0 : -1) : (!trip.arrivedIsland ? 1 : 2); // -1: loading has not started
   const steps = ['Loading','At sea','Delivering','Finished'];
   const when = [fmtDMY(trip.date)];
   if(trip.loadingTime) when.push(`${t('Loading')} ${trip.loadingTime}`);
   if(trip.departureTime) when.push(`${t('Departure')} ${trip.departureTime}`);
   const lead = isTripLead(), sails = lead || (mayDo('sail') && mayDo('cargo')); // who moves the trip on
   const leftHere = trip.arrivedIsland ? mine.filter(s => isOnBoard(s) && s.island === trip.arrivedIsland).length : 0;
-  const stopped = stage === 0 && window.fleetStop ? fleetStop() : '';
+  const stopped = stage < 1 && window.fleetStop ? fleetStop() : '';
   let say = '', main = [], extra = [];
-  if(!trip.active && lead){
+  if(stage === -1){
+    say = t(sails ? 'Loading has not started. Tap Start loading to take cargo for this trip.' : 'Loading has not started. No cargo is taken for this trip yet.');
+    if(sails) main.push(`<button class="btn btn-primary btn-lg" data-trip-load="${escapeHtml(trip.id)}">${uiIcon('cargo')}${t('Start loading')}</button>`);
+    if(stopped) main.push(`<button class="btn btn-ghost btn-lg" data-trip-fault>${t('See the fault')}</button>`);
+  } else if(!trip.active && lead){
     main.push(`<button class="btn btn-primary btn-lg" data-trip-active="${escapeHtml(trip.id)}">${t('Use this trip now')}</button>`);
   } else if(stage === 0){
-    say = tf('{a} to load, {b} loaded.', {a:pending, b:aboard});
+    say = `${asked ? tf('{n} to accept', {n:asked}) + ', ' : ''}${tf('{a} to load, {b} loaded.', {a:pending, b:aboard})}`;
     if(stopped) main.push(`<button class="btn btn-primary btn-lg" data-trip-fault>${t('See the fault')}</button>`);
     if(sails && stopped) main.push(`<button class="btn btn-ghost btn-lg" disabled>${uiIcon('trip')}${t('Boat is leaving')}</button>`);
     else if(sails){
@@ -6343,7 +6347,7 @@ function renderTripCard(trip){
       : `<button class="btn-link" data-gps-start="${escapeHtml(trip.id)}">${uiIcon('pin')}${t('Start GPS Tracking')}</button>`);
   }
   if(sails && stage === 1) extra.push(`<button class="btn-link" data-trip-finish="${escapeHtml(trip.id)}">${uiIcon('check')}${t('Finish Trip')}</button>`);
-  if(!mayDo('cargo')) say = '';
+  if(!mayDo('cargo') && stage !== -1) say = '';
   return `
     <section class="trip-card">
       <h2 class="route">${escapeHtml(trip.origin)} \u2192 ${escapeHtml((trip.destinations||[]).join(', '))}</h2>
@@ -6365,6 +6369,7 @@ function wireTripCard(root){
     renderDashboard();
     withFreshTrips(l => { l.forEach(x => { x.active = (x.id === id); }); }).then(() => renderDashboard());
   });
+  on('[data-trip-load]', b => startLoading(b.dataset.tripLoad, b));
   on('[data-trip-depart]', async b => { b.disabled = true; await departTrip(b.dataset.tripDepart); b.disabled = false; });
   on('[data-trip-fault]', () => { if(isTripLead()) openFleetBoat(CURRENT_BOAT_ID, 'faults').then(() => { location.hash = 'fleet'; }); else location.hash = 'fleet'; });
   on('[data-trip-arrive]', b => chooseArrivedIsland(b.dataset.tripArrive));
@@ -6376,6 +6381,31 @@ function wireTripCard(root){
   });
   on('[data-gps-stop]', () => { stopGpsTracking(); renderDashboard(); });
 }
+// From now on the trip takes cargo. For owner, managers, and those of the trip
+// who may mark its status.
+async function startLoading(tripId, button){
+  const trip = (state.trips||[]).find(x => x.id === tripId);
+  if(!trip) return;
+  const other = state.trips.find(x => x.active && x.id !== tripId && x.loadingAt && !x.finished && !x.departed), when = [trip.date && fmtDMY(trip.date), trip.departureTime].filter(Boolean).join(', ');
+  const more = `${trip.origin} \u2192 ${(trip.destinations||[]).join(', ')}\n${when}\n\n${t('Cargo can then be added to this trip, by you and by customers.')}${other && isTripLead() ? `\n\n${tf('Customers then send to this trip and not to the one on {date}.', { date: fmtDMY(other.date) })}` : ''}`;
+  if(!(await askChoice(t('Start loading now?'), more, [{ label:t('Yes, start loading'), value:true, main:true }]))) return;
+  if(button) button.disabled = true;
+  try{
+    await withFreshTrips(l => {
+      const x = l.find(y => y.id === tripId);
+      if(!x || x.loadingAt || x.departed || x.finished) return;
+      Object.assign(x, { loadingAt: new Date().toISOString(), picked: true });
+      if(isTripLead()) l.forEach(y => { y.active = y.id === tripId; });
+    });
+    await refreshData(); // who takes cargo now is up to the server
+    showToast(t('Loading started'));
+  }catch(e){
+    console.error('loading not started', e);
+    alert(t(e.status && e.status < 500 && e.status !== 409 ? e.message : 'Could not save. Check your connection and try again.'));
+  }
+  window.crewChanged?.();
+  renderDashboard();
+}
 async function departTrip(tripId){
   const trip = (state.trips||[]).find(x => x.id === tripId);
   if(!trip) return;
@@ -6383,10 +6413,11 @@ async function departTrip(tripId){
   await window.loadFleetBoat?.();
   if(window.fleetStop?.()){ held(); return; }
   const mine = state.shipments.filter(s => s.tripId === tripId);
-  const pending = mine.filter(s => s.status === 'pending').length;
+  const pending = mine.filter(s => s.status === 'pending' && !s.asked).length;
   const loaded = mine.filter(s => s.status === 'loaded').length;
   const msg = tf('Loaded: {b}. After this, no more cargo can be added to the trip. The cargo list will be saved to this phone.', {b:loaded})
-    + (pending ? '\n\n' + tf('Not loaded yet: {a}.', {a:pending}) : '');
+    + (pending ? '\n\n' + tf('Not loaded yet: {a}.', {a:pending}) : '')
+    + (mine.some(s => s.asked) ? '\n\n' + tf('Not accepted yet: {a}.', {a:mine.filter(s => s.asked).length}) : '');
   const ok = await askChoice(t('Is the boat leaving now?'), msg, [{label:t('Yes, the boat is leaving'), value:true, main:true}]);
   if(!ok) return;
   try{ await markTripInTransit(tripId); }
@@ -6440,15 +6471,17 @@ function renderDashboard(){
     return;
   }
   const byRecent = (a,b) => lastActivityTime(b) - lastActivityTime(a);
-  const pending = state.shipments.filter(s => s.status === 'pending' && !isTripFinished(s.tripId)).sort(byRecent);
+  const waiting = state.shipments.filter(s => s.status === 'pending' && !isTripFinished(s.tripId)).sort(byRecent), asked = waiting.filter(s => s.asked), pending = waiting.filter(s => !s.asked);
   const mine = state.shipments.filter(s => s.tripId === trip.id);
   let body = '';
   if(!mayDo('cargo')){ /* their boat's trip, without the cargo */ }
+  else if(!trip.departed && !trip.loadingAt && !waiting.length){ /* takes no cargo yet */ }
   else if(!trip.departed){
     body = `
+      ${asked.length ? `<div class="list-head"><h3>${t('To accept')} (${asked.length})</h3></div>${asked.map(cargoCard).join('')}` : ''}
       <div class="list-head"><h3>${t('To load')} (${pending.length})</h3></div>
-      <button class="btn btn-ghost" data-add-cargo style="width:100%;margin-bottom:12px;">+ ${t('Add cargo')}</button>
-      ${pending.length ? pending.map(cargoCard).join('') : `<div class="empty">${mine.length ? t('Everything is loaded.') : t('No cargo yet. Customers can send it from your link, or you can add it here.')}</div>`}`;
+      ${addCargoTrips().length ? `<button class="btn btn-ghost" data-add-cargo style="width:100%;margin-bottom:12px;">+ ${t('Add cargo')}</button>` : ''}
+      ${pending.length ? pending.map(cargoCard).join('') : `<div class="empty">${mine.some(s => !s.asked) ? t('Everything is loaded.') : asked.length ? t('Once cargo is accepted, it can be loaded.') : t('No cargo yet. Customers can send it from your link, or you can add it here.')}</div>`}`;
   } else if(trip.arrivedIsland){
     const here = mine.filter(s => (isOnBoard(s) && s.island === trip.arrivedIsland)
       || (s.status === 'delivered' && isUnpaid(s) && (s.deliveredIsland || s.island) === trip.arrivedIsland))
@@ -6485,6 +6518,7 @@ function wireLeftover(root){
 
 /* ---------------- Cargo cards ---------------- */
 function cargoStatusPill(s){
+  if(s.asked) return `<span class="status-pill status-pending">${t('To accept')}</span>`;
   if(isTripFinished(s.tripId) && isOnBoard(s)) return `<span class="status-pill status-bad">${t('Not Delivered')}</span>`;
   const trip = (state.trips||[]).find(x => x.id === s.tripId);
   if(isOnBoard(s) && trip && trip.departed && trip.arrivedIsland === s.island) return `<span class="status-pill status-pending">${t('To deliver')}</span>`;
@@ -6502,6 +6536,11 @@ function deliverHere(s){
 }
 // The one thing to do next with this cargo, if anything.
 function cargoNextButton(s){
+  if(s.asked){
+    const trip = (state.trips||[]).find(x => x.id === s.tripId);
+    if(!trip || trip.departed || trip.finished) return '';
+    return mayDo('accept') ? `<button class="btn btn-primary" data-accept="${escapeHtml(s.id)}">${t('Accept')}</button>` : `<div class="cargo-line cargo-wait">${t('Waiting to be accepted')}</div>`;
+  }
   if(s.status === 'pending'){
     const d = state.loadingDraft[s.id];
     return `<button class="btn btn-primary" data-load="${escapeHtml(s.id)}">${d && d.items.length ? t('Continue loading') : t('Load')}</button>`;
@@ -6518,12 +6557,13 @@ function cargoCard(s){
   const open = state.expandedShipmentIds.has(s.id);
   const count = (s.items||[]).reduce((n,i) => n + i.qty, 0);
   const offIsland = s.deliveredIsland && s.deliveredIsland !== s.island;
-  const canDelete = !(s.items && s.items.length) || isTripLead();
+  const canDelete = (!(s.items && s.items.length) || isTripLead()) && (!s.asked || mayDo('accept'));
   return `
     <article class="cargo" data-cargo="${escapeHtml(s.id)}">
       <button type="button" class="cargo-head" data-toggle-cargo="${escapeHtml(s.id)}" aria-expanded="${open}">
         <div class="cargo-top"><span class="cargo-name">${escapeHtml(s.receiverName || s.name)}</span>${cargoStatusPill(s)}</div>
         <div class="cargo-line">${escapeHtml(s.island)}${s.receiverName ? ` \u00b7 ${t('from')} ${escapeHtml(s.name)}` : ''}</div>
+        ${s.acceptedAt ? `<div class="cargo-line cargo-by">${escapeHtml(acceptedWords(s))}</div>` : ''}
         ${offIsland ? `<div class="cargo-line" style="color:var(--amber);font-weight:500;">${t('Delivered at')} ${escapeHtml(s.deliveredIsland)}</div>` : ''}
         ${s.invoiceId ? `<div class="cargo-money">${fmtMoney(s.total)}<span class="status-pill ${s.voided ? 'status-pending' : (s.paid ? 'status-delivered' : 'status-bad')}">${s.voided ? t('Cancelled') : (s.paid ? t('Paid') : t('Unpaid'))}</span></div>`
           : (s.note ? `<div class="cargo-line"><bdi>${escapeHtml(s.note)}</bdi></div>` : '')}
@@ -6549,6 +6589,26 @@ function cargoCard(s){
         </div>` : ''}
     </article>`;
 }
+// Cargo from a customer: who took it on.
+function acceptedWords(s){
+  const who = { owner: t('owner'), manager: t('manager') }[s.acceptedRole] || s.acceptedBy;
+  return who ? tf('Accepted by {name}', { name: who }) : '';
+}
+async function acceptCargo(id, button){
+  button.disabled = true;
+  try{
+    const res = await api(`/api/cargo/${CURRENT_BOAT_ID}/shipments/${encodeURIComponent(id)}/accept`, { method:'POST', body:{} });
+    const data = await res.json().catch(() => ({}));
+    if(!res.ok) throw requestError(res, data);
+    await refreshData();
+    showToast(t('Accepted'));
+  }catch(e){
+    console.error('cargo not accepted', e);
+    alert(t(e.status && e.status < 500 ? e.message : 'Could not save. Check your connection and try again.'));
+    if(e.status) await refreshData();
+  }
+  renderDashboard();
+}
 function wireCargoCards(root){
   const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => fn(b)));
   on('[data-toggle-cargo]', b => {
@@ -6556,6 +6616,7 @@ function wireCargoCards(root){
     if(!state.expandedShipmentIds.delete(id)) state.expandedShipmentIds.add(id);
     renderDashboard();
   });
+  on('[data-accept]', b => acceptCargo(b.dataset.accept, b));
   on('[data-load]', b => openLoadForm(b.dataset.load));
   on('[data-photo]', b => takeCargoPhoto(b.dataset.photo));
   on('[data-collect]', b => openCollectPopup(b.dataset.collect));
@@ -6628,7 +6689,8 @@ async function openCollectPopup(id){
 /* ---------------- Cargo: one searchable list ---------------- */
 const CARGO_FILTERS = [
   { id:'all', label:'All', test:() => true },
-  { id:'load', label:'To load', test:s => s.status === 'pending' },
+  { id:'accept', label:'To accept', test:s => !!s.asked },
+  { id:'load', label:'To load', test:s => s.status === 'pending' && !s.asked },
   { id:'deliver', label:'To deliver', test:isOnBoard },
   { id:'unpaid', label:'Unpaid', test:isUnpaid },
   { id:'done', label:'Done', test:s => s.status === 'delivered' && !isUnpaid(s) },
@@ -6644,7 +6706,7 @@ function renderShipmentsTab(){
     ${nearFreeCap ? `<div class="note" style="margin-bottom:14px;">${t("You've reached the 500-shipment limit on the Free plan. You can keep logging shipments, but upgrading to Pro removes this limit entirely.")}
       <button class="btn btn-primary" id="shipments-cap-upgrade-btn" style="width:100%;margin-top:10px;">${t('Upgrade to Pro')}</button></div>` : ''}
     <div class="cargo-search">${uiIcon('search')}<input type="search" id="cargo-search" aria-label="${t('Search')}" placeholder="${t('Name, mobile or tracking code')}" value="${escapeHtml(state.cargoQuery)}" autocomplete="off"></div>
-    <div class="filter-scroll-row">${CARGO_FILTERS.map(f => `<button type="button" class="filter-chip ${state.cargoFilter === f.id ? 'active' : ''}" aria-pressed="${state.cargoFilter === f.id}" data-cf="${escapeHtml(f.id)}">${t(f.label)} (${state.shipments.filter(f.test).length})</button>`).join('')}</div>
+    <div class="filter-scroll-row">${CARGO_FILTERS.filter(f => f.id !== 'accept' || state.cargoFilter === 'accept' || state.shipments.some(f.test)).map(f => `<button type="button" class="filter-chip ${state.cargoFilter === f.id ? 'active' : ''}" aria-pressed="${state.cargoFilter === f.id}" data-cf="${escapeHtml(f.id)}">${t(f.label)} (${state.shipments.filter(f.test).length})</button>`).join('')}</div>
     ${islands.length > 1 ? `<select id="cargo-island" aria-label="${t('Filter by island')}"><option value="">${t('All islands')}</option>${islands.map(i => `<option value="${escapeHtml(i)}" ${i === state.cargoIsland ? 'selected' : ''}>${escapeHtml(i)}</option>`).join('')}</select>` : ''}
     <div id="cargo-list"></div>`;
   const drawList = () => {
@@ -6673,8 +6735,8 @@ function renderShipmentsTab(){
 }
 
 /* ---------------- Add cargo (staff side) ---------------- */
-// Only trips that haven't left yet can take new cargo.
-function addCargoTrips(){ return (state.trips||[]).filter(x => !x.finished && !x.departed); }
+// Only trips whose loading has started and that haven't left can take new cargo.
+function addCargoTrips(){ return (state.trips||[]).filter(x => x.loadingAt && !x.finished && !x.departed); }
 function openAddCargo(){ state.addCustomerOpen = true; renderDashboard(); document.getElementById('panel').scrollTop = 0; }
 function closeAddCargo(){
   state.addCustomerOpen = false;
@@ -6736,7 +6798,7 @@ function renderAddCargo(panel){
     }catch(err){
       console.error('Add cargo failed', err);
       btn.disabled = false; btn.textContent = t('Add cargo');
-      alert(t('Something went wrong adding this customer. Please try again.'));
+      alert(t(err.status === 400 ? err.message : 'Something went wrong adding this customer. Please try again.'));
     }
   });
 }
@@ -6971,12 +7033,14 @@ function renderCustomerStart(){
   panel.innerHTML = `
     <div class="sf-welcome" style="padding-top:12px;">
       <h2>${t('What would you like to do?')}</h2>
-      <p>${open ? `${t('Next trip:')} <b>${escapeHtml(trip.origin)} \u2192 ${escapeHtml((trip.destinations||[]).join(', '))}</b>, ${fmtDMY(trip.date)}` : t('No trip is taking cargo right now.')}</p>
+      <p>${open ? `${t('Next trip:')} <b>${escapeHtml(trip.origin)} \u2192 ${escapeHtml((trip.destinations||[]).join(', '))}</b>, ${fmtDMY(trip.date)}${trip.taking ? '' : `<br>${loadingWait(trip)}`}` : t('No trip is taking cargo right now.')}</p>
       <button type="button" class="sf-choice main" data-c="checkin"><span class="ic">${uiIcon('cargo')}</span><span><b>${t('Send cargo')}</b><small>${t('Get a tracking code to share')}</small></span></button>
       <button type="button" class="sf-choice" data-c="track"><span class="ic">${uiIcon('search')}</span><span><b>${t('Find my cargo')}</b><small>${t('Use a tracking code or mobile number')}</small></span></button>
     </div>`;
   panel.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', () => { location.hash = customerHash(b.dataset.c); }));
 }
+// On the customer's page, before loading starts.
+const loadingWait = trip => trip.loadingTime ? escapeHtml(tf('Loading starts at {time}. You can send cargo once the boat has started loading.', { time: trip.loadingTime })) : t('You can send cargo once the boat has started loading.');
 function renderCheckin(){
   const panel = document.getElementById('panel');
   const trip = activeTrip(state.trips);
@@ -6984,6 +7048,14 @@ function renderCheckin(){
     panel.innerHTML = `<h2>${t('Send cargo')}</h2><div class="empty" style="padding:48px 20px;">${!trip
       ? t('Currently there are no trips scheduled. Please check back once the next trip is announced.')
       : t('This trip has already departed and is no longer accepting check-ins. Please check back once the next trip is announced.')}</div>`;
+    return;
+  }
+  if(!trip.taking){
+    panel.innerHTML = `<h2>${t('Send cargo')}</h2>
+      <p class="sub">${escapeHtml(trip.origin)} \u2192 ${escapeHtml((trip.destinations||[]).join(', '))}, ${fmtDMY(trip.date)}</p>
+      <div class="empty" style="padding:32px 20px;"><b>${t('Loading has not started yet')}</b><br>${loadingWait(trip)}</div>
+      <button type="button" class="btn btn-ghost" id="ci-again" style="width:100%;">${t('Check again')}</button>`;
+    document.getElementById('ci-again').addEventListener('click', async e => { e.currentTarget.disabled = true; await refreshData(); renderCheckin(); });
     return;
   }
   const dests = trip.destinations || [];
@@ -7072,7 +7144,8 @@ function openTrackingCodePopup(code, receiverName){
   overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
     <div class="panel" role="dialog" aria-modal="true" style="width:100%;max-width:400px;text-align:center;margin:0;">
-      <h3 style="font-size:calc(18px * var(--en-scale));">${t('Your cargo is registered')}</h3>
+      <h3 style="font-size:calc(18px * var(--en-scale));">${t('Your cargo is sent')}</h3>
+      <p class="sub" style="margin-bottom:10px;">${t('The boat must accept it first. You can see that with your code.')}</p>
       <p class="sub" style="margin-bottom:6px;">${t('Save this tracking code')}</p>
       <div dir="ltr" style="font-size:calc(23px * var(--en-scale));font-weight:500;color:var(--brand);user-select:text;-webkit-user-select:text;margin-bottom:14px;">${escapeHtml(code)}</div>
       <div class="trip-main">
@@ -9296,7 +9369,7 @@ function openDatePicker(input){
     const monthLabel = _datePickerViewDate.toLocaleString('en-US', { month: 'long', year: 'numeric' });
     const firstDow = new Date(y, m, 1).getDay();
     const daysInMonth = new Date(y, m + 1, 0).getDate();
-    const todayStr = fmtISODate(new Date());
+    const todayStr = typeof todayHere === 'function' ? todayHere() : fmtISODate(new Date()); // the day in the Maldives
     const selectedStr = input.value || '';
     let cells = '';
     for(let i = 0; i < firstDow; i++) cells += `<button type="button" class="dp-day" disabled></button>`;
@@ -9304,7 +9377,7 @@ function openDatePicker(input){
       const dateStr = fmtISODate(new Date(y, m, d));
       const isToday = dateStr === todayStr;
       const isSelected = dateStr === selectedStr;
-      cells += `<button type="button" class="dp-day${isToday ? ' dp-today' : ''}${isSelected ? ' dp-selected' : ''}" data-date="${dateStr}">${d}</button>`;
+      cells += `<button type="button" class="dp-day${isToday ? ' dp-today' : ''}${isSelected ? ' dp-selected' : ''}${(input.min && dateStr < input.min) || (input.max && dateStr > input.max) ? ' dp-off' : ''}" ${(input.min && dateStr < input.min) || (input.max && dateStr > input.max) ? 'disabled' : `data-date="${dateStr}"`}>${d}</button>`;
     }
     menu.innerHTML = `
       <div class="dp-header">
@@ -9315,7 +9388,7 @@ function openDatePicker(input){
       <div class="dp-weekdays"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
       <div class="dp-days">${cells}</div>
       <div class="dp-footer">
-        <button type="button" id="dp-clear">${t("Clear")}</button>
+        ${input.dataset.arDo ? '<span></span>' : `<button type="button" id="dp-clear">${t("Clear")}</button>`}
         <button type="button" id="dp-close">Close</button>
       </div>
     `;
@@ -9328,7 +9401,7 @@ function openDatePicker(input){
       input.dispatchEvent(new Event('change', { bubbles: true }));
       closeDatePicker();
     }));
-    menu.querySelector('#dp-clear').addEventListener('mousedown', (e) => {
+    menu.querySelector('#dp-clear')?.addEventListener('mousedown', (e) => {
       e.preventDefault();
       input.value = '';
       input.dispatchEvent(new Event('input', { bubbles: true }));

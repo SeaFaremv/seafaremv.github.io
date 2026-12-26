@@ -77,6 +77,23 @@ function mergeStaffShipments(stored, incoming, mayTakePayment = true){
   return out;
 }
 
+// Cargo a customer sent waits (`asked`) until somebody of the boat accepts it.
+// Only the accept address changes that, so a save of the whole list keeps it,
+// and nothing can be loaded before. `closed`: ids of trips that are over.
+const ASKING = ['asked', 'acceptedBy', 'acceptedRole', 'acceptedAt'];
+function keepAsked(stored, next, mayAccept, closed = new Set()){
+  const was = new Map((Array.isArray(stored) ? stored : []).filter(s => s && s.id).map(s => [s.id, s])), sent = new Set(next.map(s => s && s.id));
+  const out = next.map(s => {
+    if(!s) return s;
+    const old = was.get(s.id) || {}, now = { ...s };
+    copy(old, now, ASKING);
+    if(old.asked) copy({ ...old, status: 'pending', items: [], total: 0 }, now, ['status', 'items', 'total', 'invoiceId', 'loadedAt', 'paid', 'paidAt', 'paymentMethod', 'tripId']);
+    return now;
+  });
+  if(!mayAccept) for(const s of was.values()) if(s.asked && !sent.has(s.id) && !closed.has(s.tripId)) out.push(s);
+  return out;
+}
+
 // Which signed-in people a settings save has to sign out: anyone removed,
 // and anyone whose PIN is now different.
 function userKey(user){ return String(user && (user.id || user.username || user.name) || ''); }
@@ -106,7 +123,8 @@ function findShipments(list, q){
 // What a customer sees of their own cargo: no prices, photos or numbers.
 function publicShipment(s){
   const out = {};
-  for(const k of ['id', 'name', 'receiverName', 'island', 'deliveredIsland', 'status', 'tripId', 'createdAt', 'loadedAt', 'inTransitAt', 'deliveredAt']){
+  if(s.asked) out.asked = true;
+  for(const k of ['id', 'name', 'receiverName', 'island', 'deliveredIsland', 'status', 'tripId', 'createdAt', 'loadedAt', 'inTransitAt', 'deliveredAt', 'acceptedAt']){
     if(s[k] !== undefined) out[k] = s[k];
   }
   out.items = (s.items || []).map(i => ({ name: i.name, qty: i.qty }));
@@ -119,10 +137,11 @@ function publicTrip(trips){
   for(const k of ['id', 'origin', 'destinations', 'date', 'loadingTime', 'departureTime', 'location', 'active', 'departed', 'arrivedIsland']){
     if(trip[k] !== undefined) out[k] = trip[k];
   }
+  out.taking = !!trip.loadingAt && !trip.departed; // loading started
   return out;
 }
 
 module.exports = {
-  PEOPLE_KEYS, settingsForRole, mergeSettings, mergeRates, mergeStaffShipments,
+  keepAsked, PEOPLE_KEYS, settingsForRole, mergeSettings, mergeRates, mergeStaffShipments,
   userKey, changedUsers, mobileKeys, findShipments, publicShipment, publicTrip,
 };

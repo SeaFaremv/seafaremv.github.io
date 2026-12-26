@@ -16,6 +16,8 @@ function sfLine(title, more, end, attr){
   return attr ? `<button type="button" class="fl-line" ${attr}>${inside}${uiIcon('chev', 'chev')}</button>` : `<div class="fl-line">${inside}</div>`;
 }
 const sfList = lines => lines.length ? `<div class="fl-list">${lines.join('')}</div>` : '';
+// Trips one under the other, each in its own shade of the main colour.
+const sfTrips = lines => lines.length ? `<div class="fl-list trips">${lines.join('')}</div>` : '';
 const sfGroup = words => `<div class="fl-group">${esc(words)}</div>`;
 const sfEmpty = words => `<div class="empty">${esc(words)}</div>`;
 const sfSums = rows => `<div class="fl-card fl-stats">${rows.filter(Boolean).map(([a, b, cls]) => `<div${cls ? ` class="${cls}"` : ''}><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('')}</div>`;
@@ -195,8 +197,9 @@ const todayHere = () => fleetDay(new Date());
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const monthName = m => `${t(MONTHS[+m.slice(5) - 1])} ${m.slice(0, 4)}`;
 const monthPlus = (m, n) => { const d = new Date(`${m}-15T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + n); return d.toISOString().slice(0, 7); };
-function sfStepper(words, before, after){
-  return `<div class="sf-stepper"><button type="button" aria-label="${t('Before')}" ${before}>${uiIcon('back', 'chev')}</button><b>${words}</b><button type="button" aria-label="${t('After')}" ${after}>${uiIcon('chev', 'chev')}</button></div>`;
+// `pick`: { day, act, min } makes the words open the calendar, with a down arrow.
+function sfStepper(words, before, after, pick){
+  return `<div class="sf-stepper"><button type="button" aria-label="${t('Before')}" ${before}>${uiIcon('back', 'chev')}</button>${pick ? `<div class="sf-pick"><b aria-hidden="true">${words}</b>${uiIcon('chev')}<input type="date" aria-label="${t('Choose the day')}" value="${pick.day}" ${pick.min ? `min="${pick.min}"` : ''} ${arDo(pick.act)}></div>` : `<b>${words}</b>`}<button type="button" aria-label="${t('After')}" ${after}>${uiIcon('chev', 'chev')}</button></div>`;
 }
 
 /* ---------------- Sharing ---------------- */

@@ -53,10 +53,10 @@ module.exports = function createTripCrew({ sql, elsewhere, onTrip, standInFor, n
   // `away`: the trips of their boat that go while they are with another.
   async function personOf(s){
     if(s.role !== 'staff' || !s.userKey) return NOBODY;
-    const [p] = await sql`SELECT id, job FROM staff_people WHERE login_boat = ${s.boatId} AND login_role = 'staff' AND login_key = ${s.userKey} AND left_at IS NULL`;
+    const [p] = await sql`SELECT id, name, job FROM staff_people WHERE login_boat = ${s.boatId} AND login_role = 'staff' AND login_key = ${s.userKey} AND left_at IS NULL`;
     if(!p) return NOBODY;
     const deck = CREW.includes(p.job);
-    return { id: p.id, deck, away: deck ? await awayTrips(s, p.id) : [] };
+    return { id: p.id, name: p.name, deck, away: deck ? await awayTrips(s, p.id) : [] };
   }
   async function awayTrips(s, id){
     const spans = (await elsewhere(s.target.boat_org, [{ id, boatId: s.boatId }], '2000-02-01')).get(id);

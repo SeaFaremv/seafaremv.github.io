@@ -36,6 +36,9 @@ const list = v => (Array.isArray(v) ? v : []).filter(t => t && typeof t === 'obj
 const soonest = trips => [...trips].sort((a, b) => `${a.date || ''} ${a.departureTime || '99'}`.localeCompare(`${b.date || ''} ${b.departureTime || '99'}`));
 const tripId = (planId, day) => `plan-${crypto.createHash('md5').update(planId + day).digest('hex')}`;
 
+// A trip takes cargo from when somebody marked that loading started
+// (`loadingAt`) until it leaves.
+const takesCargo = t => !!t && !!t.loadingAt && !t.departed && !t.finished;
 // Customers send cargo to the one active trip. When that one is over, the next
 // planned trip takes its place.
 function nextUp(trips){
@@ -50,7 +53,7 @@ function nextUp(trips){
 // gone; with `remake` (the id of a plan that changed) its trips are made anew.
 function planTrips(trips, plans, used, today, remake){
   const idle = t => t.plan && !t.departed && !t.finished && !used.has(t.id);
-  const kept = list(trips).filter(t => !(idle(t) && (t.date < today || t.plan === remake || !plans.some(p => p.id === t.plan)))), there = new Set(kept.map(t => t.id));
+  const kept = list(trips).filter(t => !(idle(t) && (t.date < today || (!t.loadingAt && (t.plan === remake || !plans.some(p => p.id === t.plan)))))), there = new Set(kept.map(t => t.id));
   const made = plans.flatMap(p => Array.from({ length: DAYS_AHEAD + 1 }, (_, i) => dayPlus(today, i))
     .filter(day => p.days.includes(new Date(day).getUTCDay()) && day >= p.from && (!p.to || day <= p.to) && !there.has(tripId(p.id, day)))
     .map(day => ({ id: tripId(p.id, day), plan: p.id, origin: p.origin, destinations: p.destinations, date: day, loadingTime: p.loading, departureTime: p.leaves, location: p.location, active: false, createdAt: new Date().toISOString() })));
@@ -60,7 +63,12 @@ function planTrips(trips, plans, used, today, remake){
   return nextUp(all);
 }
 
-// What the people on board may change on a trip: that it left, where it is and
+function startLoading(trips, trip){
+  // Customers go on sending to a trip that is being loaded already.
+  const busy = trips.some(t => t.id !== trip.id && t.active && takesCargo(t));
+  return { loadingAt: new Date().toISOString(), picked: true, ...(busy ? { waits: true } : { active: true }) };
+}
+// What the people on board may change on a trip: that loading started, that it left, where it is and
 // that it is over. null when they changed something else.
 function crewTrips(stored, sent, sees){
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b), mine = list(stored).filter(t => sees(t.id));
@@ -70,8 +78,8 @@ function crewTrips(stored, sent, sees){
     if(!sees(was.id)){ out.push(was); continue; }
     const now = sent.find(t => t && t.id === was.id);
     if(!now) return null;
-    const { departed, arrivedIsland, arrivedAt, finished, finishedAt, active, ...rest } = now, old = { ...was };
-    for(const k of ['departed', 'arrivedIsland', 'arrivedAt', 'finished', 'finishedAt', 'active']) delete old[k];
+    const { departed, arrivedIsland, arrivedAt, finished, finishedAt, active, loadingAt, picked, ...rest } = now, old = { ...was };
+    for(const k of ['departed', 'arrivedIsland', 'arrivedAt', 'finished', 'finishedAt', 'active', 'loadingAt', 'picked']) delete old[k];
     if(!Object.keys({ ...old, ...rest }).every(k => same(old[k], rest[k]))) return null;
     if(was.finished){ out.push(was); continue; }
     if(arrivedIsland && !list(stored).some(t => t.id === was.id && (t.destinations || []).includes(arrivedIsland))) return null;
@@ -79,9 +87,12 @@ function crewTrips(stored, sent, sees){
     const next = { ...was, departed: !!departed };
     if(arrivedIsland !== undefined) Object.assign(next, { arrivedIsland: arrivedIsland || null, arrivedAt: arrivedAt ? String(arrivedAt).slice(0, 40) : null });
     if(finished) Object.assign(next, { finished: true, finishedAt: new Date().toISOString() });
+    if(loadingAt && !was.loadingAt && !was.departed) Object.assign(next, startLoading(list(stored), was));
     out.push(next);
   }
-  return out;
+  // One trip at a time is the one customers send to.
+  const now = out.find(t => t.active && !list(stored).some(x => x.id === t.id && x.active));
+  return now ? out.map(t => t !== now && t.active ? { ...t, active: false } : t) : out;
 }
 
-module.exports = { DAYS_AHEAD, cleanPlan, cleanMove, nextUp, planTrips, crewTrips, soonest };
+module.exports = { DAYS_AHEAD, cleanPlan, cleanMove, nextUp, planTrips, crewTrips, soonest, takesCargo };

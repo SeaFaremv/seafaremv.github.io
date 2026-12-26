@@ -222,7 +222,7 @@ function adPro(o){
   return `<div class="fl-card"><b>${on ? `Pro until ${esc(fmtDMY(String(o.pro_expires_at || '').slice(0, 10)))}` : 'Free'}</b><div class="fl-pair">${sfBtn(on ? 'Add 30 days' : 'Give Pro, 30 days', arDo('proOn', o.id), 'btn-primary')}${on ? sfBtn('Take Pro away', arDo('proOff', o.id)) : ''}</div></div>`;
 }
 function adTrips(d){
-  return `<h2>Trips</h2>${sfStepper(esc(d.day === d.today ? `Today, ${dayName(d.day)}` : dayName(d.day)), arGo('trips', dayPlus(d.day, -1)), arGo('trips', dayPlus(d.day, 1)))}
+  return `<h2>Trips</h2>${sfStepper(esc(d.day === d.today ? `Today, ${dayName(d.day)}` : dayName(d.day)), arGo('trips', dayPlus(d.day, -1)), arGo('trips', dayPlus(d.day, 1)), { day: d.day, act: 'pickday' })}
     ${[['speedboat', 'Speedboats'], ['cargo', 'Supply boats']].map(([kind, words]) => { const l = d.trips.filter(x => x.kind === kind); return l.length ? sfGroup(`${words} (${l.length})`) + l.map(x => adTrip(x)).join('') : ''; }).join('') || sfEmpty('No boat has a trip on this day.')}`;
 }
 const adTickets = (d, q) => `<h2>Tickets</h2>${adSearch('ad-ticket-find', 'Ticket code, name or number', q || '')}${sfGroup(q ? `Found (${d.tickets.length})` : 'Newest')}${d.tickets.map(adTicket).join('') || sfEmpty(q ? 'No ticket found.' : 'No tickets yet.')}`;
@@ -287,6 +287,7 @@ const adminDo = {
   // Back to the company the boat was opened from, or to the company from anywhere else.
   boatCompany(id){ if(adminLook.boatFrom === 'company') adminArea.go('company', id); else adminDo.company(id); },
   range(r){ adminLook.range = r; adminArea.draw(); },
+  pickday: d => { if(d) adminArea.go('trips', d); },
   dateFrom: v => adDate(0, v),
   dateTo: v => adDate(1, v),
   month: m => adminArea.go('usage', m),

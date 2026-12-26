@@ -91,7 +91,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.ok(boat.staff && boat.manager);
     return boat;
   };
-  const trip = (over = {}) => ({ id: 't1', active: true, origin: 'Male', destinations: ['Hulhumale'], date: '2026-12-26', googleSheetId: null, ...over });
+  const trip = (over = {}) => ({ id: 't1', active: true, loadingAt: '2026-12-01T00:00:00Z', origin: 'Male', destinations: ['Hulhumale'], date: '2026-12-26', googleSheetId: null, ...over });
   const cargo = (over = {}) => ({ name: 'Sender', mobile: '7777777', island: 'Hulhumale', receiverName: 'Receiver', receiverMobile: '9999999', ...over });
 
   await t.test('old accounts and boats read as cargo, starting again is safe', async () => {
@@ -779,14 +779,14 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
     await t.test('the owner turns things on and off for one person', async () => {
       const who = (await get(`/api/staff/${S1.boatId}`, S1.token)).people.find(x => x.name === 'Bee'), path = `/api/staff/${S1.boatId}/people/${who.id}`;
-      assert.deepEqual(who.allow, { sell: false, board: false, sail: false, cargo: true, pay: true, fuel: true });
+      assert.deepEqual(who.allow, { sell: false, board: false, sail: false, cargo: true, accept: false, pay: true, fuel: true });
       const allow = (body, token = S1.token) => call('PUT', path + '/allow', { token, body });
       for(const token of [S1.manager, S1.staff, bee]) assert.equal((await allow({ sell: true }, token)).status, 403);
-      // A manager decides who boards, and nothing else.
+      // A manager decides who boards and who accepts customers' cargo.
       const boards = async token => (await get(`/api/staff/${S1.boatId}`, token)).people.find(x => x.id === who.id).allow;
-      assert.deepEqual(await boards(S1.manager), { board: false });
+      assert.deepEqual(await boards(S1.manager), { board: false, accept: false, cargo: true });
       assert.equal((await allow({ board: true }, S1.manager)).status, 200);
-      assert.deepEqual([await boards(S1.manager), (await boards(S1.token)).board], [{ board: true }, true]);
+      assert.deepEqual([await boards(S1.manager), (await boards(S1.token)).board], [{ board: true, accept: false, cargo: true }, true]);
       assert.equal((await allow({ board: false, sell: true }, S1.manager)).status, 403);
       for(const token of [S1.staff, bee]) assert.equal((await allow({ board: true }, token)).status, 403);
       assert.equal((await allow({ board: false }, S1.manager)).status, 200);
@@ -1282,6 +1282,32 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await send('POST', `/trips/${T1.id}/bookings`, booking([5]))).status, 409);
       assert.equal((await trips()).find(y => y.id === T1.id).status, 'cancelled');
     });
+    await t.test('a cancelled trip goes after all, with the same people', async () => {
+      const again = (id, body, token) => send('POST', `/trips/${id}/reschedule`, body || {}, token), was = await open(T1.id), later = new Date(Date.parse(was.trip.day) + 864e5).toISOString().slice(0, 10);
+      assert.equal((await again(T1.id, {}, S1.staff)).status, 403);
+      assert.equal((await again(T2.id, { day: later, leaves: '03:33' })).status, 409);
+      assert.equal((await again(T1.id, { day: '2020-01-01', leaves: '10:00' })).status, 400);
+      const crew = JSON.stringify({ add: [], off: ['somebody'], at: {} }); await q('UPDATE speed_trips SET crew = $1 WHERE id = $2', [crew, T1.id]);
+      // At another time: a new trip, and the cancelled one stays as it was.
+      const moved = await Promise.all([1, 2].map(() => again(T1.id, { day: later, leaves: '03:33' })));
+      assert.deepEqual(moved.map(r => r.status), [200, 200]); assert.equal(moved[0].id, moved[1].id); assert.notEqual(moved[0].id, T1.id);
+      const n = await open(moved[0].id);
+      assert.deepEqual([n.trip.status, n.trip.day, n.trip.leaves, n.trip.stops, n.bookings.length, (await open(T1.id)).trip.status], ['open', later, '03:33', was.trip.stops, 0, 'cancelled']);
+      assert.deepEqual((await q('SELECT crew FROM speed_trips WHERE id = $1', [n.trip.id]))[0].crew.off, ['somebody']);
+      assert.equal((await send('POST', `/trips/${n.trip.id}/cancel`)).status, 200);
+      // At its own: the same trip. Its bookings stay cancelled and its seats are free.
+      const r = await again(T1.id); assert.deepEqual([r.status, r.id, (await again(T1.id)).status], [200, T1.id, 200]);
+      const x = await open(T1.id);
+      assert.deepEqual([x.trip.status, x.taken.length], ['open', 0]); assert.ok(x.bookings.every(b => b.status === 'cancelled') && x.bookings.length === was.bookings.length);
+      await new Promise(r => setTimeout(r, 300)); assert.ok((await get('/api/notices', S1.manager)).list.some(y => /trip is on again/.test(y.title)));
+      await send('POST', `/trips/${T1.id}/cancel`);
+      // Another trip has its time by now, or the time has passed.
+      await q("INSERT INTO speed_trips (id, organization_id, boat_id, route_id, back, run, day, leaves) SELECT 'again-other', organization_id, boat_id, route_id, back, run, day, leaves FROM speed_trips WHERE id = $1", [T1.id]);
+      assert.match((await again(T1.id)).error, /already has a trip/);
+      await q("DELETE FROM speed_trips WHERE id = 'again-other'");
+      await q("UPDATE speed_trips SET day = '2020-01-01' WHERE id = $1", [T1.id]); assert.equal((await again(T1.id)).status, 400);
+      await q('UPDATE speed_trips SET day = $1, crew = NULL WHERE id = $2', [was.trip.day, T1.id]);
+    });
     await t.test('parcels', async () => {
       const parcel = { id: 'parcel-one-x', from: 0, to: 1, sender: 'A', senderMobile: '7770001', receiver: 'B', receiverMobile: '7770002', what: 'Papers', price: 40 };
       assert.equal((await send('POST', `/trips/${T2.id}/parcels`, { ...parcel, what: '' }, S1.staff)).status, 400);
@@ -1573,8 +1599,35 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       trips = (await see()).trips;
       assert.deepEqual([trips.length, trips[0].day, trips[0].active], [8, day(4), true]);
     });
+    await t.test('a cancelled trip goes after all', async () => {
+      const first = (await see()).trips.find(x => x.plan && !x.sea && x.day > day(4)), again = (body, token) => send('POST', `/trips/${first.id}/reschedule`, body, token), was = (await docs()).length;
+      assert.equal((await again({}, C.token)).status, 200); // not cancelled: nothing to do
+      assert.equal((await send('POST', `/trips/${first.id}/cancel`)).status, 200);
+      const off = (await see()).cancelled.find(x => x.id === first.id); assert.deepEqual([off.day, off.people.map(p => p.id)], [first.day, first.people.map(p => p.id)]);
+      assert.equal((await see(C.staff)).cancelled, undefined);
+      assert.equal((await again({}, C.staff)).status, 403);
+      assert.equal((await again({})).status, 200); assert.equal((await again({})).status, 200);
+      const now = await see(), x = now.trips.find(y => y.id === first.id);
+      assert.deepEqual([x.day, x.leaves, x.loading, x.plan, x.active, x.people.map(p => p.id)], [first.day, first.leaves, first.loading, first.plan, first.active, first.people.map(p => p.id)]);
+      assert.ok(!now.cancelled.some(y => y.id === first.id)); assert.equal((await docs()).length, was);
+      // On another day, and back.
+      await send('POST', `/trips/${first.id}/cancel`);
+      assert.equal((await again({ day: day(-1), leaves: '10:00' })).status, 400);
+      assert.equal((await again({ day: day(5), leaves: '03:33' })).status, 200);
+      const moved = (await see()).trips.find(y => y.id === first.id); assert.deepEqual([moved.day, moved.leaves], [day(5), '03:33']);
+      assert.equal((await send('PUT', `/trips/${first.id}/time`, { day: first.day, leaves: first.leaves, loading: first.loading })).status, 200);
+    });
     await t.test('a trip with cargo is not cancelled, and stays when the plan goes', async () => {
-      const [first] = (await see()).trips, sent = await post(`/api/public/boats/${C.boatId}/shipments`, cargo({ island: 'Male' }));
+      const [first] = (await see()).trips, open = '/api/public/boats/' + C.boatId, now = await get(C.data + 'shipments', C.token), mine = cargo({ id: 'CF-EARLY', tripId: first.id, status: 'pending' });
+      // No cargo before somebody marked that loading started, from nobody.
+      assert.deepEqual([first.taking, (await get(open)).trip.taking], [false, false]);
+      assert.equal((await post(open + '/shipments', cargo({ island: 'Male' }))).status, 409);
+      for(const token of [C.token, C.manager, C.staff]) assert.match((await put(C.data + 'shipments', [...(now.value || []), mine], token, now.version)).error, /Loading has not started/);
+      assert.equal((await send('POST', `/trips/${first.id}/use`, {}, C.staff)).status, 403);
+      assert.equal((await send('POST', `/trips/${first.id}/use`, {}, C.manager)).status, 200);
+      assert.deepEqual([(await see()).trips[0].taking, (await get(open)).trip.taking], [true, true]);
+      await new Promise(r => setTimeout(r, 300)); assert.ok((await get('/api/notices', C.token)).list.some(x => /started loading/.test(x.title)));
+      const sent = await post(open + '/shipments', cargo({ island: 'Male' }));
       assert.equal(sent.status, 201);
       assert.equal((await see()).trips[0].cargo, 1);
       assert.match((await send('POST', `/trips/${first.id}/cancel`)).error, /has cargo/);
@@ -1611,7 +1664,14 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.deepEqual((await get('/api/cargo/' + id, zed)).mine.map(x => [x.id, x.boatId]), [[on.id, C.boatId]]);
       assert.deepEqual((await docs(zed)).map(x => x.id), [on.id]);
       assert.deepEqual((await get(C.data + 'shipments', zed)).value, []);
-      const before = (await get(C.data + 'shipments', C.token)).value;
+      const before = (await get(C.data + 'shipments', C.token)).value, early = await get(C.data + 'shipments', zed);
+      assert.match((await put(C.data + 'shipments', [cargo({ id: 'CF-ZED', tripId: on.id })], zed, early.version)).error, /Loading has not started/);
+      // They may mark it once allowed to. The trip being loaded stays the one customers send to.
+      const list = await get(C.data + 'trips', zed), start = () => put(C.data + 'trips', list.value.map(x => ({ ...x, loadingAt: 'now' })), zed, list.version);
+      assert.equal((await start()).status, 403);
+      assert.equal((await call('PUT', `/api/staff/${id}/people/${zedId}/allow`, { token: C.token, body: { sail: true } })).status, 200);
+      assert.equal((await start()).status, 200);
+      const state = (await see()).trips; assert.deepEqual([state.find(x => x.id === on.id).taking, state.filter(x => x.active).map(x => x.id)], [true, [state[0].id]]);
       const now = await get(C.data + 'shipments', zed);
       assert.equal((await put(C.data + 'shipments', [cargo({ id: 'CF-ZED', tripId: on.id })], zed, now.version)).status, 200);
       const after = (await get(C.data + 'shipments', C.token)).value;
@@ -1780,7 +1840,33 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal(/7777777|9999999/.test(JSON.stringify(found)), false);
     assert.equal((await get(open + '/track?q=7777777')).shipments.length, 1);
     for(const no of ['', '777', 'CF-']) assert.equal((await get(`${open}/track?q=${no}`)).shipments.length, 0);
+    // Cargo from a customer waits until somebody who may accepts it.
+    const accept = (id, token) => post(`/api/cargo/${C.boatId}/shipments/${id}/accept`, {}, token), all = async () => (await get(C.data + 'shipments', C.token)).value, one = async id => (await all()).find(x => x.id === id);
+    const change = async (token, edit) => { const now = await get(C.data + 'shipments', token); return put(C.data + 'shipments', edit(now.value), token, now.version); };
+    assert.deepEqual([saved.asked, found.shipments[0].asked], [true, true]);
+    for(const token of [C.staff, C.token]) assert.equal((await change(token, v => v.map(x => ({ ...x, asked: false, acceptedBy: 'Me', acceptedRole: 'owner', status: 'loaded', items: [{ name: 'x', qty: 1, price: 5 }], total: 5 })))).status, 200);
+    assert.deepEqual(await one(sent.id).then(x => [x.asked, x.acceptedBy, x.status, x.items, x.total]), [true, undefined, 'pending', [], 0], 'not loaded before it is accepted');
+    await change(C.staff, () => []); assert.equal((await all()).length, 21, 'and not taken away');
+    assert.equal((await accept(sent.id, null)).status, 401);
+    assert.equal((await accept(sent.id, C.staff)).status, 403);
+    const ali = (await get(`/api/staff/${C.boatId}/crew`, C.token)).people.find(p => p.name === 'Ali');
+    const let_ = (body, token) => call('PUT', `/api/staff/${C.boatId}/people/${ali.id}/allow`, { token, body });
+    assert.equal((await let_({ accept: true }, C.staff)).status, 403);
+    assert.equal((await let_({ cargo: false }, C.manager)).status, 403);
+    assert.equal((await let_({ accept: true }, C.manager)).status, 200, 'a manager gives this');
+    assert.equal((await accept('CF-NONE', C.staff)).status, 404);
+    const codes = many.map(r => r.id);
+    for(const [id, token, who] of [[sent.id, C.staff, ['staff', 'Ali']], [codes[0], C.manager, ['manager', '']], [codes[1], C.token, ['owner', '']]]){
+      assert.equal((await accept(id, token)).status, 200);
+      const x = await one(id); assert.deepEqual([x.asked, x.acceptedRole, x.acceptedBy], [undefined, ...who]);
+    }
+    assert.equal((await accept(sent.id, C.token)).acceptedBy, 'Ali', 'the first one counts');
+    assert.equal((await get(`${open}/track?q=${sent.id}`)).shipments[0].asked, undefined);
+    await change(C.staff, v => v.map(x => x.id === sent.id ? { ...x, status: 'loaded', items: [{ name: 'x', qty: 1, price: 5 }], total: 5 } : x));
+    assert.deepEqual(await one(sent.id).then(x => [x.status, x.acceptedBy]), ['loaded', 'Ali']);
+    await new Promise(r => setTimeout(r, 300)); assert.ok((await get('/api/notices', C.token)).list.some(x => x.title === 'Cargo to accept'));
     await put(C.data + 'trips', [trip({ departed: true })], C.token);
+    assert.equal((await accept(codes[2], C.token)).status, 409);
     assert.equal((await post(open + '/shipments', cargo())).tripClosed, true);
     await put(C.data + 'trips', [trip({ finished: true, active: false })], C.token);
     assert.equal((await get(`${open}/track?q=${sent.id}`)).shipments[0].tripEnded, true);

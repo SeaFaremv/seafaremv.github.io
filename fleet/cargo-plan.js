@@ -29,11 +29,18 @@ const plan = createArea({
     },
     cancel: async (id, b) => {
       const x = planned(id);
-      if(!(await plan.ask('Cancel this trip?', `${sfWay(x.stops)}\n${tripWhen(x)}\n\n${t(x.plan ? 'The other weekly trips stay.' : 'It is taken off the list.')} ${t('This cannot be undone.')}`, 'Yes, cancel the trip', 'No, keep the trip'))) return;
+      if(!(await plan.ask('Cancel this trip?', `${sfWay(x.stops)}\n${tripWhen(x)}\n\n${x.plan ? `${t('The other weekly trips stay.')} ` : ''}${t('You can reschedule it later.')}`, 'Yes, cancel the trip', 'No, keep the trip'))) return;
       if(await plan.send('POST', cargoPath(`/trips/${id}/cancel`), {}, { button: b, say: 'Trip cancelled' })){ await tripsChanged(); leaveTrip(); }
     },
+    again: async (id, b) => {
+      const x = planned(id), pick = await askAgain(x, sfWay(x.stops), tripWhen(x) || t('Not set'), x.people);
+      if(!pick) return;
+      const path = cargoPath(`/trips/${id}/reschedule`), open = async () => { plan.closeForm(); await tripsChanged(); plan.draw(); };
+      if(pick === 'same'){ if(await plan.send('POST', path, {}, { button: b, say: 'Trip rescheduled' })) await open(); return; }
+      plan.openForm({ ...againForm(x, passed(x), [{ id: 'loading', label: 'Loading time (optional)', type: 'time', value: x.loading }]), submit: v => sfSend('POST', path, v), done: () => { showToast(t('Trip rescheduled')); open(); } });
+    },
     use: async (id, b) => {
-      if(!(await plan.ask('Take cargo for this trip now?', t('Customers then send their cargo to this trip.')))) return;
+      if(!(await plan.ask(planned(id).taking ? 'Let customers send to this trip?' : 'Start loading now?', `${sfWay(planned(id).stops)}\n${tripWhen(planned(id))}\n\n${t('Customers then send their cargo to this trip.')}`, planned(id).taking ? 'Yes' : 'Yes, start loading'))) return;
       if(await plan.send('POST', cargoPath(`/trips/${id}/use`), {}, { button: b })){ await tripsChanged(); plan.draw(); }
     },
     backtrip: () => leaveTrip(),
@@ -42,7 +49,7 @@ const plan = createArea({
 });
 Object.assign(plan, { shown: false, fromFleet: false, home: '', time: 0, at: '' });
 const planData = () => plan.get(cargoPath());
-const planned = id => planData().trips.find(x => x.id === id);
+const planned = id => [...planData().trips, ...(planData().cancelled || [])].find(x => x.id === id);
 const tripWhen = x => [x.day && dayName(x.day), x.leaves].filter(Boolean).join(', ');
 
 /* ---------------- Opening and leaving ---------------- */
@@ -105,24 +112,28 @@ function wirePlan(root){
 function comingTrips(data){
   const lead = isTripLead();
   const line = x => sfLine(sfWay(x.stops), [tripWhen(x), lead ? sailsWords(x.people) : x.otherCrew ? t('other crew') : ''].filter(Boolean).join('. '),
-    x.sea ? fleetPill('in_transit', t('At sea')) : x.cargo ? fleetPill('loaded', tf('{n} cargo', { n: x.cargo })) : x.active ? fleetPill('delivered', t('Taking cargo')) : '', lead ? arDo('trip', x.id) : '');
+    x.sea ? fleetPill('in_transit', t('At sea')) : x.cargo ? fleetPill('loaded', tf('{n} cargo', { n: x.cargo })) : x.taking ? fleetPill('delivered', t('Taking cargo')) : '', lead ? arDo('trip', x.id) : '');
   return `${sfBack(arDo('leave'), t('Trip'))}<h2>${t(lead ? 'Coming trips' : 'Your coming trips')}</h2>
     ${lead ? `<div class="fl-pair">${sfBtn(t('Weekly trips'), arGo('weeks'))}${sfBtn(t('Add a trip'), arDo('form', 'one'), 'btn-primary')}</div>` : ''}
-    ${sfList(data.trips.map(line)) || sfEmpty(t('No trip has been planned yet.'))}
-    ${data.mine.length ? sfGroup(t('On another boat')) + sfList(data.mine.map(x => sfLine(sfWay(x.stops), `${tripWhen(x)}, ${x.boatName}`, '', arDo('visit', x.boatId)))) : ''}`;
+    ${sfTrips(data.trips.map(line)) || sfEmpty(t('No trip has been planned yet.'))}
+    ${(data.cancelled || []).length ? sfGroup(t('Cancelled')) + sfTrips(data.cancelled.map(x => sfLine(sfWay(x.stops), tripWhen(x), fleetPill('bad', t('Cancelled')), arDo('trip', x.id)))) : ''}
+    ${data.mine.length ? sfGroup(t('On another boat')) + sfTrips(data.mine.map(x => sfLine(sfWay(x.stops), `${tripWhen(x)}, ${x.boatName}`, '', arDo('visit', x.boatId)))) : ''}`;
 }
 function weeklyTrips(data){
   const line = p => sfLine(`${p.leaves} ${sfWay([p.origin, ...p.destinations])}`, [daysWords(p.days), p.loading ? `${t('Loading')} ${p.loading}` : '', p.from > data.today ? tf('from {date}', { date: fmtDMY(p.from) }) : '', p.to ? tf('until {date}', { date: fmtDMY(p.to) }) : ''].filter(Boolean).join(', '), '', arDo('form', p.id));
   return `${fromSetup ? sfBack(arDo('setup'), t('Setup')) : sfBack(arGo(''), t('Coming trips'))}<h2>${t('Weekly trips')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
-    ${sfList(data.plans.map(line)) || sfEmpty(t('No weekly trips yet.'))}
+    ${sfTrips(data.plans.map(line)) || sfEmpty(t('No weekly trips yet.'))}
     ${sfBtn(t('Add a weekly trip'), `${arDo('form', 'week')} style="width:100%;"`, 'btn-primary')}`;
 }
 function plannedTrip(data, id){
-  const x = data.trips.find(y => y.id === id), back = sfBack(arDo('backtrip'), t(plan.fromFleet ? 'Fleet' : 'Coming trips'));
+  const x = planned(id), back = sfBack(arDo('backtrip'), t(plan.fromFleet ? 'Fleet' : 'Coming trips'));
   if(!x) return `${back}${sfEmpty(t('This trip is over.'))}`;
+  if(x.cancelled) return `${back}
+    <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc([tripWhen(x), x.location].filter(Boolean).join(', '))}</small></div>${fleetPill('bad', t('Cancelled'))}</div>
+    ${againBtn({ status: 'cancelled' }, id)}`;
   const waits = !x.sea && isTripLead();
   return `${back}
-    <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc([tripWhen(x), x.location].filter(Boolean).join(', '))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : x.active ? fleetPill('delivered', t('Taking cargo')) : ''}</div>
+    <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc([tripWhen(x), x.location].filter(Boolean).join(', '))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : x.taking ? fleetPill('delivered', t('Taking cargo')) : ''}</div>
     ${x.people ? sfGroup(t('Who sails')) + crewLines(x.people, id) : ''}
     ${sfGroup(t('Departure'))}${sfList([
       sfLine(t('Day and time'), waits ? t('Tap to change it for this trip') : '', `<b>${esc(tripWhen(x) || t('Not set'))}</b>`, waits ? arDo('time', id) : ''),
@@ -130,7 +141,7 @@ function plannedTrip(data, id){
       waits ? sfLine(t('Cancel this trip'), x.cargo ? t('Not possible while it has cargo') : '', '', x.cargo ? '' : arDo('cancel', id)) : '',
     ].filter(Boolean))}
     ${sfSums([[t('Cargo'), x.cargo || t('None')]])}
-    ${x.active ? sfBtn(t('Open the trip'), `${arDo('leave')} style="width:100%;"`, 'btn-primary') : waits ? sfBtn(t('Take cargo for this trip now'), `${arDo('use', id)} style="width:100%;"`) : ''}`;
+    ${x.active && (x.taking || x.sea) ? sfBtn(t('Open the trip'), `${arDo('leave')} style="width:100%;"`, 'btn-primary') : waits ? sfBtn(t(x.taking ? 'Let customers send to this trip' : 'Start loading'), `${arDo('use', id)} style="width:100%;"`, x.active || x.taking ? 'btn-primary' : '') : ''}`;
 }
 
 /* ---------------- Planning: one trip, or every week ---------------- */

@@ -38,7 +38,7 @@ const elsewhere = require('./crew-elsewhere')({ sql });
 const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
 const staffGaps = require('./staff-gaps')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
 const tripCrew = require('./trip-crew')({ sql, elsewhere, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
-const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
+const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), mayAccept: (...x) => staff.mayAccept(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), cargoTrips: cargo, allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days), everyone: id => staff.everyone(id) });
 const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices });
@@ -57,7 +57,7 @@ const customers = require('./customer-api')({ sql, auth, staff, staffSignIn, has
 const { createNeeds, NOT_ALLOWED } = require('./api-tools');
 const needs = createNeeds(allowOf);
 const { departing, tripNews } = require('./fleet-rules');
-const { nextUp, crewTrips } = require('./cargo-rules');
+const { nextUp, crewTrips, takesCargo } = require('./cargo-rules');
 // The boat's own people, and staff of another boat while they are on one of its trips.
 const cargoPeople = auth.requireBoatOrGuest(tripCrew.standsIn, 'owner', 'manager', 'staff');
 const app = express();
@@ -279,6 +279,11 @@ app.put('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
         const merged = access.mergeStaffShipments(theirs, storedValue.filter(x => x && !rest.has(x.id)), req.can.pay);
         storedValue = [...merged, ...rest.values()];
       }
+      const before = (await sql`SELECT x - 'photo' AS x FROM app_data, jsonb_array_elements(CASE WHEN jsonb_typeof(value) = 'array' THEN value ELSE '[]'::jsonb END) AS x WHERE boat_id = ${boatId} AND key = 'shipments'`).map(r => r.x), trips = ((await readDoc(boatId, 'trips')) || []).filter(Boolean);
+      storedValue = access.keepAsked(before, storedValue, role !== 'staff' || req.can.accept, new Set(trips.filter(t => t.finished).map(t => t.id)));
+      // New cargo only on a trip whose loading has started.
+      const waiting = new Set(trips.filter(t => !t.departed && !t.finished && !takesCargo(t)).map(t => t.id)), known = new Set(before.map(s => s && s.id));
+      if (storedValue.some(s => s && waiting.has(s.tripId) && !known.has(s.id))) return res.status(400).json({ error: 'Loading has not started for this trip. Tap Start loading on the Trip page first.' });
     }
     const saved = await saveDoc(boatId, key, storedValue, version, saveId);
     if (saved === null) return outOfDate();
@@ -2778,13 +2783,13 @@ app.post('/api/public/boats/:id/shipments', limit('send', 30, 10), publicRoute(a
   if(!(await publicBoat(req, res))) return;
   const trips = await readDoc(boatId, 'trips');
   const trip = access.publicTrip(trips);
-  if(!trip || trip.departed || (b && b.tripId && b.tripId !== trip.id)){
+  if(!trip || trip.departed || !trip.taking || (b && b.tripId && b.tripId !== trip.id)){
     return res.status(409).json({ ok:false, tripClosed:true, error:'This trip is no longer taking cargo.' });
   }
   const shipment = {
     id: newTrackingCode(), name: field(b, 'name', 100), mobile: goodMobile(b && b.mobile), island: field(b, 'island', 100),
     receiverName: field(b, 'receiverName', 100), receiverMobile: goodMobile(b && b.receiverMobile), note: field(b, 'note', 500),
-    status: 'pending', items: [], total: 0, tripId: trip.id, createdAt: new Date().toISOString(),
+    status: 'pending', items: [], total: 0, tripId: trip.id, createdAt: new Date().toISOString(), asked: true, // until the boat accepts it
   };
   if(!shipment.name || !shipment.mobile || !shipment.island || !shipment.receiverName || !shipment.receiverMobile){
     return res.status(400).json({ ok:false, error:'Please fill in every box.' });
@@ -2798,6 +2803,7 @@ app.post('/api/public/boats/:id/shipments', limit('send', 30, 10), publicRoute(a
       updated_at = clock_timestamp()
   `;
   res.status(201).json({ ok:true, id: shipment.id });
+  cargo.sent(boatId, trip, shipment).catch(e => console.error('cargo notice failed', e));
   const sheetId = (trips.find(t => t.id === trip.id) || {}).googleSheetId;
   if(sheetId) syncSheetRow(boatId, sheetId, shipment).catch(e => console.error('sheet row failed', e));
 }));

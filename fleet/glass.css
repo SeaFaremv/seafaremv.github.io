@@ -30,8 +30,11 @@ input[type=text],input[type=tel],input[type=password],input[type=email],input[ty
 input[type=date],input[type=time],select{ -webkit-appearance:none;appearance:none;display:block;box-sizing:border-box;min-width:0;max-width:100%;height:max(50px,calc(50px * var(--en-scale)));padding-top:0;padding-bottom:0;line-height:1.3;text-align:start; }
 @supports (-webkit-touch-callout:none){ input[type=date],input[type=time]{ display:flex;align-items:center; } } /* iPhone only */
 input::-webkit-date-and-time-value{ text-align:start;margin:0;min-height:1.3em; }
-select{ padding-inline-end:42px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;background-repeat:no-repeat;background-position:right 13px center;background-size:20px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2343585F' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
-html[data-theme="dark"] select{ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A6BFC3' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
+select,input[type=date]{ padding-inline-end:42px;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;background-repeat:no-repeat;background-position:right 13px center;background-size:20px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2343585F' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
+html[data-theme="dark"] select,html[data-theme="dark"] input[type=date]{ background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23A6BFC3' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); }
+
+input[type=date]{ cursor:pointer; }
+input[type=date]::-webkit-calendar-picker-indicator{ display:none; }
 
 /* Buttons */
 .btn-primary,.btn-amber,.admin-shell .btn-primary,.admin-popup-panel .btn-primary,.admin-shell .btn-amber,.admin-popup-panel .btn-amber,.sf-choice.main,.brand-mark,.filter-chip.active,.pref-chip.on{ background:linear-gradient(180deg,rgba(255,255,255,.42),rgba(255,255,255,0) 58%),var(--fill);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),var(--glow); }

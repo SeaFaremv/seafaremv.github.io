@@ -11,6 +11,8 @@ const rules = require('./booking-rules');
 const { maldivesDay, day: dateOf, text, number } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, isLead, createNames, createNeeds, NOT_ALLOWED } = require('./api-tools');
 
+const { leavesAt } = require('./crew-elsewhere');
+
 const LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no 0/O or 1/I
 const newCode = () => Array.from(crypto.randomBytes(10), n => LETTERS[n % 32]).join('');
 const cleanCode = v => String(v || '').toUpperCase().replace(/^SEAFARE:/, '').replace(/[^A-Z0-9]/g, '').slice(0, 10);
@@ -373,7 +375,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       else return { boat, route };
       return null;
     }
-    const BUSY = 'This boat already has a trip at that time.';
+    const BUSY = 'This boat already has a trip at that time.', PASSED = 'This time has passed. Choose another day or time.';
     // requireBoat looks at the path first, so body.boatId is only the boat chosen in the form.
     app.put(`${base}/schedules/:scheduleId`, requireBoat(...LEADS), answer(async (req, res) => {
       const s = req.session, org = orgOf(s), id = req.params.scheduleId, { data, error } = rules.cleanSchedule(req.body);
@@ -475,6 +477,33 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       ]);
       if(ended.length) notices.changed(t, booked, req.session);
       res.json({ ok:true });
+    }));
+
+    // A cancelled trip goes after all, with the same people. At its own time it
+    // is the same trip again. At another one it is a new trip, so what was
+    // cancelled keeps its day. The bookings that ended with it stay cancelled.
+    app.post(`${base}/trips/:tripId/reschedule`, requireBoat(...LEADS), answer(async (req, res) => {
+      const t = await myTrip(req, req.params.tripId), b = req.body || {};
+      if(!t) return no(res, 404, GONE);
+      const { data, error } = rules.cleanTrip({ day: b.day || t.day, leaves: b.leaves || t.leaves, back: t.back }, today());
+      if(error) return no(res, 400, error);
+      const same = data.day === t.day && data.leaves === t.leaves, id = same ? t.id : crypto.createHash('md5').update(`${t.id}|${data.day}|${data.leaves}`).digest('hex');
+      const isOn = x => !!x && x.status === 'open' && x.day === data.day && x.leaves === data.leaves;
+      if(isOn(same ? t : await tripRow(id))) return res.json({ ok:true, id }); // sent again after the answer was lost
+      if(t.status !== 'cancelled') return no(res, 409, 'This trip is not cancelled.');
+      if(leavesAt(data) <= Date.now()) return no(res, 400, PASSED);
+      const free = `${t.boat_id}|${data.day}|${data.leaves}`;
+      const [, on] = await sql.transaction([
+        sql`SELECT pg_advisory_xact_lock(hashtext(${free}))`,
+        sql`
+          INSERT INTO speed_trips (id, organization_id, boat_id, route_id, schedule_id, back, run, day, leaves, crew)
+          SELECT ${id}, organization_id, boat_id, route_id, CASE WHEN ${same}::boolean THEN schedule_id END, back, run, ${data.day}, ${data.leaves}, crew FROM speed_trips
+          WHERE id = ${t.id} AND status = 'cancelled' AND NOT EXISTS (SELECT 1 FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${data.day} AND leaves = ${data.leaves} AND status <> 'cancelled')
+          ON CONFLICT (id) DO UPDATE SET status = 'open', step = 0, day = EXCLUDED.day, leaves = EXCLUDED.leaves, crew = EXCLUDED.crew WHERE speed_trips.status = 'cancelled' RETURNING id`,
+      ]);
+      if(!on.length) return isOn(await tripRow(id)) ? res.json({ ok:true, id }) : no(res, 400, BUSY); // two taps at once
+      notices.again(await tripRow(id), req.session);
+      res.json({ ok:true, id });
     }));
 
     /* Tickets */

@@ -74,5 +74,5 @@ test('customers never receive prices, numbers or photos', () => {
 });
 test('customers see the trip in use only', () => {
   assert.equal(a.publicTrip([{ id: '1', active: true, finished: true }, { id: '2' }]), null);
-  assert.deepEqual(a.publicTrip([{ id: '3', active: true, origin: 'Male', googleSheetId: 'x' }]), { id: '3', active: true, origin: 'Male' });
+  assert.deepEqual(a.publicTrip([{ id: '3', active: true, origin: 'Male', googleSheetId: 'x' }]), { id: '3', active: true, origin: 'Male', taking: false });
 });

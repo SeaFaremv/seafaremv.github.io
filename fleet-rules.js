@@ -152,21 +152,22 @@ function tripNews(stored, next){
     const was = before.find(t => t.id === trip.id);
     if(!was) return trip.departed || trip.finished ? [] : [{ trip, what: 'new' }];
     return [
+      trip.loadingAt && !was.loadingAt && !trip.departed && !trip.finished && { trip, what: 'loading' },
       trip.departed && !was.departed && !was.finished && { trip, what: 'departed' },
       trip.departed && trip.arrivedIsland && trip.arrivedIsland !== was.arrivedIsland && { trip, what: 'arrived', place: String(trip.arrivedIsland) },
       trip.finished && !was.finished && { trip, what: 'finished' },
     ].filter(Boolean);
   });
 }
-// The status of a cargo boat and its next trips. A trip from a weekly plan that
-// is on a later day and not being loaded doesn't keep the boat busy.
+// The status of a cargo boat and its next trips. A trip on a
+// later day that is not being loaded doesn't keep the boat busy.
 function tripStatus(trips, today){
   const open = (Array.isArray(trips) ? trips : []).filter(t => t && !t.finished);
   const trip = open.find(t => t.active) || open[0];
   if(!trip) return { status: 'free', trip: null, trips: [] };
   const show = t => ({ id: t.id, stops: [t.origin, ...(Array.isArray(t.destinations) ? t.destinations : [])].filter(Boolean), day: t.date || '', leaves: t.departureTime || '', sea: !!t.departed });
   const { origin, destinations, date, departureTime, arrivedIsland } = trip;
-  return { status: !trip.departed ? trip.plan && trip.date > today ? 'free' : 'loading' : arrivedIsland ? 'delivering' : 'sea', trip: { origin, destinations, date, departureTime, arrivedIsland }, trips: [trip, ...open.filter(t => t !== trip).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))].slice(0, 3).map(show) };
+  return { status: !trip.departed ? trip.loadingAt ? 'loading' : trip.date === today ? 'planned' : 'free' : arrivedIsland ? 'delivering' : 'sea', trip: { origin, destinations, date, departureTime, arrivedIsland }, trips: [trip, ...open.filter(t => t !== trip).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))].slice(0, 3).map(show) };
 }
 
 module.exports = {

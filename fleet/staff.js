@@ -24,6 +24,7 @@ const staff = createArea({
   source: (view, arg) => view === 'week' ? staffPath(`?from=${arg}`) : view === 'pay' ? staffPath(`/pay/${arg}`) : ['slip', 'payslip'].includes(view) ? staffPath(`/pay/${arg.split('|')[0]}`) : staffPath(),
   screens: { '': staffHome, person: personScreen, setup: personSettings, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen, payslip: payslipScreen },
   on: {
+    pickweek: d => { if(d) staff.go('week', dayPlus(d, -new Date(d).getUTCDay())); },
     add: () => staff.openForm(personForm()),
     setup: () => backToSettings(),
     return: () => staffReturn(),
@@ -112,18 +113,22 @@ function leaveRequest(data, l){
 // The switches for one person. Seats are for speedboats; payment for cargo, and
 // moving a cargo trip on, need the cargo.
 const ALLOW_NAMES = {
-  sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Board the passengers', 'Scan tickets or tap a name, on every boat they are put on'], sail: ['Mark the trip status', 'When the boat leaves, arrives and is finished'],
-  cargo: ['Cargo and parcels', 'See, add, load and deliver'], pay: ['Take payment for cargo', 'Cash or bank transfer'], fuel: ['Fuel and engine hours', 'Log fuel and read the meter'],
+  sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Board the passengers', 'Scan tickets or tap a name, on every boat they are put on'], sail: ['Mark the trip status', 'When loading starts, the boat leaves, arrives and is finished'],
+  cargo: ['Cargo and parcels', 'See, add, load and deliver'], accept: ['Accept customers\u2019 cargo', 'Before it can be loaded, on every trip they are put on'], pay: ['Take payment for cargo', 'Cash or bank transfer'], fuel: ['Fuel and engine hours', 'Log fuel and read the meter'],
 };
 const canBoard = (data, p) => !!p.allow && p.allow.board && (data.boats.find(b => b.id === p.boatId) || {}).kind !== 'cargo' && data.boats.some(b => b.kind === 'speedboat');
 function allowCard(data, p){
   const title = sfGroup(tf('What {name} can use', { name: p.name }));
   if(!p.allow) return '';
   const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
-  const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${!p.allow.cargo && (k === 'pay' || (k === 'sail' && !speed)) ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
-  if(state.role !== 'owner') return speed ? `${title}${sfList([row('board')])}` : '';
+  const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${!p.allow.cargo && (k === 'pay' || k === 'accept' || (k === 'sail' && !speed)) ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
+  const supply = data.boats.some(b => b.kind === 'cargo'), more = supply ? ['accept'] : [];
+  if(state.role !== 'owner'){
+    const rows = [...(speed ? ['board'] : []), ...(p.allow.accept === undefined ? [] : more)];
+    return rows.length ? `${title}${sfList(rows.map(row))}` : '';
+  }
   if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices and the owner\u2019s account. They see salaries and can make payslips, but can\u2019t change them.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
-  return `${title}${sfList([...(speed ? ['sell', 'board'] : []), 'sail', 'cargo', 'pay', 'fuel'].map(row))}
+  return `${title}${sfList([...(speed ? ['sell', 'board'] : []), 'sail', 'cargo', ...more, 'pay', 'fuel'].map(row))}
     <p class="fl-hint" style="margin:-4px 0 14px;">${esc(`${boat ? tf('They see only {boat}.', { boat: boat.name }) : t('They can\u2019t sign in until you choose their boat.')} ${t('Everyone can report a fault and see their own work.')}`)}</p>`;
 }
 // The list on the settings page. `id` '' opens the form for a new person.
@@ -207,7 +212,7 @@ function weekScreen(data, from){
   const short = { work: '\u2713', off: t('Off'), sick: t('Sick'), absent: '\u2715', leave: t('Leave') };
   const status = (p, day) => { const d = data.days.find(x => x.personId === p.id && x.day === day); return d ? d.status : data.leave.some(l => l.personId === p.id && l.status === 'approved' && l.from <= day && l.to >= day) ? 'leave' : usualDay(p, day, data.today); };
   return `${sfBack(arGo(''), t('Staff'))}<h2>${t('Work days')}</h2>
-    ${sfStepper(`${fmtDMY(days[0])} \u2013 ${fmtDMY(days[6])}`, arGo('week', dayPlus(from, -7)), arGo('week', dayPlus(from, 7)))}
+    ${sfStepper(`${fmtDMY(days[0])} \u2013 ${fmtDMY(days[6])}`, arGo('week', dayPlus(from, -7)), arGo('week', dayPlus(from, 7)), { day: from, act: 'pickweek' })}
     <p class="sub">${t('Tap a day to change it.')}</p>
     ${data.people.map(p => `<div class="fl-card"><b class="week-name">${esc(p.name)}</b><div class="week">${days.map(d => {
       const s = status(p, d), e = data.days.find(x => x.personId === p.id && x.day === d), extra = e && (e.overtime + e.holiday);

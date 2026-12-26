@@ -82,6 +82,9 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
       body: `${line(t)}.${bookings.length ? ` ${count(bookings.length, 'booking', 'bookings')}.` : ''}` }, await whoOf(session));
   });
 
+  // A cancelled trip goes after all.
+  const again = (t, session) => tell(async () => send([...await leadsOf(t.organization_id, t.boat_id), ...await crewWho(t)], { url: tripUrl(t), title: `${t.boat_name}: trip is on again`, body: `${line(t)}.` }, await whoOf(session)));
+
   /* ---------------- Who sails ---------------- */
   // `changes`: [{ trip, was, next }] with { add, off } lists, for these trips only.
   const crewChanged = (changes, session) => tell(async () => {
@@ -124,10 +127,15 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
       const stops = [trip.origin, ...(Array.isArray(trip.destinations) ? trip.destinations : [])].filter(x => typeof x === 'string' && x), at = [trip.date && dayWord(trip.date), trip.departureTime].filter(Boolean).join(', ');
       const body = [stops.join(', '), at].filter(Boolean).join('. ').slice(0, 300), ref = `cargo:${boatId}:${String(trip.id).slice(0, 80)}:${what}:${String(place || '').slice(0, 80)}`;
       if(what === 'new') await send(await crewWho({ organization_id: organizationId, boat_id: boatId, day: trip.date || '', crew: null }), { ref, url, title: `New trip on ${boat.name}`, body }, await whoOf(session));
-      else await send(leads, { ref, url, body, title: what === 'departed' ? `${boat.name} departed${stops[0] ? ` from ${stops[0]}` : ''}` : what === 'arrived' ? `${boat.name} arrived at ${place}` : `${boat.name} finished its trip` });
+      else await send(leads, { ref, url, body, title: what === 'loading' ? `${boat.name} started loading` : what === 'departed' ? `${boat.name} departed${stops[0] ? ` from ${stops[0]}` : ''}` : what === 'arrived' ? `${boat.name} arrived at ${place}` : `${boat.name} finished its trip` });
     }
   });
 
-  return { dayWord, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
+  const cargoSent = (organizationId, boatId, s, ids) => tell(async () => {
+    const [boat] = await sql`SELECT name FROM boats WHERE id = ${boatId}`;
+    await send([...await leadsOf(organizationId, boatId), ...ids.map(personOf)], { title: 'Cargo to accept', body: `${s.name} to ${s.receiverName}, ${s.island}. ${boat.name}.`, url: `/fleet/#go/${boatId}` });
+  });
+
+  return { dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
 };
 module.exports.dayWord = dayWord;
