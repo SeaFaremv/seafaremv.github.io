@@ -57,8 +57,31 @@ function cleanAges(raw, off){
   return infant && child && (off.length || child > infant) ? { infant, child } : null;
 }
 const sells = (run, who) => !!run.ages && !(run.off || []).includes(who);
+/* Islands with the same name in more than one atoll. A stop there is written
+   with its atoll, "Maalhos (Baa)", so customers never get the wrong boat.
+   The same atolls as MALDIVES_ATOLLS in index.html; a test compares them. */
+const TWINS = {
+  Dhidhdhoo: ['Haa Alifu', 'Alifu Dhaalu'], Feydhoo: ['Shaviyani', 'Seenu'], Goidhoo: ['Shaviyani', 'Baa'], Magoodhoo: ['Noonu', 'Faafu'],
+  Maduvvari: ['Raa', 'Meemu'], Meedhoo: ['Raa', 'Dhaalu', 'Seenu'], Vaadhoo: ['Raa', 'Gaafu Dhaalu'], Maalhos: ['Baa', 'Alifu Alifu'],
+  Guraidhoo: ['Kaafu', 'Thaa'], Omadhoo: ['Alifu Dhaalu', 'Thaa'], Thinadhoo: ['Vaavu', 'Gaafu Dhaalu'], Nilandhoo: ['Faafu', 'Gaafu Alifu'],
+  Hithadhoo: ['Laamu', 'Seenu'], Maamendhoo: ['Laamu', 'Gaafu Alifu'],
+};
+// A stop as its island and atoll. No atoll: it is missing, or not needed.
+function placeOf(stop){
+  const m = /^(?:[a-z]{1,3}\.\s*)?([^(]*?)\s*(?:\((.*)\)?)?$/i.exec(String(stop).trim()) || [], name = Object.keys(TWINS).find(k => plain(k) === plain(m[1]));
+  return name ? { name, atolls: TWINS[name], atoll: TWINS[name].find(a => plain(a) === plain(String(m[2] || '').replace(')', ''))) || '' } : { name: String(stop), atolls: null, atoll: '' };
+}
+const withAtoll = stop => { const p = placeOf(stop); return p.atoll ? `${p.name} (${p.atoll})` : stop; };
+// The same place, also when one of the two was saved before atolls were.
+const sameStop = (a, b) => { const x = placeOf(a), y = placeOf(b); return plain(x.name) === plain(y.name) && (!x.atoll || !y.atoll || x.atoll === y.atoll); };
+// The same islands in the same order: only the atoll may be filled in.
+const sameIslands = (a, b) => a.length === b.length && a.every((s, i) => s === b[i] || (placeOf(s).atolls && placeOf(s).name === placeOf(b[i]).name));
+function atollMissing(stops){
+  const p = stops.map(placeOf).find(x => x.atolls && !x.atoll);
+  return p ? `There is more than one ${p.name}. Write the atoll too, like ${p.name} (${p.atolls[0]}).` : '';
+}
 function cleanRoute(raw){
-  const v = raw || {}, stops = (Array.isArray(v.stops) ? v.stops : []).map(s => text(s, 60)).filter(Boolean);
+  const v = raw || {}, stops = (Array.isArray(v.stops) ? v.stops : []).map(s => withAtoll(text(s, 60))).filter(Boolean);
   if(stops.length < 2) return { error: 'Enter where the route starts and ends.' };
   if(stops.length > MAX_STOPS) return { error: 'A route can have up to 6 stops.' };
   if(new Set(stops.map(plain)).size !== stops.length) return { error: 'The same stop is there twice.' };
@@ -187,4 +210,5 @@ function cleanParcel(raw, run){
 module.exports = {
   HOLD_HOURS, BOARD_MINS, boards, boardingOpen, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
   leavesAt, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
+  TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

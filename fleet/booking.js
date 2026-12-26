@@ -140,6 +140,7 @@ function bookingHome(data){
   return `<h2>${t('Booking')}</h2>
     ${steps ? `<p class="sub">${t('Three steps and you can sell tickets.')}</p>${sfList(steps.map(([view, title, more, done], i) => sfLine(`${i + 1}. ${t(title)}`, t(more), done ? fleetPill('delivered', t('Done')) : '', arDo('setup', view))))}` : ''}
     ${!data.boats.length ? sfEmpty(t('You have no speedboat yet. Add one under Fleet.')) : ''}
+    ${owner ? sfList(data.routes.filter(r => needsAtoll(r.stops)).map(r => sfLine(sfWay(r.stops), t('Choose the atoll, so customers find these trips.'), fleetPill('pending', t('To do')), arDo('route', r.id)))) : ''}
     ${data.slips.length ? sfGroup(t('Payments to check')) + sfList(data.slips.map(b => sfLine(b.name, `${bothWord(b.total, b.totalUsd)}, ${spaced(b.code)}`, fleetPill('pending', t('Check')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
     ${data.refunds.length ? sfGroup(t('Money to give back')) + sfList(data.refunds.map(b => sfLine(b.name, `${bothWord(b.refund, b.refundUsd)}, ${spaced(b.code)}`, fleetPill('bad', t('To give')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
     ${sfStepper(data.day === data.today ? t('Today') : esc(dayName(data.day)), arDo('day', dayPlus(data.day, -1)), arDo('day', dayPlus(data.day, 1)))}
@@ -421,13 +422,13 @@ function refundForm(b){
 }
 function moveScreen(data){
   const b = move.booking, old = booking.get(tripPath(b.tripId)).trip, names = [old.stops[b.from], old.stops[b.to]];
-  const fits = data.trips.filter(x => { const a = x.stops.indexOf(names[0]), z = x.stops.indexOf(names[1]); return a >= 0 && z > a && ['open', 'sea'].includes(x.status) && x.step <= 2 * a; });
+  const fits = data.trips.filter(x => { const [a, z] = names.map(n => x.stops.findIndex(s => sameStop(s, n))); return a >= 0 && z > a && ['open', 'sea'].includes(x.status) && x.step <= 2 * a; });
   return `${sfBack(arGo('ticket', `${b.tripId}|${b.id}`), t('Back'))}<h2>${t('Move to other seats or another trip')}</h2><p class="sub">${esc(`${b.name}, ${sfWay(names)}`)}</p>
     <label for="move-day">${t('Day')}</label><input type="date" id="move-day" value="${esc(move.day)}" ${arDo('moveday')}>
     ${sfList(fits.map(x => sfLine(x.leaves, `${sfWay(x.stops)}, ${x.boatName}${x.id === b.tripId ? `, ${t('this trip')}` : ''}`, tripPill(x), arDo('movetrip', x.id)))) || sfEmpty(t('No trip goes this way on that day.'))}`;
 }
 function moveSeats(data, id){
-  const b = move.booking, old = booking.get(tripPath(b.tripId)).trip, x = data.trip, from = x.stops.indexOf(old.stops[b.from]), to = x.stops.indexOf(old.stops[b.to]);
+  const b = move.booking, old = booking.get(tripPath(b.tripId)).trip, x = data.trip, [from, to] = [b.from, b.to].map(i => x.stops.findIndex(s => sameStop(s, old.stops[i])));
   const taken = new Set(data.taken.filter(s => s.leg >= from && s.leg < to && s.bookingId !== b.id).map(s => s.seat)), left = b.people.length - move.seats.length;
   return `${sfBack(arGo('move'), t('Back'))}<h2>${t('Choose the new seats')}</h2><p class="sub">${esc(tripTitle(x))}</p>
     <div class="fl-card">${pickMap(x.layout, taken, move.seats, 'movepick')}${seatWords('Picked')}</div>
@@ -574,14 +575,19 @@ function pricesForm(r, newStops){
   const off = (r && r.off) || [], isOn = k => document.getElementById(`sf-on-${k}`).getAttribute('aria-checked') === 'true';
   const age = (k, title, label) => `<button type="button" role="switch" class="fl-line sf-switch fare-switch" id="sf-on-${k}" aria-checked="${!off.includes(k)}"><div><b>${t(title)}</b></div><i></i></button>
     <div data-who="${k}" class="fare-age"><label for="sf-age-${k}">${t(label)}</label><input type="text" inputmode="numeric" autocomplete="off" maxlength="2" id="sf-age-${k}" value="${ages[k]}"></div>`;
+  // Islands that share their name with one in another atoll.
+  const twins = stops.map((s, i) => [i, placeOf(s)]).filter(([, p]) => p.atolls);
+  const named = () => stops.map((s, i) => { const x = twins.find(([n]) => n === i); return x ? placeName(x[1].name, document.getElementById(`sf-atoll-${i}`).value) : s; });
   const two = (a, b, who) => ({ local: val(`${who}-local-${a}-${b}`), usd: val(`${who}-usd-${a}-${b}`) });
   return {
     title: 'Ticket prices', sub: `${sfWay(stops)}. ${t('Locals pay in MVR, tourists in USD. Leave the tourist price empty if you don\u2019t sell to tourists.')}`,
     fields: [
+      twins.length ? { id: 'atolls', type: 'html', html: `<div class="sf-person"><p class="fl-hint" style="margin:0 0 12px;">${t('More than one atoll has an island with this name. Customers find your trips by the atoll.')}</p>${twins.map(([i, p]) => `<label for="sf-atoll-${i}">${esc(tf('Which {place}?', { place: p.name }))}</label><select id="sf-atoll-${i}"><option value="">${t('Choose the atoll')}</option>${p.atolls.map(a => `<option ${a === p.atoll ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>`).join('')}</div>` } : null,
       { id: 'ages', type: 'html', html: `<div class="sf-person">${age('child', 'Child tickets', 'Under how many years?')}${age('infant', 'Infant tickets', 'Under how many years?')}</div>` },
       { id: 'fares', type: 'html', html: pairs.map(table).join('') },
       { id: 'parcel', label: 'Small parcel, MVR (optional)', type: 'num', value: r && r.parcel ? r.parcel : '' },
-    ],
+    ].filter(Boolean),
+    check: () => twins.some(([i]) => !document.getElementById(`sf-atoll-${i}`).value) ? 'Choose the atoll.' : '',
     wire: root => {
       const show = () => {
         const now = { infant: +val('age-infant'), child: +val('age-child') }, infants = isOn('infant'), children = isOn('child'), fine = (!infants || now.infant >= 1) && (!children || now.child > (infants ? now.infant : 0));
@@ -596,7 +602,7 @@ function pricesForm(r, newStops){
       }
       show();
     },
-    submit: v => sfSend('PUT', speedPath(`/routes/${id}`), { stops, ages: { infant: val('age-infant'), child: val('age-child') }, off: ['child', 'infant'].filter(k => !isOn(k)), parcel: v.parcel, fares: Object.fromEntries(pairs.map(([a, b]) => [`${a}-${b}`, { ...two(a, b, 'adult'), child: two(a, b, 'child'), infant: two(a, b, 'infant') }])) }),
+    submit: v => sfSend('PUT', speedPath(`/routes/${id}`), { stops: named(), ages: { infant: val('age-infant'), child: val('age-child') }, off: ['child', 'infant'].filter(k => !isOn(k)), parcel: v.parcel, fares: Object.fromEntries(pairs.map(([a, b]) => [`${a}-${b}`, { ...two(a, b, 'adult'), child: two(a, b, 'child'), infant: two(a, b, 'infant') }])) }),
     done: () => { showToast(t('Saved')); booking.go(r ? 'routes' : booking.get(speedPath()).schedules.length ? 'routes' : ''); },
     ...(r && { remove: { label: 'Remove this route', ask: 'Remove this route?', more: 'Its regular times go too. Trips that already have tickets stay.', path: speedPath(`/routes/${id}`), done: () => booking.go('routes') } }),
   };

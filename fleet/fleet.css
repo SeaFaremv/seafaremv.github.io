@@ -280,3 +280,4 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .place-row[aria-selected="true"] i::after{ content:'';width:10px;height:5px;border:solid var(--on-fill);border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg); }
 .place-group > i{ width:9px;height:9px;border-radius:50%;background:var(--brand);flex:none; }
 .place-none{ margin:0;padding:16px;color:var(--ink-soft);border-top:1px solid var(--line); }
+.place-box span small{ display:block;color:var(--ink-soft);font-size:calc(12px * var(--en-scale));line-height:1.2;overflow:hidden;text-overflow:ellipsis; }

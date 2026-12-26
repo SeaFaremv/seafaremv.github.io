@@ -1236,6 +1236,29 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.deepEqual((await q('SELECT trip_id, seat FROM speed_seats WHERE booking_id = $1', [id])).map(x => [x.trip_id, x.seat]), [[other.id, '3'], [other.id, '3']]);
       assert.equal((await get(`${pub}/tickets/${paid.code}`)).trip.day, day(4));
     });
+    await t.test('islands with the same name are told apart by their atoll', async () => {
+      const rules = require('../booking-rules'), page = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+      const atolls = Function(`${page.match(/const MALDIVES_ATOLLS = \{[\s\S]*?\n\};/)[0]} return MALDIVES_ATOLLS;`)(), all = {};
+      for(const [atoll, names] of Object.entries(atolls)) for(const n of names) if(!atolls[n]) (all[n] = all[n] || []).push(atoll);
+      assert.deepEqual(rules.TWINS, Object.fromEntries(Object.entries(all).filter(([, x]) => x.length > 1)));
+      const way = stops => ({ stops, fares: { '0-1': { local: 100 } } }), put = (stops, id = 'route-twin') => send('PUT', `/routes/${id}`, way(stops));
+      const none = await put(['Male', 'Maalhos']);
+      assert.equal(none.status, 400); assert.match(none.error, /Maalhos \(Baa\)/);
+      assert.equal((await put(['Male', 'Maalhos (Nowhere)'])).status, 400);
+      // A route and its trips from before atolls: the owner fills it in, and they all get it.
+      const old = JSON.stringify({ ...way(['Male', 'Maalhos']), childPct: 100, parcel: 0 }), org = (await q('SELECT organization_id FROM boats WHERE id = $1', [S1.boatId]))[0].organization_id;
+      await q('INSERT INTO speed_routes (id, organization_id, data, ahead, back) VALUES ($1, $2, $3, $3, $4)', ['route-twin', org, old, JSON.stringify({ ...way(['Maalhos', 'Male']), childPct: 100, parcel: 0 })]);
+      const added = await send('POST', '/trips', { id: 'trip-twin-1', boatId: S1.boatId, routeId: 'route-twin', back: false, day: day(9), leaves: '05:10' });
+      assert.equal(added.status, 200, JSON.stringify(added));
+      assert.equal((await put(['Male', 'Maalhos'])).status, 200); // only the prices, from an older page
+      assert.equal((await put(['Male', 'Goidhoo (Baa)'])).status, 400);
+      assert.equal((await put(['Male', 'b. maalhos(baa)'])).status, 200);
+      assert.deepEqual((await q("SELECT run FROM speed_trips WHERE route_id = 'route-twin'")).map(x => x.run.stops[1]), ['Maalhos (Baa)']);
+      const find = async to => (await get(`${pub}/trips?from=Male&to=${encodeURIComponent(to)}&day=${day(9)}`)).trips.length;
+      assert.deepEqual([await find('Maalhos (Baa)'), await find('Maalhos (Alifu Alifu)'), await find('Maalhos')], [1, 0, 0]);
+      assert.ok(rules.sameStop('Maalhos', 'Maalhos (Baa)') && !rules.sameStop('Maalhos (Alifu Alifu)', 'Maalhos (Baa)') && !rules.sameStop('Male', 'Maalhos'));
+      await send('DELETE', '/routes/route-twin');
+    });
     await t.test('a changed price or time leaves sold tickets alone', async () => {
       const before = (await open(T1.id)).bookings[0].total;
       await send('PUT', '/routes/route-one', { ...route, fares: { ...route.fares, '0-2': { local: 500, usd: 50 } } });

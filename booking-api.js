@@ -358,7 +358,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(error) return no(res, 400, error);
       const old = (await sql`SELECT organization_id, data FROM speed_routes WHERE id = ${id}`)[0];
       if(old && old.organization_id !== org) return no(res, 409, 'Something went wrong. Try again.');
-      if(old && JSON.stringify(old.data.stops) !== JSON.stringify(data.stops)) return no(res, 400, 'The stops can\u2019t change. Add a new route instead.');
+      const sameNames = old && JSON.stringify(old.data.stops) === JSON.stringify(data.stops), noAtoll = !sameNames && rules.atollMissing(data.stops);
+      if(noAtoll) return no(res, 400, noAtoll);
+      if(old && !rules.sameIslands(old.data.stops, data.stops)) return no(res, 400, 'The stops can\u2019t change. Add a new route instead.');
       // A page opened before children had prices of their own would wipe them.
       if(old && old.data.ages && !data.ages) return no(res, 409, 'The app was updated. Close it, open it again and change the prices.');
       const ahead = JSON.stringify(rules.direction(data, false)), back = JSON.stringify(rules.direction(data, true));
@@ -456,8 +458,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     // The boat's next trip the other way: from where this one ends to where it starts.
     async function tripBack(t){
       const later = await sql`SELECT id, run FROM speed_trips WHERE boat_id = ${t.boat_id} AND status = 'open' AND id <> ${t.id} AND (day, leaves) > (${t.day}, ${t.leaves}) ORDER BY day, leaves LIMIT 200`;
-      const ends = x => [x.run.stops[0], x.run.stops[x.run.stops.length - 1]].map(rules.plain), [from, to] = ends(t);
-      const found = later.find(x => { const [a, b] = ends(x); return a === to && b === from; });
+      const ends = x => [x.run.stops[0], x.run.stops[x.run.stops.length - 1]], [from, to] = ends(t);
+      const found = later.find(x => { const [a, b] = ends(x); return rules.sameStop(a, to) && rules.sameStop(b, from); });
       return found ? tripRow(found.id) : null;
     }
     app.get(`${base}/trips/:tripId/crew`, requireBoat(...LEADS), answer(async (req, res) => {
@@ -606,7 +608,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(b.status === 'cancelled') return no(res, 409, 'This booking is cancelled.');
       const old = await tripRow(b.trip_id), people = await sql`SELECT id, boarded_at FROM speed_passengers WHERE booking_id = ${b.id} ORDER BY length(seat), seat`;
       if(people.some(p => p.boarded_at)) return no(res, 409, 'These passengers are already on board.');
-      const at = i => t.run.stops.map(rules.plain).indexOf(rules.plain(old.run.stops[i])), from = at(b.from_stop), to = at(b.to_stop);
+      const at = i => t.run.stops.findIndex(s => rules.sameStop(s, old.run.stops[i])), from = at(b.from_stop), to = at(b.to_stop);
       if(from < 0 || to <= from) return no(res, 400, 'That trip doesn\u2019t go the same way.');
       if(!rules.selling(stepOf(t), from, false, Date.now())) return no(res, 409, CLOSED);
       await release(t.id);

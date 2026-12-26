@@ -1,12 +1,30 @@
 // Where from and where to: one list with the atolls as small headings, all
-// closed. One opens at a time, with a mark on the island that is chosen. It opens under the two
-// boxes. The places boats go to right now come first.
+// closed. One opens at a time, with a mark on the island that is chosen. It
+// opens under the two boxes. The places boats go to right now come first.
 const places = { open: '', group: '', find: '', stops: [] };
 const samePlace = (a, b) => a.toLowerCase().replace(/[^a-z\d]/g, '') === b.toLowerCase().replace(/[^a-z\d]/g, '');
 const BOATS_GO = 'Boats go here now';
 
+// Islands with the same name in more than one atoll are written with it:
+// "Maalhos (Baa)". The server has the same list, TWINS in booking-rules.js.
+let twinIslands = null; // made when first needed: the atolls load after this file
+function twins(){
+  if(twinIslands) return twinIslands;
+  const all = {};
+  for(const [atoll, names] of Object.entries(MALDIVES_ATOLLS)) for(const n of names) if(!MALDIVES_ATOLLS[n]) (all[n] = all[n] || []).push(atoll);
+  return twinIslands = Object.fromEntries(Object.entries(all).filter(([, atolls]) => atolls.length > 1));
+}
+const placeName = (name, atoll) => twins()[name] ? `${name} (${atoll})` : name;
+// A stop as its island and atoll. No atoll: it is missing, or not needed.
+function placeOf(stop){
+  const m = /^(?:[a-z]{1,3}\.\s*)?([^(]*?)\s*(?:\((.*)\)?)?$/i.exec(String(stop).trim()) || [], name = Object.keys(twins()).find(k => samePlace(k, m[1] || ''));
+  return name ? { name, atolls: twins()[name], atoll: twins()[name].find(a => samePlace(a, m[2] || '')) || '' } : { name: String(stop), atolls: null, atoll: '' };
+}
+const sameStop = (a, b) => { const x = placeOf(a), y = placeOf(b); return samePlace(x.name, y.name) && (!x.atoll || !y.atoll || x.atoll === y.atoll); };
+const needsAtoll = stops => stops.some(s => { const p = placeOf(s); return p.atolls && !p.atoll; });
+
 function placeGroups(){
-  const atolls = Object.entries(MALDIVES_ATOLLS);
+  const atolls = Object.entries(MALDIVES_ATOLLS).map(([atoll, names]) => [atoll, names.map(n => placeName(n, atoll))]);
   return places.stops.length ? [[BOATS_GO, places.stops], ...atolls] : atolls;
 }
 function placeFields(stops){
@@ -24,18 +42,19 @@ function wirePlaceFields(root){
   };
   const names = () => boxes.forEach(b => {
     const id = b.id.slice(5);
-    b.innerHTML = `<span class="${trip4[id] ? '' : 'none'}">${esc(trip4[id] || t('Choose'))}</span>${uiIcon('chev', 'chev')}`;
+    const p = placeOf(trip4[id]);
+    b.innerHTML = `<span class="${trip4[id] ? '' : 'none'}">${esc(p.name || t('Choose'))}${p.atoll ? `<small>${esc(p.atoll)}</small>` : ''}</span>${uiIcon('chev', 'chev')}`;
     b.setAttribute('aria-expanded', places.open === id);
   });
-  const row = (name, group, more) => `<button type="button" class="place-row" role="option" aria-selected="${!!chosen(name, group)}" data-place="${esc(name)}" data-in="${esc(group)}"><i aria-hidden="true"></i><span>${esc(name)}</span>${more ? `<small>${esc(more)}</small>` : ''}</button>`;
+  const row = (name, group, more) => `<button type="button" class="place-row" role="option" aria-selected="${!!chosen(name, group)}" data-place="${esc(name)}" data-in="${esc(group)}"><i aria-hidden="true"></i><span>${esc(placeOf(name).name)}</span>${more ? `<small>${esc(more)}</small>` : ''}</button>`;
   const rows = () => {
     const box = list.querySelector('.place-rows'), q = places.find.trim();
     if(q){
-      const seen = placeGroups().flatMap(([group, all]) => all.filter(n => n.toLowerCase().includes(q.toLowerCase())).map(n => row(n, group, t(group))));
+      const seen = placeGroups().flatMap(([group, all]) => all.filter(n => n.toLowerCase().includes(q.toLowerCase())).map(n => row(n, group, [t(group), group === BOATS_GO ? placeOf(n).atoll : ''].filter(Boolean).join(', '))));
       box.innerHTML = seen.join('') || `<p class="place-none">${t('No island with that name.')}</p>`;
     } else box.innerHTML = placeGroups().map(([group, all]) => {
       const open = places.group === group;
-      return `<button type="button" class="place-group" aria-expanded="${open}" data-group="${esc(group)}"><span>${esc(t(group))}</span>${!open && all.some(n => chosen(n, group)) ? `<small>${esc(trip4[places.open])}</small><i aria-hidden="true"></i>` : ''}${uiIcon('chev', 'chev')}</button>${open ? all.map(n => row(n, group)).join('') : ''}`;
+      return `<button type="button" class="place-group" aria-expanded="${open}" data-group="${esc(group)}"><span>${esc(t(group))}</span>${!open && all.some(n => chosen(n, group)) ? `<small>${esc(placeOf(trip4[places.open]).name)}</small><i aria-hidden="true"></i>` : ''}${uiIcon('chev', 'chev')}</button>${open ? all.map(n => row(n, group, group === BOATS_GO ? placeOf(n).atoll : '')).join('') : ''}`;
     }).join('');
   };
   const close = () => { places.open = ''; list.hidden = true; list.innerHTML = ''; names(); };
