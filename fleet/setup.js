@@ -1,6 +1,6 @@
 // Setup, under More: what the owner still has to fill in, for the company and
 // for each boat. Every line opens the page where it is kept, which leads back
-// here. What is filled in moves down, with where it is changed later. When
+// here. Only what is not there yet is on top; the rest is under Filled in. When
 // everything is there, or the owner says it is done, Setup is not shown again;
 // all of it stays in Settings.
 
@@ -13,6 +13,7 @@ const setupArea = createArea({
   source: () => SETUP_AT,
   screens: { '': setupList },
   on: {
+    filled: () => { setupFilled = !setupFilled; }, // the browser opens and closes it; this keeps it so when drawn again
     fold: id => { setupOpen = id; setupArea.draw(); },
     open: (arg, b) => openSetup(...arg.split('|'), b),
     done: async (arg, b) => {
@@ -85,18 +86,19 @@ function setupLines(d){
   return lines;
 }
 const setupLeft = d => setupLines(d).filter(l => !l.done && !l.optional).length;
+let setupFilled = false; // whether Filled in is open
 let setupOpen = null; // the boat whose lines are open; null: the first one with something left
 function setupList(d){
   const lines = setupLines(d);
   // Nothing is left at all: said once here, and then it is not on More any more.
   if(!d.closed && lines.every(l => l.done)) sfSend('POST', `${SETUP_AT}/done`, {}).then(() => { d.closed = true; }, e => console.error('setup not closed', e));
-  const need = lines.filter(l => !l.optional && !l.set), done = need.filter(l => l.done).length, filled = lines.filter(l => l.done && !l.set);
+  const need = lines.filter(l => !l.optional && !l.set), done = need.filter(l => l.done).length, filled = lines.filter(l => l.done);
   const row = (l, title, more, end) => sfLine(title, more, end, l.wait && !l.done ? '' : arDo('open', `${l.id}|${l.boatId}`));
-  const todo = l => row(l, l.title, l.why, l.optional ? `<span class="setup-free">${t('Optional')}</span>` : l.set || l.wait ? '' : fleetPill('pending', t('Needed')));
+  const todo = l => row(l, l.title, l.why, l.optional ? `<span class="setup-free">${t('Optional')}</span>` : l.wait ? '' : fleetPill('pending', t('Needed')));
   // What the count is about, by name, so nobody has to look for it.
   const missing = need.filter(l => !l.done), SHOWN = 5;
   const missingList = missing.length ? `${sfList(missing.slice(0, SHOWN).map(l => row(l, l.title, l.wait ? l.why : l.boat || l.why, '')))}${missing.length > SHOWN ? `<p class="fl-hint">${tf('And {n} more below', { n: missing.length - SHOWN })}</p>` : ''}` : '';
-  const left = step => lines.filter(l => l.step === step && (!l.done || l.set));
+  const left = step => lines.filter(l => l.step === step && !l.done);
   const open = setupOpen === null ? (left('fleet').find(l => !l.optional) || {}).boatId : setupOpen;
   const boat = b => {
     const mine = lines.filter(l => l.step === 'fleet' && l.boatId === b.id), rest = mine.filter(l => !l.done), must = rest.filter(l => !l.optional).length, on = open === b.id && rest.length > 0;
@@ -107,19 +109,29 @@ function setupList(d){
   const person = p => sfLine(p.name, t({ manager: 'Manager', ...JOB_NAMES }[p.job]), p.boatId ? '' : onDeck(p) || p.job === 'captain' ? fleetPill('pending', t('Choose a boat')) : '', p.job === 'manager' ? '' : arDo('assign', p.id));
   const onBoat = b => { const mine = d.people.filter(p => p.boatId === b.id), captains = mine.some(p => p.job === 'captain'); return `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${esc(b.name)}</b><small>${mine.length ? countOf(mine.length, '1 person', '{n} people') : t('Nobody is on this boat yet.')}</small></div>${captains ? '' : fleetPill('pending', t('No captain'))}</div>${sfList(mine.map(person))}</div>`; };
   const ashore = d.people.filter(p => !d.boats.some(b => b.id === p.boatId));
-  const steps = Object.keys(SETUP_STEPS).filter(s => ['fleet', 'staff', 'assign'].includes(s) || left(s).length);
+  const hasCaptain = b => d.people.some(p => p.boatId === b.id && p.job === 'captain'), lost = ashore.filter(p => onDeck(p) || p.job === 'captain');
+  const steps = Object.keys(SETUP_STEPS).filter(s => left(s).length || (s === 'assign' && lost.length));
+  const addBoat = sfBtn(t('Add a boat'), `${arDo('boat')} style="width:100%;"`), addPerson = sfBtn(t('Add a person'), `${arDo('open', 'person|')} style="width:100%;"`);
+  const ashoreCard = list => list.length ? `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon('people')}</span><div><b>${t('On no boat')}</b><small>${countOf(list.length, '1 person', '{n} people')}</small></div></div>${sfList(list.map(person))}</div>` : '';
   const inside = {
-    fleet: () => `${d.boats.map(boat).join('')}${sfBtn(t('Add a boat'), `${arDo('boat')} style="width:100%;"`)}`,
-    staff: () => `${sfList(left('staff').map(todo))}${sfBtn(t('Add a person'), `${arDo('open', 'person|')} style="width:100%;"`)}`,
+    fleet: () => `${d.boats.filter(b => left('fleet').some(l => l.boatId === b.id)).map(boat).join('')}${addBoat}`,
+    staff: () => `${sfList(left('staff').map(todo))}${addPerson}`,
     assign: () => !d.people.length ? sfEmpty(t('Add your staff first. Then choose the boat of each one here.')) : `<p class="sub">${t('The boat you choose is their default job. They sail all of its trips. Tap a name to choose.')}</p>
-      ${ashore.length ? `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon('people')}</span><div><b>${t('On no boat')}</b><small>${countOf(ashore.length, '1 person', '{n} people')}</small></div></div>${sfList(ashore.map(person))}</div>` : ''}${d.boats.map(onBoat).join('')}`,
+      ${ashoreCard(lost)}${d.boats.filter(b => !hasCaptain(b)).map(onBoat).join('')}`,
     company: () => sfList(left('company').map(todo)),
     rules: () => sfList(left('rules').map(todo)),
   };
-  return `<p class="sub">${t('Fill in what is missing. What you fill in moves to Settings, where you can change it later.')}</p>
+  // Under Filled in: the same steps, with what is there already.
+  const there = Object.keys(SETUP_STEPS).map(s => {
+    const list = filled.filter(l => l.step === s);
+    const more = s === 'assign' ? `${d.boats.filter(hasCaptain).map(onBoat).join('')}${ashoreCard(ashore.filter(p => !lost.includes(p)))}`
+      : sfList(list.map(l => row(l, l.boat ? `${l.title}, ${l.boat}` : l.title, l.set ? l.why : tf('Now in Settings, {part}', { part: l.where })))) + (steps.includes(s) ? '' : { fleet: addBoat, staff: addPerson }[s] || '');
+    return more ? `<h3>${t(SETUP_STEPS[s])}</h3>${more}` : '';
+  }).join('');
+  return `<p class="sub">${t('Fill in what is missing. What you fill in moves down to Filled in. You can change it there or in Settings.')}</p>
     <div class="fl-card setup-bar"><div><b>${done === need.length ? t('Everything needed is filled in') : tf('{a} of {b} filled in', { a: done, b: need.length })}</b></div><div class="setup-track" aria-hidden="true"><i style="width:${Math.round(done / need.length * 100)}%"></i></div>${missing.length ? `<p class="setup-need">${t('Still needed')}</p>${missingList}` : ''}</div>
     ${steps.map((s, i) => `<section class="setup-step"><h3>${i + 1}. ${t(SETUP_STEPS[s])}</h3>${inside[s]()}</section>`).join('')}
-    ${filled.length ? `<details class="fl-card setup-done"><summary><b>${t('Filled in')} (${filled.length})</b>${uiIcon('chev', 'chev')}</summary>${sfList(filled.map(l => row(l, l.boat ? `${l.title}, ${l.boat}` : l.title, tf('Now in Settings, {part}', { part: l.where })))) }</details>` : ''}
+    ${filled.length ? `<details class="setup-done"${setupFilled ? ' open' : ''}><summary ${arDo('filled')}><span class="fl-card"><b>${t('Filled in')} (${filled.length})</b>${uiIcon('chev', 'chev')}</span></summary><div>${there}</div></details>` : ''}
     ${sfBtn(t('Setup is done'), `${arDo('done')} style="width:100%;margin-top:18px;"`, 'btn-primary btn-lg')}`;
 }
 function drawSetup(){
