@@ -2225,13 +2225,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const pack = (id, more) => ({ id, name: 'Hidden Sender', mobile: '7000009', island: 'Feridhoo', status: 'delivered', items: [], total: 100, createdAt: at, deliveredAt: at, ...more });
     const packs = [pack('U1', { paid: true, invoiceId: 'i1' }), pack('U2', { invoiceId: 'i2', total: 50 }), pack('U3', { status: 'loaded', deliveredAt: null }), pack('U4', { paid: true, foldedIntoReport: true, total: 999 })];
     await save('shipments', packs);
-    await save('trips', [trip({ id: 'u1', date: today, finished: true, departed: true }), trip({ id: 'u2', date: '2026-01-05' }), trip({ id: 'u3', date: today, cancelled: true })]);
+    await save('trips', [trip({ id: 'u1', date: today, finished: true, departed: true }), trip({ id: 'u2', date: '2026-01-05' }), trip({ id: 'u3', date: today, cancelled: true }), trip({ id: 'u4', date: today, finished: true })]);
     await setSettings(K, s => { s.monthlyReports = { [month]: { revenue: 700, shipmentCount: 7, byIsland: { Maalhos: { count: 7, revenue: 700 } } } }; });
 
     const of = async id => get(`/api/admin/boats/${id}/usage`, admin), f = await of(F.boatId), k = await of(K.boatId);
     const pick = (x, ...keys) => keys.map(y => x[y]);
     assert.deepEqual(pick(f.total, 'done', 'bookings', 'seats', 'lost', 'mvr', 'pkgPaid', 'pkgPaidMvr', 'pkgDue', 'pkgDueMvr'), [1, 2, 3, 1, 300, 1, 40, 1, 40]);
-    assert.deepEqual(pick(k.total, 'done', 'cancelled', 'unmarked', 'pkgPaid', 'pkgPaidMvr', 'pkgDue', 'pkgDueMvr'), [1, 1, 1, 8, 800, 1, 50]);
+    assert.deepEqual(pick(k.total, 'done', 'cancelled', 'unmarked', 'pkgPaid', 'pkgPaidMvr', 'pkgDue', 'pkgDueMvr'), [1, 2, 1, 8, 800, 1, 50], 'closed without leaving is not done');
     assert.deepEqual([k.months.map(x => x.month), k.months[0].done, k.places[0]], [[month, '2026-01'], 1, { place: 'Maalhos', count: 7 }]);
     assert.deepEqual([f.places, f.trips.map(x => x.id)], [[{ place: 'Male \u2192 Maafushi', count: 3 }], ['usage-trip-1']]);
     assert.deepEqual(k.people.map(p => [p.name, p.role, p.days]).sort(), [['Ali', 'staff', 1], ['Mona', 'manager', 1], ['Owner', 'owner', 1]]);

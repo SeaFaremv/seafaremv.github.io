@@ -89,7 +89,7 @@ module.exports = function createAdmin({ sql, auth, notify, booking, encrypted })
   const showCargo = r => ({
     id: String(r.trip.id), kind: 'cargo', boatId: r.boat_id, boat: r.boat, company: r.company, organizationId: r.organization_id, day: r.trip.date, leaves: r.trip.departureTime || '',
     stops: [r.trip.origin, ...(Array.isArray(r.trip.destinations) ? r.trip.destinations : [])].filter(x => typeof x === 'string' && x),
-    status: r.trip.cancelled ? 'cancelled' : r.trip.finished ? 'done' : r.trip.departed ? 'sea' : 'open',
+    status: r.trip.cancelled || (r.trip.finished && !r.trip.departed) ? 'cancelled' : r.trip.finished ? 'done' : r.trip.departed ? 'sea' : 'open',
   });
   async function tripsBetween(from, to, organizationId = null){
     const [speed, cargo] = await Promise.all([booking.tripsBetween(from, to, organizationId), cargoTrips(from, to, organizationId)]);

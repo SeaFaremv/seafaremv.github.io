@@ -26,7 +26,8 @@ function cargoUse({ shipments, reports, trips }, today){
   for(const [m, r] of Object.entries(reports || {})) if(r) out.push([m, { packages: num(r.shipmentCount), pkgPaid: num(r.shipmentCount), pkgPaidMvr: num(r.revenue) }]);
   for(const t of list(trips)){
     if(!t || !/^\d{4}-\d{2}-\d{2}$/.test(t.date)) continue;
-    const is = t.cancelled ? 'cancelled' : t.finished ? 'done' : t.departed ? 'sea' : t.date < today ? 'unmarked' : '';
+    // Closed without ever leaving is not a trip that was done.
+    const is = t.cancelled || (t.finished && !t.departed) ? 'cancelled' : t.finished ? 'done' : t.departed ? 'sea' : t.date < today ? 'unmarked' : '';
     if(is) out.push([t.date.slice(0, 7), { [is]: 1 }]);
   }
   return out;
@@ -157,7 +158,7 @@ module.exports = function createUsage({ sql, auth, tripsBetween }){
         ...(byMonth ? [usage()] : [
           sql`SELECT day AS at, count(*)::int AS n FROM speed_trips WHERE status = 'done' AND day BETWEEN ${from} AND ${to} GROUP BY 1`,
           sql`SELECT e->>'date' AS at, count(*)::int AS n FROM app_data d JOIN boats b ON b.id = d.boat_id AND b.kind <> 'speedboat', jsonb_array_elements(CASE WHEN jsonb_typeof(d.value) = 'array' THEN d.value ELSE '[]'::jsonb END) e
-              WHERE d.key = 'trips' AND e->>'finished' = 'true' AND COALESCE(e->>'cancelled', 'false') <> 'true' AND e->>'date' BETWEEN ${from} AND ${to} GROUP BY 1`,
+              WHERE d.key = 'trips' AND e->>'finished' = 'true' AND e->>'departed' = 'true' AND COALESCE(e->>'cancelled', 'false') <> 'true' AND e->>'date' BETWEEN ${from} AND ${to} GROUP BY 1`,
           sql`SELECT to_char(created_at AT TIME ZONE 'Indian/Maldives', 'YYYY-MM-DD') AS at, count(*)::int AS n FROM speed_bookings WHERE status <> 'cancelled' AND created_at >= ${from + 'T00:00:00+05:00'}::timestamptz AND created_at < ${to + 'T00:00:00+05:00'}::timestamptz + interval '1 day' GROUP BY 1`,
           sql`SELECT day AS at, count(*)::int AS n FROM delivered_packages WHERE day BETWEEN ${from} AND ${to} GROUP BY 1`,
         ]),
