@@ -9112,7 +9112,7 @@ async function openQrScanner(o){
         try{
           const url = new URL(code.data, location.href);
           // Codes printed before the site had its own domain count too.
-          if([location.origin, 'https://seafaremv.github.io'].includes(url.origin)){
+          if([location.origin, 'https://seeplan.viyafaari.app', 'https://seafaremv.github.io'].includes(url.origin)){
             cleanup();
             location.hash = url.hash.replace('#','') || 'customer';
             return;
