@@ -24,7 +24,7 @@ const staff = createArea({
   source: (view, arg) => view === 'roster' ? [staffPath(`/roster?from=${arg}`), staffPath()] : view === 'week' ? staffPath(`?from=${arg}`) : view === 'pay' ? staffPath(`/pay/${arg}`) : ['slip', 'payslip'].includes(view) ? staffPath(`/pay/${arg.split('|')[0]}`) : staffPath(),
   screens: { '': staffHome, person: personScreen, setup: personSettings, part: staffPart, one: staffPartOf, roster: rosterScreen, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen, payslip: payslipScreen },
   on: {
-    rosterback: () => { if(roster.from === 'more'){ settingsAgain = true; staff.show(''); state.settingsTab = 'menu'; location.hash = 'settings'; } else staff.go(''); },
+    rosterback: () => { if(roster.from === 'more'){ staff.show(''); state.settingsTab = 'menu'; location.hash = 'settings'; } else staff.go(''); },
     rosterkind: kind => { Object.assign(roster, { kind, boatId: '' }); staff.draw(); },
     rosterboat: id => { roster.boatId = id; staff.draw(); },
     rosterday: d => { if(d) staff.go('roster', dayPlus(d, -new Date(d).getUTCDay())); },
@@ -46,7 +46,7 @@ const staff = createArea({
       if(r) await askChoice(tf('PIN for {name}: {pin}', { name: p.name, pin: r.pin }), t(p.signIn === 'manager' ? 'It is shown only now. They open the manager link and enter it.' : 'It is shown only now. They open the staff link, choose \u201cI got a PIN from the boat owner\u201d and enter it.'), [{ label: t('Send the PIN'), value: true, main: true }])
         .then(go => { if(go) shareText(`${tf(p.signIn === 'manager' ? '{name}, sign in to seePlan as manager of {boat}.' : '{name}, sign in to seePlan as staff of {boat}.', { name: p.name, boat: boatNameOf(staff.get(staffPath()), r.boatId) })}\nPIN: ${r.pin}\n${siteLink(`${p.signIn === 'manager' ? 'manager' : 'staff'}/${r.boatId}`)}`); });
     },
-    settings: () => { state.settingsTab = 'staff'; location.hash = 'settings'; },
+    settings: () => { if(gearReturn?.direct){ gearBack(); return; } state.settingsTab = 'staff'; location.hash = 'settings'; },
     sendlink: id => { const p = staffPerson(id); shareText(`${tf('{name}, sign in to seePlan as staff of {boat} with your mobile number {n}:', { name: p.name, boat: boatNameOf(staff.get(staffPath()), p.boatId), n: p.mobile })}\n${staffLink(p)}`); },
     copylink: id => { const p = staffPerson(id); copyText(p.signIn === 'manager' ? managerLink(p) : staffLink(p)); },
     edit: id => staff.openForm(personForm(staffPerson(id))),
@@ -164,10 +164,9 @@ const papersCard = (data, p) => `${sfGroup(t('Papers'))}${sfList(p.papers.map(x 
 const linkBox = (label, url) => `<div class="url-box"><div><div class="tag-label">${t(label)}</div><div class="u">${esc(url)}</div></div></div>`;
 async function openStaffPart(part){
   staffReturn = null; justAdded = false;
-  if(part === 'salary' && state.role !== 'owner') staff.show('pay', fleetDay(new Date()).slice(0, 7)); // managers only make payslips
-  else staff.show('part', part);
+  staff.show('part', part);
   staff.stale(); cameFromSettings = true;
-  location.hash = 'people';
+  goTab('people');
 }
 function staffPart(data, part){
   const line = {
@@ -176,9 +175,8 @@ function staffPart(data, part){
     sign: p => [p.mobile || t('No mobile number'), p.signIn ? '' : fleetPill('loaded', t('Not signed in yet')), arGo('one', `sign|${p.id}`)],
     papers: p => { const bad = p.papers.some(x => x.ends < data.today), n = p.papers.length; return [n ? n === 1 ? t('1 paper') : tf('{n} papers', { n }) : t('No papers yet'), bad ? fleetPill('bad', t('Ended')) : p.papers.some(x => x.due) ? fleetPill('pending', t('Soon')) : '', arGo('one', `papers|${p.id}`)]; },
   }[part];
-  const people = data.people.filter(p => part === 'allow' || p.canEdit), own = { boatId: CURRENT_BOAT_ID }, month = data.today.slice(0, 7);
-  return `${sfBack(arDo('settings'), t('Staff settings'))}<h2>${t(PARTS[part][0])}</h2><p class="sub">${t(PARTS[part][1])}</p>
-    ${part === 'salary' ? sfList([sfLine(monthName(month), t('Pay, extra hours and payslips'), '', arGo('pay', month))]) : ''}
+  const people = data.people.filter(p => part === 'allow' || p.canEdit), own = { boatId: CURRENT_BOAT_ID };
+  return `${sfBack(arDo('settings'), gearReturn?.direct ? gearLabel() : t('Staff settings'))}<h2>${t(PARTS[part][0])}</h2><p class="sub">${t(PARTS[part][1])}</p>
     ${people.length ? sfList(people.map(p => { const [sub, end, go] = line(p); return sfLine(p.name, sub, end, go); })) : sfEmpty(t('Nobody is on the list yet.'))}
     ${part === 'sign' ? `<details class="sf-details"><summary>${t('Sign-in links')}</summary>${linkBox('Staff, to sign in or ask for access', staffLink(own))}${linkBox('Staff, to add to the Home Screen', `${baseUrl()}staff/`)}${state.role === 'manager' ? '' : linkBox('Managers, to sign in', managerLink(own))}</details>` : ''}`;
 }
@@ -297,7 +295,7 @@ function rosterScreen(d, from){
   const group = (title, list) => list.length ? sfGroup(title) + list.map(card).join('') : '';
   const helps = p => !here.has(p.boatId) && shown.some(x => x.on.includes(p.id)), chip = (on, words, attr) => `<button type="button" class="filter-chip ${on ? 'active' : ''}" aria-pressed="${on}" ${attr}>${esc(words)}</button>`;
   const cards = `${boats.map(b => group(b.name, d.people.filter(p => p.boatId === b.id))).join('')}${group(t('From other boats'), d.people.filter(helps))}${roster.boatId ? '' : group(t('On no boat'), d.people.filter(p => !p.boatId && !helps(p)))}`;
-  return `${sfBack(arDo('rosterback'), t(roster.from === 'more' ? 'Settings' : 'Staff'))}<h2>${t('Duty roster')}</h2>
+  return `${sfBack(arDo('rosterback'), t(roster.from === 'more' ? 'More' : 'Staff'))}<h2>${t('Duty roster')}</h2>
     ${kinds.length > 1 ? `<div class="duty-kinds">${kinds.map(k => `<button type="button" class="pref-chip ${roster.kind === k ? 'on' : ''}" aria-pressed="${roster.kind === k}" ${arDo('rosterkind', k)}>${t(k === 'speedboat' ? 'Speedboats' : 'Supply boats')}</button>`).join('')}</div>` : ''}
     ${fleetBoats.length > 1 ? `<div class="filter-scroll-row duty-boats">${chip(!roster.boatId, t('All boats'), arDo('rosterboat', ''))}${fleetBoats.map(b => chip(roster.boatId === b.id, b.name, arDo('rosterboat', b.id))).join('')}</div>` : ''}
     ${sfStepper(`${fmtDMY(days[0])} \u2013 ${fmtDMY(days[6])}`, arGo('roster', dayPlus(from, -7)), arGo('roster', dayPlus(from, 7)), { day: from, act: 'rosterday' })}
@@ -359,8 +357,7 @@ function leaveScreen(data){
 }
 function payScreen(data, m){
   const shown = data.people.filter(p => p.slip), total = shown.reduce((n, p) => n + p.slip.net, 0), left = shown.filter(p => !p.paidAt).reduce((n, p) => n + p.slip.net, 0);
-  const back = !cameFromSettings ? sfBack(arGo(''), t('Staff')) : state.role === 'owner' ? sfBack(arGo('part', 'salary'), t('Salaries')) : sfBack(arDo('settings'), t('Staff settings'));
-  return `${back}<h2>${t('Salaries')}</h2>${sfStepper(monthName(m), arGo('pay', monthPlus(m, -1)), arGo('pay', monthPlus(m, 1)))}
+  return `${sfBack(arGo(''), t('Staff'))}<h2>${t('Salaries')}</h2>${sfStepper(monthName(m), arGo('pay', monthPlus(m, -1)), arGo('pay', monthPlus(m, 1)))}
     ${sfSums([[t('Total'), fmtMoney(total)], [t('Still to pay'), fmtMoney(left)]])}
     ${sfList(data.people.map(p => p.slip ? sfLine(p.name, fmtMoney(p.slip.net), p.paidAt ? fleetPill('delivered', t('Paid')) : fleetPill('pending', t('Not paid')), arGo('slip', `${m}|${p.id}`))
       : state.role === 'owner' ? sfLine(p.name, t('No salary entered yet'), fleetPill('loaded', t('Add')), arGo('setup', p.id)) : sfLine(p.name, t('No salary entered yet')))) || sfEmpty(t('Nobody is on the list yet.'))}`;
@@ -476,7 +473,7 @@ function rulesForm(set){
     done: () => { showToast(t('Saved')); toStaffSettings(); },
   };
 }
-function toStaffSettings(){ if(fromSetup){ backToSettings(); return; } staff.show(''); staff.stale(); navigateToSettingsSubtab('staff'); }
+function toStaffSettings(){ if(fromSetup){ backToSettings(); return; } if(gearReturn?.direct){ gearBack(); return; } staff.show(''); staff.stale(); navigateToSettingsSubtab('staff'); }
 async function openAllStaff(){
   staffReturn = null;
   staff.show(''); staff.stale(); await staff.refresh();
@@ -484,7 +481,7 @@ async function openAllStaff(){
   if(!data || !data.rules){ alert(t(staff.failed || 'The app is being updated. Try again in a few minutes.')); return; }
   cameFromSettings = true;
   staff.form = rulesForm(data.rules);
-  location.hash = 'people';
+  goTab('people');
 }
 function leaveForm(area, p, left){
   const id = newEntryId();

@@ -247,7 +247,7 @@ function fleetGo(view, form){
   renderFleet();
   if(!fleet.form && !['crew', 'trip'].includes(view)) refreshFleet();
 }
-function fleetHome(){ leaveBoatSettings(); fleet.view = ''; fleet.form = null; fleet.loadedAt = 0; document.getElementById('panel').innerHTML = ''; }
+function fleetHome(){ leaveBoatSettings(); fleet.record = false; fleet.view = ''; fleet.form = null; fleet.loadedAt = 0; document.getElementById('panel').innerHTML = ''; }
 // Opens one boat from the list, loading its trip and cargo as well, so Trip
 // and Cargo always belong to the boat that is open.
 async function switchBoat(boatId){
@@ -265,6 +265,7 @@ async function switchBoat(boatId){
 }
 async function openFleetBoat(boatId, view, tripId){
   if(!(await switchBoat(boatId))) return;
+  fleet.record = false; forgetGear();
   if(['booking', 'trip'].includes(view) && tripId) booking.show('trip', tripId);
   if(view === 'booking' || view === 'cargo'){ location.hash = view === 'cargo' ? 'dashboard' : view; return; }
   if(view === 'settings'){ settingsBoat = boatId; settingsFromFleet = true; state.settingsTab = 'boat'; location.hash = 'settings'; return; }
@@ -274,13 +275,26 @@ async function openFleetBoat(boatId, view, tripId){
   fleetGo(view || 'boat');
   renderTabs();
 }
+// Fuel, hours, faults and repairs are entered from More, for the boat chosen there.
+async function openRecord(view){
+  if(state.role === 'owner' && !(await ownBoats())) return;
+  leaveBoatSettings(); forgetGear();
+  Object.assign(fleet, { view, form: null, record: true, loadedAt: 0 });
+  document.getElementById('panel').scrollTop = 0;
+  location.hash = 'fleet';
+}
+function recordHead(b, title){
+  const boats = fleet.record && state.role === 'owner' ? usableBoats() : [];
+  return `${fleet.record ? `<button type="button" class="btn-link sf-back" data-fl-more-page>${uiIcon('back')}${t('More')}</button>` : backToBoat(b)}<h2>${t(title)}</h2>
+    ${boats.length > 1 ? `<div class="filter-scroll-row duty-boats">${boats.map(x => `<button type="button" class="filter-chip ${x.id === b.id ? 'active' : ''}" aria-pressed="${x.id === b.id}" data-fl-switch="${escapeHtml(x.id)}">${escapeHtml(x.name)}</button>`).join('')}</div>` : `<p class="sub">${escapeHtml(b.name)}</p>`}`;
+}
 /* ---------------- Boats, under Settings ----------------
    Every boat of the owner, and all that is set for one boat in one place. The
    boat whose settings are open is the open boat everywhere, as in the list. */
 let settingsBoat = ''; // set while a page was opened from there, and leads back
 let settingsFromFleet = false; // opened with the button on the boat's card
 function inBoatSettings(){ return state.role === 'owner' && !!settingsBoat && settingsBoat === CURRENT_BOAT_ID; }
-function fleetFromSettings(){ return state.tab === 'fleet' && !!(fleet.form?.fromMore || (inBoatSettings() && ['papers', 'fuel', 'faults'].includes(fleet.view)) || (fromSetup && fleet.view === 'crew')); }
+function fleetFromSettings(){ return state.tab === 'fleet' && !!(fleet.form?.fromMore || (fleet.record && ['fuel', 'faults'].includes(fleet.view)) || (inBoatSettings() && fleet.view === 'papers') || (fromSetup && fleet.view === 'crew')); }
 function leaveBoatSettings(){ fromSetup = false; settingsBoat = ''; settingsFromFleet = false; }
 function settingsBoatName(){ return ((state.orgBoats || []).find(b => b.id === CURRENT_BOAT_ID) || {}).name || t('Boat'); }
 const usableBoats = () => { const all = state.orgBoats || []; return all.filter(b => b.status !== 'suspended' && (b.is_primary || isOrgPro() || all.length === 1)); };
@@ -305,7 +319,7 @@ function renderBoatSettings(panel){
   state.settingsTab = 'boats'; leaveBoatSettings();
   const usable = new Set(usableBoats().map(b => b.id)), boats = state.orgBoats;
   const row = b => `<button type="button" class="fl-line" ${usable.has(b.id) ? 'data-set-boat' : 'data-fl-closed'}="${escapeHtml(b.id)}"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(b.name)}</b><small>${t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat')}</small></div>${usable.has(b.id) ? '' : fleetPill('bad', t(b.status === 'suspended' ? 'Suspended' : 'Needs Pro'))}${uiIcon('chev', 'chev')}</button>`;
-  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${t('Settings')}</button><h2>${t('Boats')}</h2><p class="sub">${t('Tap a boat to change its settings.')}</p>
+  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(gearLabel() || t('Settings'))}</button><h2>${t('Boats')}</h2><p class="sub">${t('Tap a boat to change its settings.')}</p>
     ${boats ? `<div class="fl-list">${boats.map(row).join('')}</div><button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>` : `<div class="empty">${t('Loading\u2026')}</div>`}`;
   document.getElementById('settings-back-btn').addEventListener('click', () => backToSettings());
   if(!boats) ownBoats().then(ok => { if(ok && state.tab === 'settings' && state.settingsTab === 'boats') renderSettings(); });
@@ -320,15 +334,14 @@ function renderBoatSettings(panel){
 }
 function oneBoatSettings(panel){
   const speed = isSpeedboat(), b = fleetBoat(), line = (go, icon, title, more) => `<button type="button" class="fl-line" data-one="${go}"><span class="ic">${uiIcon(icon)}</span><div><b>${t(title)}</b><small>${t(more)}</small></div>${uiIcon('chev', 'chev')}</button>`;
-  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${t(settingsFromFleet ? 'Fleet' : 'Boats')}</button>
+  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(gearReturn?.oneBoat ? gearLabel() : t(settingsFromFleet ? 'Fleet' : 'Boats'))}</button>
     <h2>${escapeHtml(settingsBoatName())}</h2><p class="sub">${escapeHtml([t(speed ? 'Speedboat' : 'Cargo boat'), b && b.details.registration].filter(Boolean).join(', '))}</p>
     <div class="fl-list">
       ${speed ? line('seats', 'seat', 'Boat seats', 'Rows, columns and removed seats') : ''}
       ${line('number', 'phone', 'Mobile number', state.settings.tripDefaults?.boatContacts || 'Same as the company')}
-      ${line('details', speed ? 'speed' : 'fleet', 'Boat details', 'Registration, length, engines and service')}
+      ${line('details', speed ? 'speed' : 'fleet', 'Boat details', speed ? 'Registration, length and passengers' : 'Registration and length')}
+      ${line('service', 'gear', 'Engines and service', 'Number of engines and when a service is due')}
       ${line('papers', 'check', 'Papers', 'Insurance, licences and the dates they end')}
-      ${line('fuel', 'report', 'Fuel and engine hours', 'Log fuel and read the hour meter')}
-      ${line('faults', 'gear', 'Faults and repairs', 'Report a fault, add a repair or service')}
       ${line('trip', 'pin', speed ? 'Tracking and links' : 'Tracking, links and routes', 'Tracking link and Viber group')}
       ${speed ? '' : line('weeks', 'route', 'Weekly trips', 'Days, times and islands')}
       ${speed ? '' : line('rates', 'tag', 'Item prices', 'What each kind of cargo costs')}
@@ -336,6 +349,7 @@ function oneBoatSettings(panel){
       ${line('account', 'people', 'Boat account', 'Your sign-in link, delete this boat')}
     </div>`;
   document.getElementById('settings-back-btn').addEventListener('click', () => {
+    if(gearReturn?.oneBoat){ gearBack(); return; }
     if(settingsFromFleet){ fleetHome(); location.hash = 'fleet'; return; }
     leaveBoatSettings(); panel.scrollTop = 0; navigateToSettingsSubtab('boats');
   });
@@ -343,9 +357,9 @@ function oneBoatSettings(panel){
     const go = x.dataset.one;
     if(go === 'weeks'){ leaveBoatSettings(); openPlan('weeks'); return; }
     if(go === 'seats'){ openBookingSetting('seats', CURRENT_BOAT_ID); return; }
-    if(!['details', 'papers', 'fuel', 'faults'].includes(go)){ panel.scrollTop = 0; navigateToSettingsSubtab(go); return; }
+    if(!['details', 'service', 'papers'].includes(go)){ panel.scrollTop = 0; navigateToSettingsSubtab(go); return; }
     if(!(await loadFleetBoat()) && !fleetBoat()){ alert(t('Could not load. Check your connection and try again.')); return; }
-    Object.assign(fleet, go === 'details' ? { view: 'boat', form: { kind: 'details', fromMore: true } } : { view: go, form: null });
+    Object.assign(fleet, go === 'papers' ? { view: go, form: null } : { view: 'boat', form: { kind: go, fromMore: true } });
     location.hash = 'fleet';
   }));
 }
@@ -471,7 +485,7 @@ function waitingList(){
 }
 function fuelScreen(b){
   const list = fleet.entries.filter(e => e.kind === 'fuel' || e.kind === 'hours');
-  return `${backToBoat(b)}<h2>${t('Fuel and engine hours')}</h2>
+  return `${recordHead(b, 'Fuel and engine hours')}
     <div class="fl-pair"><button type="button" class="btn btn-primary" data-fl-form="fuel">${t('Log fuel')}</button><button type="button" class="btn btn-ghost" data-fl-form="hours">${t('Enter engine hours')}</button></div>
     ${waitingList()}${list.length ? `<div class="fl-list">${list.map(entryLine).join('')}</div>` : `<div class="empty">${t('Nothing entered yet.')}</div>`}`;
 }
@@ -480,7 +494,7 @@ function faultsScreen(b){
   const done = fleet.entries.filter(e => e.closedAt).sort((x, y) => new Date(y.closedAt) - new Date(x.closedAt)).slice(0, 40);
   const repairMore = e => [e.data.workshop, e.data.cost !== null ? fmtMoney(e.data.cost) : ''].filter(Boolean).join(', ');
   const edit = e => `<button type="button" class="btn btn-ghost" data-fl-edit="${escapeHtml(e.id)}">${t('Edit')}</button>`;
-  return `${backToBoat(b)}<h2>${t('Faults and repairs')}</h2><p class="sub">${t('Next service')}: ${fleetService(b.service)}</p>
+  return `${recordHead(b, 'Faults and repairs')}<p class="sub">${t('Next service')}: ${fleetService(b.service)}</p>
     ${stopNote(b.stopped, 'Clear the fault or finish the repair to use it again.')}${waitingList()}
     <div class="fl-group">${t('Faults')}</div>
     ${faults.map(e => `<div class="fl-card"><div class="fl-top"><div><b>${escapeHtml(e.data.what)}</b><small>${escapeHtml(`${e.by}, ${fleetWhen(e.at)}`)}</small></div>${e.data.stops ? fleetPill('bad', t('Can\u2019t sail')) : fleetPill('pending', t('Not fixed'))}</div>
@@ -519,6 +533,8 @@ function crewScreen(b){
 function wireFleet(root){
   const on = (sel, fn) => root.querySelectorAll(sel).forEach(b => b.addEventListener('click', () => fn(b)));
   on('[data-fl-view]', b => fleetGo(b.dataset.flView));
+  on('[data-fl-more-page]', () => { fleet.record = false; Object.assign(fleet, { view: '', form: null }); state.settingsTab = 'menu'; location.hash = 'settings'; });
+  on('[data-fl-switch]', async b => { const view = fleet.view; if(await switchBoat(b.dataset.flSwitch)){ fleet.loadedAt = 0; if(state.tab === 'fleet' && fleet.view === view){ fleetGo(view); renderTabs(); } } });
   on('[data-fl-settings]', () => { Object.assign(fleet, { view: '', form: null }); backToSettings(); });
   on('[data-fl-more]', b => {
     const id = b.dataset.flMore, open = !fleet.opened.has(id);
@@ -575,14 +591,15 @@ function renderFleetForm(panel){
       + (entry && entry.closedAt ? '' : tick('service', 'This is the regular service', 'Finishing it starts the count to the next service.', d.service) + tick('stops', 'The boat is out of use', 'It can\u2019t leave on a trip until this work is finished.', entry ? d.stops : fault && fault.data.stops)), 'Save'],
     paper: () => [paperType === 'other' ? 'Paper' : PAPER_NAMES[paperType], (paperType === 'other' ? field('name', 'Name of the paper', d.name, 'maxlength="80"') : '') + `<label for="fl-ends">${t('Date it ends')}</label><input type="date" id="fl-ends" value="${value(d.ends)}">
       <div id="fl-photo-box"></div><input type="file" accept="image/*" id="fl-photo" style="display:none;"><div class="fl-stack" style="margin-top:0;">${entry && entry.hasPhoto ? `<button type="button" class="btn btn-ghost" id="fl-photo-see">${t('See the photo')}</button>` : ''}<button type="button" class="btn btn-ghost" id="fl-photo-add">${uiIcon('photo')}${t(entry && entry.hasPhoto ? 'Change photo' : 'Add photo')}</button></div>`, 'Save'],
-    details: () => ['Boat details', (fromSetup && !det.registration ? `<p class="sub">${t('For Setup, the registration number is enough. You can add the rest later.')}</p>` : '') + field('registration', 'Registration number', det.registration, 'maxlength="40"') + num('length', 'Length, feet', det.length) + num('engines', 'Number of engines', det.engines || 1) + (b && b.kind === 'speedboat' ? num('passengers', 'Passengers the boat is registered for', det.passengers) : '')
+    details: () => ['Boat details', (fromSetup && !det.registration ? `<p class="sub">${t('For Setup, the registration number is enough. You can add the rest later.')}</p>` : '') + field('registration', 'Registration number', det.registration, 'maxlength="40"') + num('length', 'Length, feet', det.length) + (b && b.kind === 'speedboat' ? num('passengers', 'Passengers the boat is registered for', det.passengers) : ''), 'Save'],
+    service: () => ['Engines and service', num('engines', 'Number of engines', det.engines || 1)
       + `<h3 style="margin-top:8px;">${t('Regular service')}</h3>` + num('every', 'Service every how many engine hours', det.every) + num('serviceAt', 'Next service at, engine hours', det.serviceAt)
       + `<label for="fl-serviceOn">${t('Or by this date')}</label><input type="date" id="fl-serviceOn" value="${value(det.serviceOn)}">`, 'Save'],
     boat: () => ['Add a boat', `<label for="fl-kind">${t('Kind of boat')}</label><select id="fl-kind"><option value="speedboat" ${isSpeedboat() ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${isSpeedboat() ? '' : 'selected'}>${t('Cargo boat')}</option></select>` + field('name', 'New boat name', '', 'maxlength="80"') + numberField('fl-boat', companyNumbers()) + `<p class="fl-hint">${t('Leave it empty to use the company number. We send a code to a new number.')}</p>`, 'Add a boat'],
   };
   const [title, inside, save] = forms[kind]();
   const removable = entry && entry.canEdit;
-  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="fl-back">${uiIcon('back')}${escapeHtml(fromSetup && fleet.form.fromMore ? t('Setup') : fleetFromSettings() && kind === 'details' ? settingsBoatName() : t('Back'))}</button>
+  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="fl-back">${uiIcon('back')}${escapeHtml(fromSetup && fleet.form.fromMore ? t('Setup') : gearReturn && fleet.form.fromMore && !inBoatSettings() ? gearLabel() : inBoatSettings() && fleet.form.fromMore ? settingsBoatName() : t('Back'))}</button>
     <h2>${t(title)}</h2><p class="sub">${escapeHtml(kind === 'boat' ? (state.orgData?.companyNamed ? tf('It is added under {company}.', { company: state.orgData.companyName }) : t('It is added to your account at once.')) : [(b && b.name) || _boatNameCache[CURRENT_BOAT_ID], entry ? fleetWhen(entry.at) : ''].filter(Boolean).join(', '))}</p>
     <form id="fl-form" class="sf-card" novalidate>${inside}<div class="pin-error" id="fl-error" role="alert"></div>
       <button type="submit" class="btn btn-primary btn-lg" id="fl-save">${t(save)}</button></form>
@@ -629,7 +646,8 @@ function renderFleetForm(panel){
       fault: () => ({ what: text('what'), stops: ticked('stops', d.stops) }),
       repair: () => ({ what: text('what'), workshop: text('workshop'), cost: amount('cost') || null, stops: ticked('stops', d.stops), service: ticked('service', d.service), faultId: entry ? d.faultId : faultId }),
       paper: () => ({ type: paperType, ends: text('ends'), name: text('name') }),
-      details: () => ({ registration: text('registration'), length: amount('length'), engines: amount('engines'), every: amount('every'), serviceAt: amount('serviceAt'), serviceOn: text('serviceOn'), ...(el('passengers') && { passengers: amount('passengers') }) }),
+      service: () => ({ ...det, engines: amount('engines'), every: amount('every'), serviceAt: amount('serviceAt'), serviceOn: text('serviceOn') }),
+      details: () => ({ ...det, registration: text('registration'), length: amount('length'), ...(el('passengers') && { passengers: amount('passengers') }) }),
       boat: () => ({ requestedBoatName: text('name'), kind: text('kind'), own: numberIn('fl-boat') }),
     }[kind]();
   };
@@ -654,7 +672,7 @@ function renderFleetForm(panel){
     button.disabled = true;
     try{
       let result = 'saved';
-      if(kind === 'details'){
+      if(kind === 'details' || kind === 'service'){
         await withRetries(signal => api(`/api/fleet/${CURRENT_BOAT_ID}/details`, { method: 'PUT', signal, body: v }), { retries: 1 });
         await loadFleetBoat(); // the next form asks for the hours of each engine
       }

@@ -1808,7 +1808,7 @@ function renderTabs(){
     const id = b.dataset.tab;
     state.addCustomerOpen = false;
     if(id === 'settings') state.settingsTab = 'menu';
-    window.leaveBoatSettings?.(); window.closePlan?.();
+    window.leaveBoatSettings?.(); window.closePlan?.(); window.forgetGear?.();
     if(id === 'fleet') window.fleetHome?.();
     window.areaOf?.(id)?.show('');
     if(id === 'dashboard' && window.isSpeedboat?.()){ openACargoBoat(); return; }
@@ -5342,7 +5342,7 @@ function renderStaffManagement(){
     </div>
     <div class="sf-list" style="margin-bottom:14px;">
       ${part('allow', 'Permissions', isManager ? 'Who can board passengers and accept cargo' : 'What each person can use')}
-      ${part('salary', 'Salaries', isManager ? 'Pay for each month, payslips' : 'What each person is paid, payslips')}
+      ${isManager ? '' : part('salary', 'Salaries', 'What each person is paid')}
       ${part('sign', 'Sign-in', 'Links and PINs')}
       ${isManager ? '' : `<button type="button" class="sf-row staff-part" id="all-staff-btn">${uiIcon('gear')}<span class="grow">${t('Leave and extra hours')}<small>${t('The same for all staff')}</small></span>${uiIcon('chev', 'chev')}</button>`}
       ${part('papers', 'Papers', 'ID cards, licences, medical checks')}
@@ -6247,7 +6247,9 @@ const UI_ICONS = {
   tag:'<path d="M3 12V4h8l10 10-8 8L3 12z"/><circle cx="7.5" cy="8.5" r="1.3"/>',
   route:'<circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.5 18H15a3 3 0 000-6H9a3 3 0 010-6h6.5"/>',
   card:'<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18"/>',
-  gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/>',
+  gear:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-2.8 1.17V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-2.9-1.08l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 3.09 14H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.18-2.8l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 10 3.09V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 2.8 1.18l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 20.91 10H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  tool:'<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
+  fuel:'<path d="M3 22h12M4 9h10M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0V9.83a2 2 0 0 0-.59-1.42L18 5"/>',
   text:'<path d="M4 19l5-13 5 13M6 14.5h6M15.5 19l2.8-7 2.7 7M16.5 16.8h3.6"/>',
   globe:'<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
   star:'<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.8-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/>',
@@ -6919,14 +6921,19 @@ function renderMore(){
   const speed = window.isSpeedboat?.();
   const both = window.ownsBoth?.(), trips = speed || both;
   const group = (title, rows) => rows.some(Boolean) ? `${title ? `<div class="sf-group">${t(title)}</div>` : ''}<div class="sf-list">${rows.join('')}</div>` : '';
-  // The pages of every day; all settings are in one popup.
+  // The pages of every day, where things are entered; all settings are in one popup.
   panel.innerHTML = `
     <h2>${t('More')}</h2>
-    ${group('', [
+    ${group('Boats', [
+      moreRow('fuel','Fuel and engine hours','data-record="fuel"'),
+      moreRow('tool','Faults and repairs','data-record="faults"'),
+    ])}${group('Staff', [
+      (!speed || both) && moreRow('people','Staff','data-go="people"'),
+      moreRow('route','Duty roster','data-act="roster"'),
+    ].map(x => x || ''))}${group('Money and customers', [
       owner && moreRow('report','Money in and out','data-go="money"'),
       !speed && moreRow('money','Invoices','data-go="invoices"', unpaid.length ? `${fmtMoney(sumTotal(unpaid))} ${t('Unpaid')}` : ''),
       !speed && moreRow('report','Reports','data-sub="reports"'),
-      (!speed || both) && moreRow('people','Staff','data-go="people"'),
       owner && !speed && moreRow('qr','Customers and boat QR code','data-sub="customers"'),
       moreRow('seat','Buy a speedboat ticket','data-act="tickets"'),
     ].map(x => x || ''))}
@@ -6934,7 +6941,9 @@ function renderMore(){
     <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>
     <p class="made-by">seePlan<br>by <a href="https://viyafaari.app" target="_blank" rel="noopener">viyafaari.app</a></p>`;
   panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
+  panel.querySelectorAll('[data-record]').forEach(b => b.addEventListener('click', () => openRecord(b.dataset.record)));
   wireMoreRows(panel);
+  window.forgetGear?.();
   document.getElementById('settings-open').addEventListener('click', () => { settingsPart = ''; openSettingsPopup(); });
   if(owner) setupBadge(document.getElementById('setup-left'));
   if(settingsAgain){ settingsAgain = false; openSettingsPopup(); }
@@ -6943,7 +6952,7 @@ function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; r
 function wireMoreRows(root, before){
   const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
   const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, roster:() => openRoster('more'), weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
-  wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x)) openBoatSetting(x); else navigateToSettingsSubtab(x); });
+  wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x) && !window.gearLabel?.()) openBoatSetting(x); else navigateToSettingsSubtab(x); });
   wire('set', x => openBookingSetting(x));
   wire('act', x => acts[x]());
 }
@@ -6970,7 +6979,7 @@ function settingsParts(){
       !both && moreRow('route','Weekly trips','data-act="weeks"'),
       owner && moreRow('tag','Item prices','data-sub="rates"'),
     ]],
-    ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge()), moreRow('route','Duty roster','data-act="roster"')]],
+    ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
     ['payment', 'Payment', 'card', [owner && moreRow('money','Payment Details','data-sub="owner"')]],
     ['app', 'App', 'phone', [
       moreRow('bell','Notifications','data-act="notices"'),
@@ -6979,7 +6988,8 @@ function settingsParts(){
     ]],
   ].map(([id, name, icon, rows]) => ({ id, name, icon, rows: rows.filter(Boolean) })).filter(p => p.rows.length);
 }
-function openSettingsPopup(){
+// `only`: the gear of a page opens just that part.
+function openSettingsPopup(only){
   closeSettingsPopup();
   const overlay = document.createElement('div');
   overlay.id = 'settings-overlay';
@@ -6987,8 +6997,8 @@ function openSettingsPopup(){
   overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:flex-start;justify-content:center;padding:calc(env(safe-area-inset-top) + 56px) 16px 16px;';
   overlay.innerHTML = `
     <div class="panel set-box" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <div class="set-head"><h3 id="settings-title">${t('Settings')}</h3><button type="button" class="set-close" aria-label="${t('Close')}">\u2715</button></div>
-      <div class="sf-list">${settingsParts().map(p => `<button type="button" class="sf-row set-part" data-part="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="set-${escapeHtml(p.id)}">${uiIcon(p.icon)}<span class="grow">${t(p.name)}</span>${p.id === 'staff' ? `<span class="end">${waitingBadge()}</span>` : ''}${uiIcon('chev','chev')}</button><div class="set-rows" id="set-${escapeHtml(p.id)}" hidden>${p.rows.join('')}</div>`).join('')}</div>
+      <div class="set-head"><h3 id="settings-title">${only ? tf('{name} settings', { name: t(settingsParts().find(p => p.id === only).name) }) : t('Settings')}</h3><button type="button" class="set-close" aria-label="${t('Close')}">\u2715</button></div>
+      ${only ? `<div class="sf-list">${settingsParts().find(p => p.id === only).rows.join('')}</div>` : `<div class="sf-list">${settingsParts().map(p => `<button type="button" class="sf-row set-part" data-part="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="set-${escapeHtml(p.id)}">${uiIcon(p.icon)}<span class="grow">${t(p.name)}</span>${p.id === 'staff' ? `<span class="end">${waitingBadge()}</span>` : ''}${uiIcon('chev','chev')}</button><div class="set-rows" id="set-${escapeHtml(p.id)}" hidden>${p.rows.join('')}</div>`).join('')}</div>`}
     </div>`;
   const show = id => {
     settingsPart = id;
@@ -7000,9 +7010,9 @@ function openSettingsPopup(){
   };
   lockBodyScroll();
   document.body.appendChild(overlay);
-  show(settingsPart);
+  if(!only) show(settingsPart);
   overlay.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click', () => show(settingsPart === b.dataset.part ? '' : b.dataset.part)));
-  overlay.addEventListener('click', e => { if(e.target === overlay || e.target.closest('.set-close')) closeSettingsPopup(); });
+  overlay.addEventListener('click', e => { if(e.target === overlay || e.target.closest('.set-close')){ closeSettingsPopup(); if(only) forgetGear(); } });
   wireMoreRows(overlay, () => { closeSettingsPopup(); window.leaveBoatSettings?.(); });
 }
 function closeSettingsPopup(){
@@ -7014,6 +7024,7 @@ window.addEventListener('hashchange', () => { if(location.hash !== '#settings') 
 function backToSettings(){
   if(fromSetup){ backToSetup(); return; }
   if(window.inBoatSettings?.()){ navigateToSettingsSubtab('boat'); document.getElementById('panel').scrollTop = 0; return; }
+  if(window.gearLabel?.()){ gearBack(); return; }
   settingsAgain = true; navigateToSettingsSubtab('menu'); document.getElementById('panel').scrollTop = 0;
 }
 function renderSettings(){
@@ -7025,7 +7036,7 @@ function renderSettings(){
   const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time', number:'Mobile number' };
   const page = ['reports', 'customers', 'setup'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
-    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : window.inBoatSettings?.() ? window.settingsBoatName() : t(page ? 'More' : 'Settings'))}</button>
+    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : window.inBoatSettings?.() ? window.settingsBoatName() : page ? t('More') : window.gearLabel?.() || t('Settings'))}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>${window.whichBoat?.(state.settingsTab) || ''}
     <div id="settings-body"></div>`;
   document.getElementById('settings-back-btn').addEventListener('click', () => { if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });

@@ -14,8 +14,8 @@ const place = { tripId: '', boatId: '', day: '', personId: '', job: '', path: ''
 const crewPath = () => `/api/staff/${place.boatId}/crew?day=${place.day}`;
 let fromMore = false; // the seats, prices and times were opened from the settings under More
 function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'sales'].includes(booking.view); }
-const setupBack = () => fromMore ? sfBack(arDo('more'), fromSetup ? t('Setup') : inBoatSettings() ? settingsBoatName() : t('Settings')) : sfBack(arGo(''), t('Speedboat booking'));
-function openBookingSetting(view, arg){ fromMore = true; seatEdit.boatId = ''; booking.show(view, arg); location.hash = 'booking'; }
+const setupBack = () => fromMore ? sfBack(arDo('more'), fromSetup ? t('Setup') : inBoatSettings() ? settingsBoatName() : gearLabel() || t('Settings')) : sfBack(arGo(''), t('Speedboat booking'));
+function openBookingSetting(view, arg){ fromMore = true; seatEdit.boatId = ''; booking.show(view, arg); goTab('booking'); }
 const move = { booking: null, day: '', tripId: '', seats: [] };
 const seatEdit = { boatId: '', layout: null, undo: [], passengers: '' };
 let scanned = null, foundText = '';

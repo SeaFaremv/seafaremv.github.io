@@ -403,3 +403,10 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .duty-name b{ min-width:0;overflow-wrap:anywhere; }
 .week.duty button{ justify-content:flex-start;padding:6px 0; }
 @media (max-width:359px){ .week.duty{ gap:3px; } .week.duty b{ font-size:10.5px;letter-spacing:-.2px; } .week.duty small{ font-size:10px; } }
+/* The gear at the top right of a page leads to its settings. */
+#panel{ position:relative; }
+#page-gear{ position:absolute;inset-inline-end:12px;top:10px;width:44px;height:44px;display:grid;place-items:center;border:0;border-radius:50%;background:none;color:var(--brand);cursor:pointer;z-index:1; }
+#page-gear svg{ width:22px;height:22px; }
+#page-gear + h2,#page-gear + .page-head,#page-gear + .fl-top{ padding-inline-end:44px; }
+@media (max-width:900px){ #page-gear{ top:calc(var(--top-h,64px) + 10px); } }
+#page-gear.alone{ position:static;margin:-10px -4px 2px auto; }
