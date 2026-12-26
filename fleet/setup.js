@@ -92,12 +92,15 @@ function setupList(d){
   if(!d.closed && lines.every(l => l.done)) sfSend('POST', `${SETUP_AT}/done`, {}).then(() => { d.closed = true; }, e => console.error('setup not closed', e));
   const need = lines.filter(l => !l.optional && !l.set), done = need.filter(l => l.done).length, filled = lines.filter(l => l.done && !l.set);
   const row = (l, title, more, end) => sfLine(title, more, end, l.wait && !l.done ? '' : arDo('open', `${l.id}|${l.boatId}`));
-  const todo = l => row(l, l.title, l.why, l.optional ? `<span class="setup-free">${t('Optional')}</span>` : '');
+  const todo = l => row(l, l.title, l.why, l.optional ? `<span class="setup-free">${t('Optional')}</span>` : l.set || l.wait ? '' : fleetPill('pending', t('Needed')));
+  // What the count is about, by name, so nobody has to look for it.
+  const missing = need.filter(l => !l.done), SHOWN = 5;
+  const missingList = missing.length ? `${sfList(missing.slice(0, SHOWN).map(l => row(l, l.title, l.wait ? l.why : l.boat || l.why, '')))}${missing.length > SHOWN ? `<p class="fl-hint">${tf('And {n} more below', { n: missing.length - SHOWN })}</p>` : ''}` : '';
   const left = step => lines.filter(l => l.step === step && (!l.done || l.set));
   const open = setupOpen === null ? (left('fleet').find(l => !l.optional) || {}).boatId : setupOpen;
   const boat = b => {
     const mine = lines.filter(l => l.step === 'fleet' && l.boatId === b.id), rest = mine.filter(l => !l.done), must = rest.filter(l => !l.optional).length, on = open === b.id && rest.length > 0;
-    const head = `<div class="fl-top"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${esc(b.name)}</b><small>${t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat')}</small></div>${must ? fleetPill('pending', tf('{n} left', { n: must })) : fleetPill('delivered', t('Ready'))}${rest.length ? uiIcon('chev', 'chev') : ''}</div>`;
+    const head = `<div class="fl-top"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${esc(b.name)}</b><small>${esc(must ? tf('Needed: {what}', { what: rest.filter(l => !l.optional).map(l => l.title).join(', ') }) : t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat'))}</small></div>${must ? fleetPill('pending', tf('{n} left', { n: must })) : fleetPill('delivered', t('Ready'))}${rest.length ? uiIcon('chev', 'chev') : ''}</div>`;
     return `<div class="fl-card setup-boat">${rest.length ? `<button type="button" class="fl-tap fl-head" aria-expanded="${on}" ${arDo('fold', on ? '' : b.id)}>${head}</button>` : head}${on ? sfList(rest.map(todo)) : ''}</div>`;
   };
   // Who is on which boat. A tap on somebody chooses another one.
@@ -114,7 +117,7 @@ function setupList(d){
     rules: () => sfList(left('rules').map(todo)),
   };
   return `<p class="sub">${t('Fill in what is missing. What you fill in moves to Settings, where you can change it later.')}</p>
-    <div class="fl-card setup-bar"><div><b>${done === need.length ? t('Everything needed is filled in') : tf('{a} of {b} filled in', { a: done, b: need.length })}</b></div><div class="setup-track" aria-hidden="true"><i style="width:${Math.round(done / need.length * 100)}%"></i></div></div>
+    <div class="fl-card setup-bar"><div><b>${done === need.length ? t('Everything needed is filled in') : tf('{a} of {b} filled in', { a: done, b: need.length })}</b></div><div class="setup-track" aria-hidden="true"><i style="width:${Math.round(done / need.length * 100)}%"></i></div>${missing.length ? `<p class="setup-need">${t('Still needed')}</p>${missingList}` : ''}</div>
     ${steps.map((s, i) => `<section class="setup-step"><h3>${i + 1}. ${t(SETUP_STEPS[s])}</h3>${inside[s]()}</section>`).join('')}
     ${filled.length ? `<details class="fl-card setup-done"><summary><b>${t('Filled in')} (${filled.length})</b>${uiIcon('chev', 'chev')}</summary>${sfList(filled.map(l => row(l, l.boat ? `${l.title}, ${l.boat}` : l.title, tf('Now in Settings, {part}', { part: l.where })))) }</details>` : ''}
     ${sfBtn(t('Setup is done'), `${arDo('done')} style="width:100%;margin-top:18px;"`, 'btn-primary btn-lg')}`;

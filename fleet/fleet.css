@@ -393,3 +393,6 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .date-picker-menu .dp-footer button{ min-height:44px; padding:0 12px; font-size:calc(14px * var(--en-scale)); color:var(--brand); }
 .staff-part .grow{ min-width:0; }
 .staff-part small{ display:block;color:var(--ink-soft);font-weight:400;font-size:max(10.5px,calc(12.5px * var(--en-scale))); }
+.setup-need{ margin:16px 0 0;color:var(--ink-soft);font-size:calc(13px * var(--en-scale)); }
+#panel .setup-bar .fl-list{ margin:8px -15px -15px;border:0;border-top:1px solid var(--line);border-radius:0 0 18px 18px;box-shadow:none;background:none; }
+#panel .setup-bar .fl-hint{ margin:25px 0 0; }
