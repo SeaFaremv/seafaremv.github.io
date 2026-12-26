@@ -89,7 +89,7 @@ async function loadPlan(now){
 // Who sails the trip that is open: owner and managers.
 function tripCrewBox(trip){
   const x = !visiting() && planData()?.trips.find(y => y.id === trip.id);
-  return x && x.people ? `<div data-plan-box>${crewLines(x.people, x.id)}</div>` : '';
+  return x && x.people ? `<div data-plan-box>${crewLines(x.people, x.id, trip.departed)}</div>` : '';
 }
 function comingBox(trip){
   loadPlan().catch(e => console.error('planned trips not loaded', e));

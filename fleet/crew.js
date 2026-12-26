@@ -17,6 +17,7 @@ const crew = createArea({
         [...(p.canMove ? away : []), { label: t('Edit'), value: { edit: true }, main: true }, ...(p.canMove ? [{ label: t('Take off this boat'), value: { to: null } }] : [])]);
       if(!pick) return;
       if(pick.edit){ openPerson(id); return; }
+      if(p.sea){ await askChoice(tf('{name} is at sea now', { name: p.name }), `${tf('They are on a trip with {boat}. You can move them when it has ended.', { boat: p.sea })}\n${t('To give them a later trip, open that trip and add them there.')}`, [], '', t('Close')); return; }
       const name = x => (data.boats.find(y => y.id === x) || {}).name || '';
       // One captain a boat: two captains on two boats change places.
       const captains = p.job === 'captain' && p.boatId && pick.to ? data.people.filter(x => x.job === 'captain' && x.canMove && x.id !== id && x.boatId === (here ? pick.to : crew.arg)) : [];
@@ -60,7 +61,7 @@ async function changePlaces(area, boatId, data, p, q, button){
 function crewChanged(){ fleet.loadedAt = 0; staff.stale(); crew.stale(); booking.stale(); deck.stale(); plan.stale(); plan.time = 0; }
 function crewOfBoat(data, boatId){
   const name = id => (data.boats.find(x => x.id === id) || {}).name || '', here = data.people.filter(p => p.boatId === boatId), others = data.people.filter(p => p.boatId !== boatId && p.canMove && !p.swapOnly);
-  const away = p => p.away[0] ? dayPill(p.away[0].status) : '';
+  const away = p => p.sea ? fleetPill('in_transit', t('At sea')) : p.away[0] ? dayPill(p.away[0].status) : '';
   return `${sfBack(arDo('back'), fromSetup ? t('Setup') : crew.fromList ? t('Fleet') : name(boatId))}<h2>${t('Staff')}</h2><p class="sub">${esc(name(boatId))}</p>
     ${here.length ? sfList(here.map(p => sfLine(p.name, t(JOB_NAMES[p.job]), away(p), p.canEdit ? arDo('person', p.id) : ''))) : sfEmpty(t('Nobody is on this boat yet.'))}
     <div class="fl-stack">${sfBtn(t('Add a new person'), arDo('add'))}</div>

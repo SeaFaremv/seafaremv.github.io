@@ -47,7 +47,7 @@ const booking = require('./booking-api')({ sql, auth, encryptField, decryptField
 const admin = require('./admin-api')({ sql, auth, notify, booking, switches, encrypted: !!process.env.APP_DATA_ENCRYPTION_KEY });
 const { PRO_ON } = require('./plans');
 const logins = require('./staff-logins')(sql);
-const staff = require('./staff-api')({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, notices, forgetPhones });
+const staff = require('./staff-api')({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, atSea: tripCrew.atSea, joinedBoat: tripCrew.joinedBoat, fillTrips: (org, supply) => Promise.all([booking.keepFilled(org), ...supply.map(cargo.keepFilled)]), notices, forgetPhones });
 const money = require('./money-api')({ sql, auth });
 const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret, forgetPhones });
 // Blocked numbers of other companies count as used.
@@ -286,8 +286,9 @@ app.put('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
       }
       const before = (await sql`SELECT x - 'photo' AS x FROM app_data, jsonb_array_elements(CASE WHEN jsonb_typeof(value) = 'array' THEN value ELSE '[]'::jsonb END) AS x WHERE boat_id = ${boatId} AND key = 'shipments'`).map(r => r.x), trips = ((await readDoc(boatId, 'trips')) || []).filter(Boolean);
       storedValue = access.keepAsked(before, storedValue, role !== 'staff' || req.can.accept, new Set(trips.filter(t => t.finished).map(t => t.id)));
-      // New cargo only on a trip whose loading has started.
-      const waiting = new Set(trips.filter(t => !t.departed && !t.finished && !takesCargo(t)).map(t => t.id)), known = new Set(before.map(s => s && s.id));
+      // New cargo only on a trip whose loading has started, and not after it left.
+      const waiting = new Set(trips.filter(t => !t.departed && !t.finished && !takesCargo(t)).map(t => t.id)), known = new Set(before.map(s => s && s.id)), left = new Set(trips.filter(t => t.departed).map(t => t.id));
+      if (storedValue.some(s => s && left.has(s.tripId) && !known.has(s.id))) return res.status(400).json({ error: 'This trip has already left.' });
       if (storedValue.some(s => s && waiting.has(s.tripId) && !known.has(s.id))) return res.status(400).json({ error: 'Loading has not started for this trip. Tap Start loading on the Trip page first.' });
     }
     const saved = await saveDoc(boatId, key, storedValue, version, saveId);

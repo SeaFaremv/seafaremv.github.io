@@ -21,13 +21,19 @@ const hoursWord = n => tf('{n} hours', { n: fleetNumber(n) });
 
 const staff = createArea({
   tab: 'people',
-  source: (view, arg) => view === 'week' ? staffPath(`?from=${arg}`) : view === 'pay' ? staffPath(`/pay/${arg}`) : ['slip', 'payslip'].includes(view) ? staffPath(`/pay/${arg.split('|')[0]}`) : staffPath(),
-  screens: { '': staffHome, person: personScreen, setup: personSettings, part: staffPart, one: staffPartOf, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen, payslip: payslipScreen },
+  source: (view, arg) => view === 'roster' ? [staffPath(`/roster?from=${arg}`), staffPath()] : view === 'week' ? staffPath(`?from=${arg}`) : view === 'pay' ? staffPath(`/pay/${arg}`) : ['slip', 'payslip'].includes(view) ? staffPath(`/pay/${arg.split('|')[0]}`) : staffPath(),
+  screens: { '': staffHome, person: personScreen, setup: personSettings, part: staffPart, one: staffPartOf, roster: rosterScreen, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen, payslip: payslipScreen },
   on: {
+    rosterback: () => { if(roster.from === 'more'){ settingsAgain = true; staff.show(''); state.settingsTab = 'menu'; location.hash = 'settings'; } else staff.go(''); },
+    rosterkind: kind => { Object.assign(roster, { kind, boatId: '' }); staff.draw(); },
+    rosterboat: id => { roster.boatId = id; staff.draw(); },
+    rosterday: d => { if(d) staff.go('roster', dayPlus(d, -new Date(d).getUTCDay())); },
+    duty: (arg, b) => changeDuty(...arg.split('|'), b),
     pickweek: d => { if(d) staff.go('week', dayPlus(d, -new Date(d).getUTCDay())); },
     add: () => staff.openForm(personForm()),
     setup: () => backToSettings(),
     return: () => staffReturn(),
+    roster: () => openRoster('staff'),
     allow: async (arg, b) => {
       const [id, key] = arg.split('|'), on = b.getAttribute('aria-checked') !== 'true';
       b.setAttribute('aria-checked', on); // at once; drawn again from the answer
@@ -207,6 +213,7 @@ function staffHome(data){
     ${people.length ? sfList(people.map(line)) : sfEmpty(t('Nobody is on the list yet.'))}
     <div class="fl-stack" style="margin-top:0;">${sfBtn(t('Add a person'), arDo('add'))}</div>
     ${sfList([
+      sfLine(t('Duty roster'), t('Who is on which trip, for each boat'), '', arDo('roster')),
       sfLine(t('Work days'), t('Who works, who is off, extra hours'), '', arGo('week', dayPlus(data.today, -new Date(data.today).getUTCDay()))),
       sfLine(t('Leave'), data.leave.length ? tf('{n} planned or asked for', { n: data.leave.length }) : t('Nobody is on leave'), '', arGo('leave')),
       sfLine(t('Salaries'), monthName(data.today.slice(0, 7)), '', arGo('pay', data.today.slice(0, 7))),
@@ -256,6 +263,91 @@ function weekScreen(data, from){
       const s = status(p, d), e = data.days.find(x => x.personId === p.id && x.day === d), extra = e && (e.overtime + e.holiday);
       return `<button type="button" class="${s || 'none'}${d === data.today ? ' now' : ''}" ${p.canEdit ? arDo('day', `${p.id}|${d}`) : 'disabled'} aria-label="${esc(`${dayName(d)}: ${s ? t(DAY_NAMES[s]) : t('Not entered')}`)}"><small>${t(weekdayOf(d))}</small><b>${short[s] || '\u2013'}</b>${extra ? `<small>+${fleetNumber(extra)}</small>` : ''}</button>`;
     }).join('')}</div></div>`).join('') || sfEmpty(t('Nobody is on the list yet.'))}`;
+}
+/* ---------------- Duty roster ---------------- */
+// Who is on which trip in a week. Speedboats and supply boats each have their
+// own; one boat can be chosen. A tap on a day changes that person's duty.
+const roster = { kind: '', boatId: '', from: 'more' };
+function openRoster(from){
+  Object.assign(roster, { from, boatId: '' });
+  staffReturn = null; justAdded = false;
+  const now = todayHere();
+  staff.show('roster', dayPlus(now, -new Date(now).getUTCDay())); staff.stale();
+  cameFromSettings = from === 'more';
+  if(location.hash === '#people') staff.draw(); else location.hash = 'people';
+}
+const dutyTrips = (d, id, day) => d.trips.filter(x => x.day === day && x.on.includes(id));
+const dutyWay = x => [x.leaves, sfWay(x.stops)].filter(Boolean).join(' ');
+// The day somebody has: off, sick or on leave, as entered; '' is as usual.
+const dutyDay = (d, id, day) => (d.days.find(x => x.personId === id && x.day === day) || {}).status || (d.leave.some(l => l.personId === id && l.from <= day && l.to >= day) ? 'leave' : '');
+function rosterScreen(d, from){
+  const kinds = ['speedboat', 'cargo'].filter(k => d.boats.some(b => b.kind === k));
+  if(!kinds.includes(roster.kind)) roster.kind = (d.boats.find(b => b.id === CURRENT_BOAT_ID) || {}).kind || kinds[0];
+  const fleetBoats = d.boats.filter(b => b.kind === roster.kind);
+  if(!fleetBoats.some(b => b.id === roster.boatId)) roster.boatId = '';
+  const boats = fleetBoats.filter(b => !roster.boatId || b.id === roster.boatId), here = new Set(boats.map(b => b.id)), shown = d.trips.filter(x => here.has(x.boatId));
+  const days = Array.from({ length: 7 }, (_, i) => dayPlus(from, i)), short = { off: t('Off'), sick: t('Sick'), absent: '\u2715', leave: t('Leave') };
+  const cell = (p, day) => {
+    const trips = dutyTrips(d, p.id, day), s = dutyDay(d, p.id, day), not = s && s !== 'work';
+    const words = trips.length ? trips[0].leaves || t('Trip') : not ? short[s] : s === 'work' ? '\u2713' : '\u2013', more = trips.length > 1 ? `+${trips.length - 1}` : trips.length && not ? short[s] : '';
+    const say = [trips.map(x => `${dutyWay(x)}, ${boatNameOf(d, x.boatId)}`).join('; '), s ? t(DAY_NAMES[s]) : ''].filter(Boolean).join('. ') || t('No trip');
+    return `<button type="button" class="${trips.length ? not ? 'sick' : 'work' : not ? s : 'none'}${day === d.today ? ' now' : ''}" ${p.canEdit || p.sails ? arDo('duty', `${p.id}|${day}`) : 'disabled'} aria-label="${esc(`${p.name}, ${dayName(day)}: ${say}`)}"><small>${t(weekdayOf(day))}</small><b>${esc(words)}</b>${more ? `<small>${esc(more)}</small>` : ''}</button>`;
+  };
+  const card = p => `<div class="fl-card"><div class="duty-name"><b class="week-name">${esc(p.name)}</b><small>${t({ manager: 'Manager', ...JOB_NAMES }[p.job])}</small></div><div class="week duty">${days.map(x => cell(p, x)).join('')}</div></div>`;
+  const group = (title, list) => list.length ? sfGroup(title) + list.map(card).join('') : '';
+  const helps = p => !here.has(p.boatId) && shown.some(x => x.on.includes(p.id)), chip = (on, words, attr) => `<button type="button" class="filter-chip ${on ? 'active' : ''}" aria-pressed="${on}" ${attr}>${esc(words)}</button>`;
+  const cards = `${boats.map(b => group(b.name, d.people.filter(p => p.boatId === b.id))).join('')}${group(t('From other boats'), d.people.filter(helps))}${roster.boatId ? '' : group(t('On no boat'), d.people.filter(p => !p.boatId && !helps(p)))}`;
+  return `${sfBack(arDo('rosterback'), t(roster.from === 'more' ? 'Settings' : 'Staff'))}<h2>${t('Duty roster')}</h2>
+    ${kinds.length > 1 ? `<div class="duty-kinds">${kinds.map(k => `<button type="button" class="pref-chip ${roster.kind === k ? 'on' : ''}" aria-pressed="${roster.kind === k}" ${arDo('rosterkind', k)}>${t(k === 'speedboat' ? 'Speedboats' : 'Supply boats')}</button>`).join('')}</div>` : ''}
+    ${fleetBoats.length > 1 ? `<div class="filter-scroll-row duty-boats">${chip(!roster.boatId, t('All boats'), arDo('rosterboat', ''))}${fleetBoats.map(b => chip(roster.boatId === b.id, b.name, arDo('rosterboat', b.id))).join('')}</div>` : ''}
+    ${sfStepper(`${fmtDMY(days[0])} \u2013 ${fmtDMY(days[6])}`, arGo('roster', dayPlus(from, -7)), arGo('roster', dayPlus(from, 7)), { day: from, act: 'rosterday' })}
+    <p class="sub">${t('The time is when their trip leaves. Tap a day to change the duty.')}</p>
+    ${cards || sfEmpty(t('Nobody is on these boats yet.'))}`;
+}
+async function changeDuty(id, day, button){
+  const d = staff.get(staff.paths()[0]), p = d.people.find(x => x.id === id), mine = dutyTrips(d, id, day), s = dutyDay(d, id, day), past = day < d.today, name = x => boatNameOf(d, x.boatId);
+  const free = past || !p.sails ? [] : d.trips.filter(x => x.day === day && x.status === 'open' && !x.on.includes(id) && (d.boats.find(b => b.id === x.boatId) || {}).kind === roster.kind && (!roster.boatId || x.boatId === roster.boatId));
+  const state = x => x.status === 'sea' ? `, ${t('at sea now')}` : x.status === 'done' ? `, ${t('finished')}` : '';
+  const now = [mine.length ? mine.map(x => `${dutyWay(x)}, ${name(x)}${state(x)}`).join('\n') : t('No trip'), s ? t(DAY_NAMES[s]) : ''].filter(Boolean).join('\n');
+  const say = (label, value) => ({ label: t(label), value });
+  const pick = await askChoice(`${p.name}, ${dayName(day)}`, now, [
+    ...(free.length ? [{ label: t('Put on a trip'), value: 'put', main: true }] : []),
+    ...(past ? [] : mine.filter(x => x.status === 'open').map(x => ({ label: tf('Take off {trip}', { trip: dutyWay(x) }), value: { off: x } }))),
+    ...(p.canEdit ? [...(s === 'leave' ? [] : [...(s === 'work' ? [] : [say('At work', 'work')]), ...(s === 'off' ? [] : [say('Day off', 'off')]), ...(s === 'sick' ? [] : [say('Sick', 'sick')])]), ...(d.days.some(x => x.personId === id && x.day === day) ? [say('Clear this day', 'clear')] : []), ...(past || s === 'leave' ? [] : [say('Give leave', 'leave')])] : []),
+  ], '', t('Close'));
+  if(!pick) return;
+  if(pick === 'leave'){ staff.openForm(leaveForm(staff, staffPerson(id), staffPerson(id).leaveLeft)); return; }
+  if(pick === 'put'){
+    const x = free.length === 1 ? free[0] : await askChoice(tf('Which trip for {name}?', { name: p.name }), dayName(day), free.map(y => ({ label: `${dutyWay(y)}, ${name(y)}`, value: y })));
+    if(x) await dutyOn(d, p, x, button);
+    return;
+  }
+  if(pick.off){ await dutyOn(d, p, pick.off, button, true); return; }
+  const was = d.days.find(x => x.personId === id && x.day === day) || { overtime: 0, holiday: 0 };
+  if(!(await staff.send('PUT', staffPath(`/people/${id}/days/${day}`), { status: pick === 'clear' ? '' : pick, overtime: was.overtime, holiday: was.holiday }, { button }))) return;
+  // Off or sick: the trips they are on that day need somebody else.
+  const open = ['off', 'sick'].includes(pick) && !past ? mine.filter(x => x.status === 'open') : [];
+  if(open.length && await staff.ask(tf('Also take {name} off the trips that day?', { name: p.name }), `${open.map(x => `${dutyWay(x)}, ${name(x)}`).join('\n')}\n${t('Then put somebody else on them.')}`, 'Yes, take off', 'No, leave as it is')){
+    for(const x of open) if(!(await staff.send('PUT', dutyPath(x), { out: id, in: null }, { button, say: 'Taken off' }))) break;
+    crewChanged();
+  }
+  staff.stale(); staff.draw();
+}
+const dutyPath = x => `${x.kind === 'cargo' ? `/api/cargo/${x.boatId}` : `/api/speed/${CURRENT_BOAT_ID}`}/trips/${x.id}/crew`;
+// The same questions as on the trip's own page: another island, the return
+// trip, and whose place it is. A new captain takes the place of the one there.
+async function dutyOn(d, p, x, button, off){
+  const captain = !off && p.job === 'captain' && d.people.find(q => q.job === 'captain' && x.on.includes(q.id));
+  Object.assign(place, { tripId: x.id, boatId: x.boatId, day: x.day, job: p.job, personId: captain ? captain.id : '', path: dutyPath(x), from: staff });
+  deck.forget();
+  button.disabled = true;
+  await deck.refresh();
+  button.disabled = false;
+  if(!deck.paths().every(y => deck.get(y))){ alert(t('Could not load. Check your connection and try again.')); return; }
+  const now = crewNow(), sea = now.sea[p.id];
+  if(!off && sea && !sea.later){ await askChoice(tf('{name} is at sea now', { name: p.name }), tf('They are on a trip with {boat}. Choose a trip that leaves later.', { boat: sea.boatName }), [], '', t('Close')); return; }
+  if(!(off ? now.here : now.people).some(q => q.id === p.id)){ alert(t('Someone else just changed this. Look at it again.')); staff.stale(); staff.draw(); return; }
+  await (off ? deckDo.takeoff : deckDo.put)(p.id, button);
 }
 function leaveScreen(data){
   cameFromSettings = justAdded = false;

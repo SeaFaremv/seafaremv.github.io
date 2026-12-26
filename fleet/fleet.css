@@ -395,3 +395,11 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 #panel .setup-bar .fl-list{ margin:8px -15px -15px;border:0;border-top:1px solid var(--line);border-radius:0 0 18px 18px;box-shadow:none;background:none; }
 #panel .setup-bar .fl-hint{ margin:25px 0 0; }
 #panel .setup-done h3{ margin:18px 0 10px;font-size:calc(15px * var(--en-scale));font-weight:500; }
+.deck-name b{ font-weight:500;font-size:calc(15.5px * var(--en-scale));line-height:32px; }
+.duty-kinds{ display:flex;gap:8px;margin-bottom:12px; }
+#panel .duty-boats{ margin-bottom:12px; }
+.duty-name{ display:flex;justify-content:space-between;align-items:baseline;gap:10px; }
+.duty-name small{ color:var(--ink-soft);font-size:calc(13px * var(--en-scale)); }
+.duty-name b{ min-width:0;overflow-wrap:anywhere; }
+.week.duty button{ justify-content:flex-start;padding:6px 0; }
+@media (max-width:359px){ .week.duty{ gap:3px; } .week.duty b{ font-size:10.5px;letter-spacing:-.2px; } .week.duty small{ font-size:10px; } }

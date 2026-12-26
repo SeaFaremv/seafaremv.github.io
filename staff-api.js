@@ -12,7 +12,7 @@ const { maldivesDay, day: dateOf } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, createNames } = require('./api-tools');
 const { elsewhereAt, leavesAt } = require('./crew-elsewhere');
 
-module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat, notices, forgetPhones }){
+module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat, atSea, joinedBoat, fillTrips, notices, forgetPhones }){
   const { requireBoat } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -249,6 +249,12 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     const p = await find(s, boatId, id, () => true);
     return p && !p.leftAt && p.loginRole !== 'manager' && CREW.includes(p.job) && (isOwner(s) || p.boatId === boatId || maySwap(s, p)) ? p : null;
   }
+  // On a trip that has left, somebody stays with that boat until it has ended.
+  async function sailing(res, organizationId, ...people){
+    const sea = await atSea(organizationId), p = people.find(x => sea.has(x.id));
+    if(p) no(res, 409, `${p.name} is at sea now with ${sea.get(p.id).boat_name}. You can change this when that trip has ended. To give ${p.name} a later trip, open that trip and add them there.`);
+    return !!p;
+  }
   const CREW = ['captain', 'crew', 'engineer'], CHANGED = 'Someone else just changed this. Look at it again.';
   const NOT_HERE = 'This person is no longer on the list.';
   const showLeave = l => ({ id: l.id, personId: l.person_id, kind: l.kind, from: l.from_day, to: l.to_day, note: l.note, status: l.status, by: l.decided_by });
@@ -326,6 +332,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(place === undefined) return no(res, 400, 'Choose the boat.');
       if(await taken(orgOf(s), data.mobile, b.id)) return no(res, 409, TAKEN);
       await sql`INSERT INTO staff_people (id, organization_id, boat_id, name, mobile, job) VALUES (${b.id}, ${orgOf(s)}, ${place}, ${data.name}, ${data.mobile}, ${data.job}) ON CONFLICT (id) DO NOTHING`;
+      if(place) await joinedBoat(place, b.id);
       if(place) notices.assigned(b.id, null, place, s);
       res.json({ ok:true });
     }));
@@ -336,6 +343,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(error) return no(res, 400, error);
       const place = await placeOf(s, boatId, b.boatId);
       if(place === undefined) return no(res, 400, 'Choose the boat.');
+      if(place !== p.boatId && await sailing(res, orgOf(s), p)) return;
       const same = (x, y) => access.mobileKeys(x).join() === access.mobileKeys(y).join(), newNumber = !same(p.mobile, data.mobile);
       if(newNumber && await taken(orgOf(s), data.mobile, p.id)) return no(res, 409, TAKEN);
       const other = newNumber && (p.loginKey || p.waiting) && await hasOther(data.mobile, p.id);
@@ -347,6 +355,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(newNumber) await sql`DELETE FROM staff_codes WHERE person_id = ${p.id}`;
       await sql`UPDATE staff_people SET name = ${data.name}, mobile = ${data.mobile}, job = ${data.job}, boat_id = ${place} WHERE id = ${p.id}`;
       if(place !== p.boatId) await leftBoat(orgOf(s), p.id, p.boatId, place);
+      if(place && place !== p.boatId) await joinedBoat(place, p.id);
       if(off) await dropSignIn(p, { name: data.name, mobile: data.mobile }, newNumber);
       if(newNumber) await forgetPhones(p.id);
       notices.assigned(p.id, p.boatId, place, s);
@@ -398,13 +407,33 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       await forgetPhones(p.id);
       res.json({ ok:true, pin, boatId: boat });
     }));
+    // The duty roster: who is on which trip in a week, for the boats somebody runs.
+    app.get('/api/staff/:boatId/roster', requireBoat(...LEADS), answer(async (req, res) => {
+      const { session: s, boatId } = req, now = today(), from = dateOf(req.query.from) || now, to = maldivesDay(Date.parse(from) + 6 * 86400000);
+      const all = (await everyone(orgOf(s))).filter(p => !p.leftAt).sort(byJob), boats = await boatsFor(s, boatId);
+      if(to >= now) await fillTrips(orgOf(s), boats.filter(b => b.kind === 'cargo').map(b => b.id));
+      const trips = await sql`SELECT * FROM sailings WHERE organization_id = ${orgOf(s)} AND boat_id = ANY(${boats.map(b => b.id)}::text[]) AND day >= ${from} AND day <= ${to} AND status <> 'cancelled' ORDER BY day, leaves`;
+      const aboard = trips.length ? await onTrip(orgOf(s), trips) : [];
+      const on = trips.map((t, i) => aboard[i].filter(p => CREW.includes(p.job)).map(p => p.id)), lent = new Set(on.flat());
+      const people = all.filter(p => sees(s, boatId, p) || lent.has(p.id)), shown = people.map(p => p.id);
+      const [days, leave] = await Promise.all([
+        sql`SELECT person_id, day, status, overtime, holiday FROM staff_days WHERE person_id = ANY(${shown}::text[]) AND day >= ${from} AND day <= ${to}`,
+        sql`SELECT person_id, from_day, to_day FROM staff_leave WHERE person_id = ANY(${shown}::text[]) AND status = 'approved' AND to_day >= ${from} AND from_day <= ${to}`,
+      ]);
+      res.json({
+        ok:true, today: now, from, boats,
+        people: people.map(p => ({ id: p.id, name: p.name, job: p.loginRole === 'manager' ? 'manager' : p.job, boatId: p.boatId, sails: p.loginRole !== 'manager' && CREW.includes(p.job), canEdit: mayChange(s, boatId, p) })),
+        trips: trips.map((t, i) => ({ id: t.id, boatId: t.boat_id, kind: t.kind, day: t.day, leaves: t.leaves, stops: t.stops, status: t.status, on: on[i] })),
+        days: days.map(d => ({ personId: d.person_id, day: d.day, status: d.status, overtime: d.overtime, holiday: d.holiday })), leave: leave.map(l => ({ personId: l.person_id, from: l.from_day, to: l.to_day })),
+      });
+    }));
     // The people of one boat, and who else could be put on it.
     app.get('/api/staff/:boatId/crew', requireBoat(...LEADS), answer(async (req, res) => {
       const { session: s, boatId } = req, now = dateOf(req.query.day) ? req.query.day : today(), people = (await everyone(orgOf(s))).filter(p => p.boatId === boatId ? sees(s, boatId, p) : maySwap(s, p)).sort(byJob);
-      const away = await awayOf(people.map(p => p.id), [now]);
+      const [away, sea] = await Promise.all([awayOf(people.map(p => p.id), [now]), atSea(orgOf(s))]);
       res.json({
         ok:true, today: now, boats: await sql`SELECT id, name, kind FROM boats WHERE organization_id = ${orgOf(s)} AND (status <> 'suspended' OR id = ${boatId}) ORDER BY created_at`,
-        people: people.map(p => ({ id: p.id, name: p.name, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p), canMove: p.loginRole !== 'manager', swapOnly: (p.boatId !== boatId && !mayTake(s, p)) || undefined, away: away(p.id, [now]) })),
+        people: people.map(p => ({ id: p.id, name: p.name, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p), canMove: p.loginRole !== 'manager', swapOnly: (p.boatId !== boatId && !mayTake(s, p)) || undefined, sea: sea.has(p.id) ? sea.get(p.id).boat_name : undefined, away: away(p.id, [now]) })),
       });
     }));
     // To another boat, or off this one (boatId null). `from` is where the
@@ -417,10 +446,12 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(p.loginRole === 'manager') return no(res, 409, 'Managers have a sign-in for their own boat, so they can\u2019t be moved here.');
       if(to && !(await sql`SELECT 1 FROM boats WHERE id = ${to} AND organization_id = ${orgOf(s)} AND status <> 'suspended'`).length) return no(res, 400, 'Choose the boat.');
       if(p.boatId !== from && p.boatId !== to) return no(res, 409, CHANGED);
+      if(p.boatId !== to && await sailing(res, orgOf(s), p)) return;
       if(to && (p.loginKey || p.waiting) && p.loginBoat !== to){ const full = await logins.full(to); if(full) return no(res, 409, full); }
       const moved = await sql`UPDATE staff_people SET boat_id = ${to} WHERE id = ${p.id} AND left_at IS NULL AND (boat_id IS NOT DISTINCT FROM ${from}::text OR boat_id IS NOT DISTINCT FROM ${to}::text) RETURNING id`;
       if(!moved.length) return no(res, 409, CHANGED);
       if(from !== to) await leftBoat(orgOf(s), p.id, from, to);
+      if(to && p.boatId !== to) await joinedBoat(to, p.id);
       if(to) await moveSignIn(p, to);
       else if(p.loginKey) await dropSignIn(p);
       notices.assigned(p.id, p.boatId, to, s);
@@ -443,6 +474,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
         return done(at(p.id), at(q.id)) ? res.json({ ok:true }) : no(res, 409, CHANGED);
       };
       if(p.boatId !== boatId || q.boatId !== from) return already();
+      if(await sailing(res, orgOf(s), p, q)) return;
       if((await sql`SELECT id FROM boats WHERE id = ANY(${[boatId, from].filter(Boolean)}::text[]) AND organization_id = ${orgOf(s)} AND status <> 'suspended'`).length !== (from ? 2 : 1)) return no(res, 400, 'Choose the boat.');
       // Only one of them signs in: that boat gets one more.
       const signs = x => !!(x.loginKey || x.waiting), more = signs(p) === signs(q) ? '' : signs(q) ? boatId : from, full = more && await logins.full(more);
@@ -455,6 +487,8 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       await placesChanged(boatId, from, p.id, q.id);
       await leftBoat(orgOf(s), p.id, boatId, from);
       if(from) await leftBoat(orgOf(s), q.id, from, boatId);
+      await joinedBoat(boatId, q.id);
+      if(from) await joinedBoat(from, p.id);
       if(from) await moveSignIn(p, from, null, false, true); else if(p.loginKey) await dropSignIn(p);
       await moveSignIn(q, boatId, null, false, true);
       notices.assigned(p.id, boatId, from, s);
@@ -466,6 +500,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     app.delete('/api/staff/:boatId/people/:personId', requireBoat(...LEADS), answer(async (req, res) => {
       const { session: s, boatId } = req, p = await find(s, boatId, req.params.personId);
       if(!p) return res.json({ ok:true });
+      if(await sailing(res, orgOf(s), p)) return;
       if(p.loginKey){
         await logins.drop(p.loginBoat, access.PEOPLE_KEYS[p.loginRole], p.loginKey);
         await auth.endPeopleSessions(p.loginBoat, p.loginRole, [p.loginKey]);

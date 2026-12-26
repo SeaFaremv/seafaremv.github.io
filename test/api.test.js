@@ -1237,9 +1237,42 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const twice = await Promise.all([1, 2].map(() => send('POST', '/trips/trip-now-xx/next', { step: 0 }, bee)));
       assert.deepEqual(twice.map(r => r.status).sort(), [200, 409]);
       assert.equal((await get('/api/fleet', S1.token)).boats[0].status, 'sea');
-      // From the next stop there is still room: seat 1 gets free there.
-      assert.equal((await send('POST', '/trips/trip-now-xx/bookings', booking([3]))).status, 409);
-      assert.equal((await send('POST', '/trips/trip-now-xx/bookings', booking([1], { from: 1, to: 2, method: 'cash' }))).status, 200);
+      // Once it has left nothing is sold or added any more, also not from the next stop.
+      const parcel = { id: 'parcel-late-1', what: 'Box', price: 10, from: 0, to: 1, sender: 'A', senderMobile: '7771111', receiver: 'B', receiverMobile: '7772222' };
+      for(const [m, p, body] of [['POST', '/bookings', booking([3])], ['POST', '/bookings', booking([1], { from: 1, to: 2, method: 'cash' })], ['POST', '/parcels', parcel], ['PUT', '/time', { leaves: '23:30' }], ['POST', '/cancel', {}]]){
+        const r = await send(m, '/trips/trip-now-xx' + p, body);
+        assert.deepEqual([p, r.status, r.error], [p, 409, 'This trip has already left.']);
+      }
+      // Who is on it stays with it: no other boat, no earlier trip, and nobody joins. A later trip is fine.
+      const crewAt = id => `${base}/trips/${id}/crew`, set = (id, body) => call('PUT', crewAt(id), { token: S1.token, body }), staffAt = `/api/staff/${S1.boatId}`;
+      const seen = await get(crewAt('trip-now-xx'), S1.token), all = (await get(`${staffAt}/crew`, S1.token)).people, sailor = all.find(p => seen.on.includes(p.id) && p.sea);
+      assert.ok(sailor);
+      assert.equal((await set('trip-now-xx', { out: sailor.id })).status, 409);
+      assert.match((await call('PUT', `${staffAt}/people/${sailor.id}/boat`, { token: S1.token, body: { from: S1.boatId, boatId: null } })).error, /at sea now/);
+      assert.equal((await call('DELETE', `${staffAt}/people/${sailor.id}`, { token: S1.token })).status, 409);
+      assert.equal((await post(`${staffAt}/people`, { id: 'late-joiner-1', name: 'Late Joiner', mobile: '', job: 'crew', boatId: S1.boatId }, S1.token)).status, 200);
+      assert.ok(!(await get(crewAt('trip-now-xx'), S1.token)).on.includes('late-joiner-1'));
+      const early = Date.now() + 5 * 3600000 > Date.parse(today + 'T00:03:00Z') && await send('POST', '/trips', { id: 'trip-early-x', boatId: S1.boatId, routeId: 'route-one', day: today, leaves: '23:58' }, S1.token);
+      if(early && early.status === 200){
+        await q(`UPDATE speed_trips SET crew = jsonb_build_object('add', '[]'::jsonb, 'off', jsonb_build_array($1::text)) WHERE id = 'trip-early-x'`, [sailor.id]);
+        assert.equal((await get(crewAt('trip-early-x'), S1.token)).sea[sailor.id].later, false);
+        assert.match((await set('trip-early-x', { in: sailor.id })).error, /at sea now/);
+        await q(`UPDATE speed_trips SET crew = NULL WHERE id = 'trip-early-x'`); await send('POST', '/trips/trip-early-x/cancel', {});
+      }
+      // The duty roster: every boat's trips of a week, with who is on each.
+      const duty = await get(`${staffAt}/roster?from=${today}`, S1.token), on = id => duty.trips.find(x => x.id === id);
+      assert.deepEqual([duty.trips.every(x => x.day >= today && x.day <= day(6)), on('trip-now-xx').status, on('trip-now-xx').on.includes(sailor.id), on('trip-now-xx').on.includes('late-joiner-1')], [true, 'sea', true, false]);
+      assert.ok(duty.people.some(x => x.id === sailor.id && x.boatId === S1.boatId) && duty.trips.some(x => x.day === day(4) && x.on.includes(sailor.id)));
+      assert.ok(!JSON.stringify(duty).includes('"pay"'));
+      assert.equal((await get(`${staffAt}/roster?from=${today}`, S1.staff)).status, 403);
+      assert.deepEqual([...new Set((await get(`${staffAt}/roster?from=${today}`, S1.manager)).trips.map(x => x.boatId))], [S1.boatId]);
+      const next = (await trips(day(4)))[0].id;
+      assert.equal((await set(next, { out: sailor.id })).status, 200);
+      assert.equal((await get(crewAt(next), S1.token)).sea[sailor.id].later, true);
+      assert.equal((await set(next, { in: sailor.id })).status, 200);
+      assert.ok((await get(crewAt('trip-now-xx'), S1.token)).on.includes(sailor.id));
+      await q('UPDATE speed_trips SET crew = NULL WHERE id = $1', [next]);
+      assert.equal((await call('DELETE', `${staffAt}/people/late-joiner-1`, { token: S1.token })).status, 200);
       for(const step of [1, 2, 3]) assert.equal((await send('POST', '/trips/trip-now-xx/next', { step })).status, 200);
       assert.equal((await open('trip-now-xx')).trip.status, 'done');
       assert.equal((await send('POST', `/trips/${T1.id}/next`, { step: 0 })).status, 400); // tomorrow
@@ -1372,7 +1405,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.deepEqual([m.total.tickets, m.total.parcels, m.total.fuel, m.total.other], [sum.n, 40, 166, 25]);
       assert.equal(m.total.profit, Math.round((sum.n + 40 - 191) * 100) / 100);
       const trip = m.trips.find(x => x.id === 'trip-now-xx');
-      assert.deepEqual([trip.income, trip.costs, trip.left], [150, 25, 125]);
+      assert.deepEqual([trip.income, trip.costs, trip.left], [100, 25, 75]);
     });
   });
 
@@ -1464,6 +1497,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     await own('POST', '/trips/tell-trip-2/cancel');
     assert.deepEqual([(await list(sana))[0], (await list(cap))[0], (await list(F.token)).length], ['Your trip is cancelled', `${name}: trip cancelled`, before]);
     assert.match(pushed('sana').pop().body, /gives your money back/);
+    await q("UPDATE speed_trips SET status = 'done', done_at = now() WHERE id = 'tell-trip-1'");
     // Moved to another boat: signed out there, and the phone still says so.
     const other = (await post('/api/boat-requests', { requestedBoatName: 'Second ' + F.boatId, kind: 'speedboat' }, F.token)).boatId;
     const move = (from, boatId) => ok('PUT', `${staff}/tell-captain/boat`, { token: F.token, body: { from, boatId } });
@@ -1930,6 +1964,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     await put(C.data + 'trips', [trip({ departed: true })], C.token);
     assert.equal((await accept(codes[2], C.token)).status, 409);
     assert.equal((await post(open + '/shipments', cargo())).tripClosed, true);
+    // The office can't add more either, but what is on board can still be changed.
+    const late = await change(C.token, v => [...v, { ...v[0], id: 'CF-LATE-1', tripId: 't1' }]);
+    assert.deepEqual([late.status, late.error], [400, 'This trip has already left.']);
+    assert.equal((await change(C.token, v => v)).status, 200);
     await put(C.data + 'trips', [trip({ finished: true, active: false })], C.token);
     assert.equal((await get(`${open}/track?q=${sent.id}`)).shipments[0].tripEnded, true);
     assert.equal((await get('/api/public/boats/none')).status, 404);

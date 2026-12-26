@@ -172,10 +172,10 @@ function nextStep(trip){
   const step = trip.step + 1;
   return { step, status: step >= lastStep(trip) ? 'done' : 'sea', leaving: step % 2 === 1 };
 }
-// Can a seat from this stop still be sold?
+// Can a seat from this stop still be sold? Not once the boat has left its first stop.
 function selling(trip, from, isPublic, now, closes = PUBLIC_CLOSES){
-  if(!['open', 'sea'].includes(trip.status) || trip.step > 2 * from) return false;
-  return !isPublic || (trip.status === 'open' && now < leavesAt(trip) - closes);
+  if(trip.status !== 'open' || trip.step > 2 * from) return false;
+  return !isPublic || now < leavesAt(trip) - closes;
 }
 // When passengers may come on board: some minutes before it leaves.
 function boards(trip, mins){

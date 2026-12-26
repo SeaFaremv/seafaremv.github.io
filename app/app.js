@@ -6942,7 +6942,7 @@ function renderMore(){
 function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
 function wireMoreRows(root, before){
   const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
-  const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, roster:() => openRoster('more'), weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
   wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x)) openBoatSetting(x); else navigateToSettingsSubtab(x); });
   wire('set', x => openBookingSetting(x));
   wire('act', x => acts[x]());
@@ -6970,7 +6970,7 @@ function settingsParts(){
       !both && moreRow('route','Weekly trips','data-act="weeks"'),
       owner && moreRow('tag','Item prices','data-sub="rates"'),
     ]],
-    ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
+    ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge()), moreRow('route','Duty roster','data-act="roster"')]],
     ['payment', 'Payment', 'card', [owner && moreRow('money','Payment Details','data-sub="owner"')]],
     ['app', 'App', 'phone', [
       moreRow('bell','Notifications','data-act="notices"'),
