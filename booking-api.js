@@ -706,7 +706,10 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     }));
 
     app.post('/api/admin/organizations/:id/sales', requireAdmin, answer(async (req, res) => {
-      await sql`UPDATE organizations SET sells = ${req.body && req.body.allow === true ? 'yes' : 'refused'} WHERE id = ${req.params.id}`;
+      const allow = !!req.body && req.body.allow === true, next = allow ? 'yes' : 'refused';
+      const [org] = await sql`UPDATE organizations o SET sells = ${next} FROM (SELECT id, sells FROM organizations WHERE id = ${req.params.id} FOR UPDATE) AS was WHERE o.id = was.id RETURNING was.sells AS was`;
+      if(!org) return no(res, 404, 'Unknown company.');
+      if(org.was !== next) notices.salesAnswer(req.params.id, allow);
       res.json({ ok:true });
     }));
   }
@@ -746,5 +749,33 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       }];
     }));
   }
-  return { ensureSchema, addRoutes, boatAdded, statusOf };
+  /* ---------------- For the super admin ---------------- */
+  async function tripsBetween(from, to, organizationId = null){
+    if(to >= today()) await keepFilled(organizationId);
+    const rows = await sql`
+      SELECT t.*, b.name AS boat_name, b.seats, b.status AS boat_status, b.is_primary, o.sells, o.status AS org_status, o.boat_name AS company,
+             (${!PRO_ON}::boolean OR o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
+      FROM speed_trips t JOIN boats b ON b.id = t.boat_id JOIN organizations o ON o.id = t.organization_id
+      WHERE t.day BETWEEN ${from} AND ${to} AND (${organizationId}::text IS NULL OR o.id = ${organizationId}) ORDER BY t.day, t.leaves LIMIT 500`;
+    // Why customers can't find a trip, if they can't.
+    const hidden = t => isPublicTrip(t) ? '' : t.org_status !== 'active' ? 'The company is suspended' : t.boat_status !== 'active' ? 'The boat is suspended' : t.sells !== 'yes' ? 'Ticket sales are not allowed yet' : 'The company needs Pro';
+    return (await withNumbers(rows)).map((t, i) => ({ id: t.id, kind: 'speedboat', boat: t.boatName, company: rows[i].company, organizationId: rows[i].organization_id, day: t.day, leaves: t.leaves, stops: t.stops, status: t.status, seats: t.seats, sold: t.sold, boarded: t.boarded, slips: t.slips, unpaid: t.unpaid, hidden: hidden(rows[i]) }));
+  }
+  async function findTickets(q, most){
+    await releaseAll();
+    const like = `%${q}%`, code = cleanCode(q), digits = q.replace(/\D/g, ''), number = digits.length >= 3 && !/[a-z]/i.test(q) ? `%${digits.slice(-7)}%` : null;
+    const rows = await sql`
+      SELECT b.*, b.slip IS NOT NULL AS has_slip, t.day, t.leaves, t.run, t.status AS trip_status, bo.name AS boat, o.boat_name AS company, o.id AS organization_id, o.contact_number
+      FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats bo ON bo.id = t.boat_id JOIN organizations o ON o.id = t.organization_id
+      WHERE ${q} = '' OR (${code} <> '' AND b.code = ${code}) OR b.name ILIKE ${like} OR b.mobile ILIKE ${number || like} ORDER BY b.created_at DESC LIMIT ${most}`;
+    const list = await bookingsWhere(rows);
+    return list.map((b, i) => {
+      const r = rows[i];
+      return { code: b.code, name: b.name, mobile: b.mobile, day: r.day, leaves: r.leaves, way: r.run.stops.slice(b.from, b.to + 1), boat: r.boat, company: r.company, organizationId: r.organization_id, call: r.contact_number, tripStatus: r.trip_status,
+        status: b.status, paid: !!b.paidAt, hasSlip: b.hasSlip, slipRefused: b.slipRefused, ended: b.ended, total: b.total, totalUsd: b.totalUsd, refund: b.refund, refundUsd: b.refundUsd, refundedAt: b.refundedAt, madeAt: r.created_at,
+        people: b.people.map(p => ({ seat: p.seat, name: p.name, boarded: !!p.boardedAt })) };
+    });
+  }
+
+  return { ensureSchema, addRoutes, boatAdded, statusOf, tripsBetween, findTickets };
 };

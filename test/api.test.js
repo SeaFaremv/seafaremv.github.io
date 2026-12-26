@@ -1621,9 +1621,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   });
 
   await t.test('admin addresses need the admin session', async () => {
-    const source = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
-    const routes = [...source.matchAll(/^app\.(get|post|put|delete)\('(\/api\/admin\/[^']+)'/gm)].map(m => [m[1].toUpperCase(), m[2].replace(/:\w+/g, 'none')]).filter(r => r[1] !== '/api/admin/login');
-    assert.ok(routes.length > 20);
+    const source = ['server.js', 'admin-api.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+    const routes = [...source.matchAll(/^ *app\.(get|post|put|delete)\('(\/api\/admin\/[^']+)'/gm)].map(m => [m[1].toUpperCase(), m[2].replace(/:\w+/g, 'none')]).filter(r => r[1] !== '/api/admin/login');
+    assert.ok(routes.length > 28);
+    assert.ok(routes.some(r => r[1] === '/api/admin/overview'));
     for(const [method, p] of routes){
       for(const token of [undefined, A.token]) assert.equal((await call(method, p, { token, body: method === 'GET' ? undefined : { username: 'boss', passkey: 'secret1' } })).status, 401, `${method} ${p}`);
     }
@@ -2011,9 +2012,84 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal(last.status, 429);
     assert.equal((await post('/api/signup', {}, undefined, 'calm')).status, 400);
   });
+  await t.test('the super admin sees the whole app', async () => {
+    const day = n => new Date(Date.now() + 5 * 3600000 + n * 86400000).toISOString().slice(0, 10), today = day(0);
+    const F = await signUp({ ownerType: 'speedboat', companyName: 'Whale Express', boatName: 'Whale 1' }), K = await signUp({ companyName: 'Dolphin Supply', boatName: 'Dolphin 1' });
+    const own = async (method, p, body) => { const x = await call(method, `/api/speed/${F.boatId}${p}`, { token: F.token, body }); assert.equal(x.status, 200, `${method} ${p}: ${x.error}`); return x; };
+    await own('PUT', '/seats', { port: { rows: 2, cols: 2 }, star: { rows: 2, cols: 2 }, off: [], passengers: 8 });
+    await own('PUT', '/routes/admin-route', { stops: ['Male', 'Maafushi'], fares: { '0-1': { local: 150, usd: 20 } }, childPct: 50, parcel: 40 });
+    await own('POST', '/trips', { id: 'admin-trip-1', boatId: F.boatId, routeId: 'admin-route', day: today, leaves: '23:59' });
+    const { code } = await own('POST', '/trips/admin-trip-1/bookings', { id: 'admin-book-1', from: 0, to: 1, name: 'Zaina Moosa', mobile: '7655001', method: 'cash', people: [{ name: 'Zaina Moosa', seat: '1', idNo: 'A998877' }] });
+    assert.equal((await call('POST', `/api/staff/${F.boatId}/people`, { token: F.token, body: { id: 'admin-staff-1', name: 'Zubair', mobile: '7655002', job: 'captain', boatId: F.boatId } })).status, 200);
+    assert.equal((await call('PUT', `/api/staff/${F.boatId}/people/admin-staff-1/pay`, { token: F.token, body: { type: 'monthly', basic: 43219 } })).status, 200);
+    const cargoTrip = await get(K.data + 'trips', K.token);
+    assert.equal((await put(K.data + 'trips', [trip({ id: 'admin-cargo', date: today, departureTime: '10:00' })], K.token, cargoTrip.version)).status, 200);
+
+    // Waiting to be allowed, and why its trip can't be found.
+    const before = await get('/api/admin/overview', admin);
+    assert.ok(before.waiting.some(x => x.id === F.organizationId) && !before.waiting.some(x => x.id === K.organizationId));
+    const trips = async d => (await get(`/api/admin/trips${d ? `?day=${d}` : ''}`, admin)).trips;
+    const mine = (await trips()).find(x => x.id === 'admin-trip-1');
+    assert.deepEqual([mine.company, mine.seats, mine.sold, mine.hidden], ['Whale Express', 8, 1, 'Ticket sales are not allowed yet']);
+    assert.deepEqual((await trips(today)).filter(x => x.id === 'admin-cargo').map(x => [x.kind, x.company, x.stops, x.status]), [['cargo', 'Dolphin Supply', ['Male', 'Hulhumale'], 'open']]);
+    assert.equal((await trips(day(1))).some(x => x.id === 'admin-trip-1'), false);
+    assert.equal((await get('/api/admin/trips?day=nonsense', admin)).status, 400);
+
+    // Allowed: the owner is told once, the trip can be found.
+    const told = async () => (await get('/api/notices', F.token)).list.filter(x => /buy your tickets/.test(x.title)).length;
+    const wait = async (n, more = 40) => { while(await told() < n && more--) await new Promise(r => setTimeout(r, 50)); return told(); };
+    const sales = (id, allow) => post(`/api/admin/organizations/${id}/sales`, { allow }, admin);
+    assert.equal((await sales(F.organizationId, true)).status, 200);
+    assert.equal(await wait(1), 1);
+    await sales(F.organizationId, true); await new Promise(r => setTimeout(r, 200));
+    assert.equal(await told(), 1);
+    assert.equal((await sales('org-none', true)).status, 404);
+    assert.equal((await trips()).find(x => x.id === 'admin-trip-1').hidden, '');
+    const after = await get('/api/admin/overview', admin);
+    assert.equal(after.waiting.some(x => x.id === F.organizationId), false);
+    assert.equal(after.trips.hidden, before.trips.hidden - 1);
+
+    // Tickets by code, number and name; people of every kind.
+    for(const find of [code, code.toLowerCase(), '7655001', '765 5001', 'zaina']) assert.deepEqual((await get(`/api/admin/tickets?q=${encodeURIComponent(find)}`, admin)).tickets.map(x => [x.code, x.company, x.paid, x.total]), [[code, 'Whale Express', true, 150]], find);
+    for(const find of ['%', "' OR 1=1 --", 'nobody at all']) assert.deepEqual((await get(`/api/admin/tickets?q=${encodeURIComponent(find)}`, admin)).tickets, [], find);
+    assert.deepEqual((await get('/api/admin/people?q=zubair', admin)).staff.map(x => [x.name, x.company, x.boat]), [['Zubair', 'Whale Express', 'Whale 1']]);
+    assert.deepEqual((await get(`/api/admin/people?q=${F.mobile}`, admin)).owners.map(x => x.company), ['Whale Express']);
+    const { more } = await get(`/api/admin/organizations/${F.organizationId}/more`, admin);
+    assert.deepEqual([more.staff.length, more.routes, more.sold.tickets, more.sold.mvr, more.sold.coming, more.trips.length], [1, 1, 1, 150, 1, 1]);
+    assert.equal((await get('/api/admin/organizations/org-none/more', admin)).status, 404);
+    // No pay, ID numbers, PINs or secrets on any of these.
+    const all = JSON.stringify([more, after, await trips(), await get('/api/admin/people?q=zubair', admin), await get('/api/admin/tickets?q=zaina', admin), await get('/api/admin/organizations', admin)]);
+    assert.doesNotMatch(all, /43219|A998877|scrypt|passkey|totp|"pin/i);
+
+    // Messages: only to those they are for.
+    const heard = async token => (await get('/api/notices', token)).list.some(x => x.title === 'Rough sea');
+    assert.equal((await post('/api/admin/message', { to: 'company', organizationId: F.organizationId, title: 'Rough sea', body: 'Stay in.' }, admin)).sent, 1);
+    for(let i = 0; i < 40 && !(await heard(F.token)); i++) await new Promise(r => setTimeout(r, 50));
+    assert.deepEqual([await heard(F.token), await heard(K.token)], [true, false]);
+    for(const bad of [{ to: 'owners', title: ' ' }, { to: 'constructor', title: 'x' }, { title: 'x' }]) assert.equal((await post('/api/admin/message', bad, admin)).status, 400);
+    assert.equal((await post('/api/admin/message', { to: 'company', organizationId: 'org-none', title: 'x' }, admin)).status, 404);
+
+    // Suspended: shown as such, its numbers are listed as blocked, and all is written down.
+    assert.equal((await post(`/api/admin/organizations/${F.organizationId}/suspend`, { note: 'unpaid' }, admin)).status, 200);
+    assert.equal((await trips()).find(x => x.id === 'admin-trip-1').hidden, 'The company is suspended');
+    const blocked = await get('/api/admin/blocked-numbers', admin);
+    assert.ok(blocked.groups.some(g => g.boatName === 'Whale Express' && g.numbers.some(n => n.mobile === F.mobile)));
+    assert.equal((await call('DELETE', `/api/admin/organizations/${F.organizationId}`, { token: admin })).status, 200);
+    const other = (await post('/api/admin/login', { username: 'boss', passkey: 'secret1' })).token;
+    const { log, devices } = await get('/api/admin/log', admin);
+    assert.ok(devices > 1);
+    assert.deepEqual(log.slice(0, 4).map(x => [x.what, x.about]), [['Signed in', ''], ['Deleted the company', 'Whale Express'], ['Suspended the company', 'Whale Express'], ['Sent a message: Rough sea', '']]);
+    await post('/api/admin/login', { username: 'boss', passkey: 'wrong' });
+    assert.equal((await get('/api/admin/log', admin)).log.length, log.length, 'what was refused is not in it');
+    assert.equal((await post('/api/admin/sign-out-others', {}, admin)).status, 200);
+    assert.deepEqual([(await get('/api/admin/log', other)).status, (await get('/api/admin/log', admin)).devices], [401, 1]);
+  });
   await t.test('new admin credentials end the other admin sessions', async () => {
     const other = (await post('/api/admin/login', { username: 'boss', passkey: 'secret1' })).token;
-    assert.equal((await post('/api/admin/settings/credentials', { newUsername: 'boss2', newPassword: 'secret-two' }, admin)).status, 200);
+    const change = body => post('/api/admin/settings/credentials', { newUsername: 'boss2', newPassword: 'secret-two', ...body }, admin);
+    for(const passkey of [undefined, 'wrong']) assert.equal((await change({ passkey })).status, 400);
+    assert.equal((await get('/api/admin/settings', other)).status, 200, 'nothing changed');
+    assert.equal((await change({ passkey: 'secret1' })).status, 200);
     assert.equal((await get('/api/admin/settings', other)).status, 401);
     assert.equal((await get('/api/admin/settings', admin)).status, 200);
   });

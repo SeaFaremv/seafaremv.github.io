@@ -296,3 +296,28 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .plan-kind button{ flex:1; }
 #plan-form [hidden]{ display:none; }
 #plan-form .dest-chips:empty{ display:none; }
+
+/* The super admin's pages (admin.js) */
+.ad-find{ display:flex;gap:10px;align-items:stretch;margin-bottom:12px; }
+.ad-find input{ flex:1 1 auto;min-width:0;margin:0; }
+.ad-find .btn{ flex:none;width:52px;height:50px;padding:0;margin:0;display:flex;align-items:center;justify-content:center; }
+.ad-find .btn svg{ width:22px;height:22px; }
+.ad-chips{ margin:12px 0 14px;padding-inline:0; }
+.ad-under{ margin-top:10px; }
+#panel .fl-line .party-phone{ font-size:inherit; }
+#panel .fl-card > .fl-pair:last-child,#panel .fl-card > .btn:last-child{ margin-bottom:0; }
+#panel .fl-card > .btn-link:last-child{ margin:4px 0 -8px;padding-inline:0; }
+#panel .fl-card > .fl-hint{ margin-top:0; }
+.ad-head h2{ flex:1 1 auto;min-width:0;overflow-wrap:anywhere; }
+.ad-trip p,.ad-ticket p{ margin:8px 0 0; }
+.ad-warn{ margin:0;color:var(--bad-ink);font-size:calc(14px * var(--en-scale));overflow-wrap:anywhere; }
+.ad-warn + .ad-warn{ margin-top:10px; }
+.ad-secret{ word-break:break-all;-webkit-user-select:all;user-select:all; }
+#panel details > summary{ list-style:none;cursor:pointer; }
+#panel details > summary::-webkit-details-marker{ display:none; }
+#panel details > summary .chev{ transition:transform .2s; }
+#panel details[open] > summary .chev{ transform:rotate(90deg); }
+#panel details > .fl-stats{ margin:12px 0;padding:0;border:0;background:none;box-shadow:none; }
+#panel details .fl-list{ margin-top:12px; }
+.ad-check{ width:24px;height:24px;margin:0;flex:none;accent-color:var(--brand); }
+[data-find][hidden]{ display:none; }

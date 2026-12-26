@@ -42,6 +42,7 @@ const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => sta
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), cargoTrips: cargo, allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
 const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices });
+const admin = require('./admin-api')({ sql, auth, notify, booking, encrypted: !!process.env.APP_DATA_ENCRYPTION_KEY });
 const { PRO_ON } = require('./plans');
 const logins = require('./staff-logins')(sql);
 const staff = require('./staff-api')({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, notices, forgetPhones });
@@ -74,6 +75,7 @@ app.use(compression());
 security.first(app);
 app.use(limit('all', 3000, 1)); // far above what many phones behind one address use
 app.use(security.readBody);
+app.use('/api/admin', (req, res, next) => admin.watch(req, res, next)); // keeps the list of what was done there
 
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
@@ -1243,8 +1245,7 @@ async function ensureAdminSettingsRow(){
   const existing = await getAdminSettingsRow();
   if(existing) return existing;
   await sql`
-    INSERT INTO admin_settings (id, username, password_hash)
-    VALUES ('admin', ${ADMIN_USERNAME || null}, ${ADMIN_PASSWORD ? hashSecret(ADMIN_PASSWORD) : null})
+    INSERT INTO admin_settings (id) VALUES ('admin')
     ON CONFLICT (id) DO NOTHING
   `;
   return await getAdminSettingsRow();
@@ -1321,10 +1322,13 @@ app.get('/api/admin/settings', requireAdmin, async (req, res) => {
 });
 app.post('/api/admin/settings/credentials', requireAdmin, async (req, res) => {
   try{
-    const { newUsername, newPassword } = req.body || {};
+    const { newUsername, newPassword, passkey } = req.body || {};
     if(!newUsername || !String(newUsername).trim()) return res.status(400).json({ ok:false, error:'Username is required.' });
     if(!newPassword || String(newPassword).length < 10) return res.status(400).json({ ok:false, error:'New password must be at least 10 characters.' });
-    await ensureAdminSettingsRow();
+    const row = await ensureAdminSettingsRow(), right = await startAttempt(req, res, 'admin');
+    if(!right) return;
+    if(!(await adminPasswordOk(row.username || ADMIN_USERNAME, passkey))) return res.status(400).json({ ok:false, error:'The password you use now is not right.' });
+    await right();
     await sql`
       UPDATE admin_settings SET username = ${String(newUsername).trim()}, password_hash = ${hashSecret(newPassword)}, updated_at = now()
       WHERE id = 'admin'
@@ -1511,7 +1515,7 @@ app.get('/api/admin/organizations', requireAdmin, async (req, res) => {
 app.get('/api/admin/blocked-numbers', requireAdmin, async (req, res) => {
   try{
     const rows = await sql`
-      SELECT id, mobile, organization_id, boat_id, boat_name, owner_name, source_label, reason, status, created_at, lifted_at
+      SELECT id, mobile, organization_id, boat_id, boat_name, owner_name, source_label, reason, status, created_at
       FROM blocked_numbers
       WHERE status = 'blocked'
       ORDER BY boat_name ASC, created_at DESC
@@ -1900,7 +1904,7 @@ async function collectOrgNumberSources(organizationId){
 // deleted.
 async function collectBoatNumberSources(boatId){
   const boatRows = await sql`
-    SELECT b.name, b.organization_id, o.boat_name AS org_boat_name, o.owner_name
+    SELECT b.name, b.mobile, b.organization_id, o.boat_name AS org_boat_name, o.owner_name
     FROM boats b JOIN organizations o ON o.id = b.organization_id
     WHERE b.id = ${boatId}
   `;
@@ -1908,7 +1912,7 @@ async function collectBoatNumberSources(boatId){
   const boat = boatRows[0];
   const rows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'settings'`;
   const contacts = rows.length ? (rows[0].value && rows[0].value.tripDefaults && rows[0].value.tripDefaults.boatContacts) : '';
-  const numbers = parseNumbers(contacts).map(m => ({ mobile: m, sourceLabel: `Boat Contact (${boat.name})` }));
+  const numbers = parseNumbers(`${boat.mobile || ''} / ${contacts || ''}`).map(m => ({ mobile: m, sourceLabel: `Boat number (${boat.name})` }));
   return { organizationId: boat.organization_id, orgBoatName: boat.org_boat_name, ownerName: boat.owner_name, numbers };
 }
 
@@ -2028,7 +2032,7 @@ async function sendAdminPush(type, message){
   if(!notify.ready()) return;
   try{
     const subs = await sql`SELECT endpoint, subscription FROM admin_push_subscriptions`;
-    const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: 'Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: 'Paid via Swipe', pro_paid_via_redotpay: 'Paid via Crypto (RedotPay)' };
+    const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: 'Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', sales_request: 'Ticket Sales To Allow', boat_deleted: 'Boat Deleted', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: 'Paid via Swipe', pro_paid_via_redotpay: 'Paid via Crypto (RedotPay)' };
     await Promise.all(subs.map(s => notify.push(s.subscription, { title: `seePlan Super Admin \u2014 ${typeLabels[type] || type}`, body: message, url: '/admin/', tag: 'seafare-admin-push' }, () => sql`DELETE FROM admin_push_subscriptions WHERE endpoint = ${s.endpoint}`)));
   }catch(e){ console.error('sendAdminPush failed', e); }
 }
@@ -2170,9 +2174,9 @@ app.post('/api/signup', limit('signup', 40, 60), async (req, res) => {
     for(const join of joined) await join(passkeyHash);
 
     if(priorDeletion.length > 0){
-      await notifyAdmin('resignup_after_deletion', `${b.ownerName} (${b.mobile}) signed up again as "${company}" -- was previously deleted ("${priorDeletion[0].boat_name}", removed ${priorDeletion[0].deleted_at.toISOString().slice(0,10)}).`, { type:'organization', id: orgId });
+      await notifyAdmin('resignup_after_deletion', `${b.ownerName} (${b.mobile}) signed up again as ${company}. The company before, ${priorDeletion[0].boat_name}, was deleted on ${priorDeletion[0].deleted_at.toISOString().slice(0,10)}.`, { type:'organization', id: orgId });
     } else {
-      await notifyAdmin('new_signup', `New signup: ${b.ownerName} created "${company}".`, { type:'organization', id: orgId });
+      await notifyAdmin('new_signup', `${b.ownerName} signed up ${company}.`, { type:'organization', id: orgId });
     }
 
     // Pre-fill this boat's own Payment Details and Trip Defaults contact
@@ -2364,7 +2368,7 @@ app.post('/api/boat-requests', requireOwner, async (req, res) => {
       // Informational only -- nothing for the admin to act on, so this
       // goes through the same notify type as any other new boat, not
       // 'pending_request' (which implies action is needed).
-      await notifyAdmin('new_boat', `${org.boat_name} added a new boat: "${requestedBoatName}" -- granted automatically, no approval needed.`, { type:'organization', id: organizationId });
+      await notifyAdmin('new_boat', `${org.boat_name} added ${requestedBoatName}.`, { type:'organization', id: organizationId });
       return res.json({ ok:true, autoApproved:true, boatId });
     }
 
@@ -2440,7 +2444,7 @@ app.post('/api/boats/first-free', requireOwner, async (req, res) => {
         ON CONFLICT (boat_id, key) DO UPDATE SET value = ${JSON.stringify(initialSettings)}::jsonb, updated_at = now()
       `;
     }
-    await notifyAdmin('new_boat', `New boat created: "${boatName}".`, { type:'organization', id: organizationId });
+    await notifyAdmin('new_boat', `${boatName} was added.`, { type:'organization', id: organizationId });
     res.json({ ok:true, boatId });
   }catch(e){
     console.error(e);
@@ -2478,8 +2482,8 @@ app.delete('/api/boats/:id', requireBoat('owner'), async (req, res) => {
     // full deletion, same table blockBoatNumbers/liftBoatNumbers already
     // manage elsewhere.
     await liftBoatNumbers(id);
-    await sql`DELETE FROM boats WHERE id = ${id}`;
-    await notifyAdmin('boat_deleted', `A boat was deleted by its owner.`, { type:'organization', id: organizationId });
+    const [gone] = await sql`DELETE FROM boats WHERE id = ${id} RETURNING name`;
+    if(gone) await notifyAdmin('boat_deleted', `${gone.name} was deleted by its owner.`, { type:'organization', id: organizationId });
     res.json({ ok:true });
   }catch(e){
     console.error(e);
@@ -2831,7 +2835,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, money, notify]) part.addRoutes(app);
+for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, money, notify, admin]) part.addRoutes(app);
 security.last(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
@@ -2852,7 +2856,7 @@ async function encryptOldSecrets(){
     if(open(o.google_refresh_token)) await sql`UPDATE organizations SET google_refresh_token = ${encryptField(o.google_refresh_token, o.id)} WHERE id = ${o.id} AND google_refresh_token = ${o.google_refresh_token}`;
   }
 }
-createTables().then(auth.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(admin.ensureSchema).then(
   () => app.listen(port, () => { console.log(`Cargo API listening on :${port}`); staffGaps.run(); }),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

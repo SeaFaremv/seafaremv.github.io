@@ -105,6 +105,11 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
       : { title: `You are off ${name(from)}`, body: 'Wait until the management assigns you a job.', url: '/fleet/' }, await whoOf(session));
   });
 
+  // The super admin's answer about selling to the public.
+  const salesAnswer = (organizationId, yes) => tell(() => send([`owner:${organizationId}`], yes
+    ? { title: 'Customers can buy your tickets now', body: 'Your trips are on sale in seePlan.', url: '/fleet/' }
+    : { title: 'Customers can\u2019t buy your tickets in the app', body: 'You can still sell tickets yourself.', url: '/fleet/' }));
+
   /* ---------------- Leave ---------------- */
   const KIND = { annual: 'Annual leave', sick: 'Medical leave', family: 'Family responsibility leave', unpaid: 'Unpaid leave' };
   const days = l => l.from === l.to ? dayWord(l.from) : `${dayWord(l.from)} to ${dayWord(l.to)}`;
@@ -123,6 +128,6 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     }
   });
 
-  return { dayWord, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, crewChanged, assigned, leaveAsked, leaveDecided, cargo };
+  return { dayWord, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
 };
 module.exports.dayWord = dayWord;

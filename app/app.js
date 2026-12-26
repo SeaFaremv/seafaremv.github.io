@@ -561,45 +561,6 @@ function openPreferencesPopup(){
   draw();
 }
 
-// Super Admin console's own hamburger menu -- same anchored-dropdown
-// pattern as openAppMenu() above, just wired to the admin console's own
-// Settings popup and logout logic instead of the main app's.
-function closeAdminMenu(){
-  document.getElementById('admin-menu-overlay')?.remove();
-  clearAnchoredDropdown();
-}
-function openAdminMenu(btn){
-  closeAdminMenu();
-  const overlay = document.createElement('div');
-  overlay.className = 'custom-select-overlay';
-  overlay.id = 'admin-menu-overlay';
-  const menu = document.createElement('div');
-  menu.className = 'custom-select-menu';
-  overlay.appendChild(menu);
-  document.body.appendChild(overlay);
-  positionAppMenu(menu, btn);
-  setAnchoredDropdown(menu, btn, positionAppMenu);
-  overlay.addEventListener('mousedown', (e) => { if(e.target === overlay) closeAdminMenu(); });
-  menu.innerHTML = `
-    <button type="button" class="custom-select-option" data-admin-menu-action="settings"><span>${t('Settings')}</span></button>
-    <button type="button" class="custom-select-option" data-admin-menu-action="logout" style="color:var(--red);"><span>${t('Log out')}</span></button>
-  `;
-  menu.querySelector('[data-admin-menu-action="settings"]').addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    closeAdminMenu();
-    openAdminSettingsPopup();
-  });
-  menu.querySelector('[data-admin-menu-action="logout"]').addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    closeAdminMenu();
-    signOut('admin');
-    state.adminAuthed = false; state.adminUsername=''; state.adminOrgs=null; state.adminRequests=null; state.adminOrgDetailId=null; state.adminBlockedNumbers=null; state.adminPushSubscribed=null;
-    clearAdminSession();
-    stopAdminNotificationPolling();
-    renderAdmin();
-  });
-}
-
 // Handful of top-level elements (page <title>, header logo/brand) sit in
 // the static HTML shell outside any JS template literal, so they can't
 // use ${t(...)} inline -- this keeps them in sync on load and on toggle.
@@ -1455,17 +1416,6 @@ let state = {
   adminAuthed: false,
   adminUsername: '',
   adminError: '',
-  adminTab: 'organizations',
-  adminSearchQuery: '',
-  adminOrgs: null,
-  adminRequests: null,
-  adminProRequests: null,
-  adminProPayments: null,
-  adminBlockedNumbers: null,
-  adminBusyId: null,
-  adminRevealedTotp: null,
-  adminOrgDetailId: null,
-  adminHighlightRequestId: null,
   adminPushSubscribed: null,
   adminBoatProInfo: {},
   orgScreen: 'login', // 'signup' | 'login' | 'dashboard'
@@ -1888,6 +1838,7 @@ function updateHeaderLine(){
   const el = document.getElementById('clock');
   if(!el) return;
   const signedIn = state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role);
+  if(state.entryMode === 'admin' && state.adminAuthed){ el.textContent = 'Super Admin'; return; }
   if(!signedIn && !(state.entryMode === 'customer' && state.role)){ el.textContent = 'by viyafaari.app'; return; }
   // The owner is signed in for the whole company. With several boats, a page
   // about one of them names it.
@@ -3980,13 +3931,7 @@ function openProExpiryWarningPopup(daysLeft){
 // proRequestScreenshot (the actual transfer-slip image bytes/base64) --
 // not just flip the pending flag. The screenshot is only ever needed for
 // the review that just happened; once granted there's no reason to keep
-// a payment slip image sitting in the database indefinitely. Frontend
-// already reflects this by nulling out its own cached copies
-// (state.adminOrgs/state.adminProRequests) right after this call
-// resolves -- see wireAdminOrgProButtons() and the Grant button handlers
-// in the Pro Requests tab / openAdminProRequestPopup() -- but the actual
-// deletion has to happen here, server-side, since that's where the row
-// lives.
+// a payment slip image sitting in the database indefinitely.
 async function adminApproveProForOrganization(orgId){
   const data = await adminFetch(`/api/admin/organizations/${orgId}/pro/grant`, { method: 'POST' });
   if(!data.ok) throw new Error(data.error || `Failed to grant Pro for organization ${orgId}`);
@@ -6279,6 +6224,7 @@ function render(){
 
 /* ---------------- Redesign: shared bits ---------------- */
 const UI_ICONS = {
+  home:'<path d="M4 11l8-7 8 7v8a1.500 1.500 0 01-1.500 1.500h-13A1.500 1.500 0 014 19z"/><path d="M9.500 20.500V14h5v6.500"/>',
   fleet:'<path d="M12 3v12"/><path d="M12 4.500l6 8h-6"/><path d="M3.500 16h17l-2.500 4.500h-12z"/>',
   trip:'<path d="M3 17l1.5-6h15L21 17"/><path d="M5 17v2a1 1 0 001 1h12a1 1 0 001-1v-2"/><path d="M12 3v8"/><path d="M8 6l4-3 4 3"/>',
   cargo:'<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
@@ -7321,7 +7267,7 @@ function renderAdmin(){
     applyTheme();
   }
   if(!state.adminAuthed){ renderAdminLogin(); return; }
-  renderAdminDashboard();
+  drawAdmin(); // fleet/admin.js
 }
 function renderAdminLogin(){
   const area = document.getElementById('gate-area');
@@ -7381,43 +7327,6 @@ async function adminFetch(path, opts){
   return await res.json().catch(() => ({}));
 }
 
-async function loadAdminOrgs(){
-  try{
-    const data = await adminFetch('/api/admin/organizations');
-    state.adminOrgs = data.organizations || [];
-  }catch(e){ state.adminOrgs = state.adminOrgs || []; }
-}
-async function loadAdminRequests(){
-  try{
-    const data = await adminFetch('/api/admin/boat-requests');
-    state.adminRequests = data.requests || [];
-  }catch(e){ state.adminRequests = state.adminRequests || []; }
-}
-async function loadAdminProRequests(){
-  try{
-    const data = await adminFetch('/api/admin/pro-requests');
-    state.adminProRequests = data.requests || [];
-  }catch(e){ state.adminProRequests = state.adminProRequests || []; }
-}
-async function loadAdminProPayments(){
-  try{
-    const data = await adminFetch('/api/admin/pro-payments');
-    state.adminProPayments = data.payments || [];
-  }catch(e){ state.adminProPayments = state.adminProPayments || []; }
-}
-async function loadAdminBlockedNumbers(){
-  try{
-    const data = await adminFetch('/api/admin/blocked-numbers');
-    state.adminBlockedNumbers = data.groups || [];
-  }catch(e){ state.adminBlockedNumbers = state.adminBlockedNumbers || []; }
-}
-async function loadAdminNotifications(){
-  try{
-    const data = await adminFetch('/api/admin/notifications');
-    state.adminNotifications = data.notifications || [];
-  }catch(e){ state.adminNotifications = state.adminNotifications || []; }
-}
-
 /* ---------------- Admin notification polling + banner ----------------
    There's no push-notification backend here -- no service worker, no
    Web Push subscriptions, nothing that could wake a fully closed browser
@@ -7471,58 +7380,7 @@ async function pollAdminNotificationsOnce(){
     newOnes.forEach(n => showAdminNotificationBanner(n));
   }
   updateAdminTabTitleBadge(unread.length);
-  if(document.getElementById('admin-body') && state.adminTab === 'notifications' && !state.adminOrgDetailId){
-    renderAdminDashboard();
-  }
-}
-// Jumps straight to whatever a notification is about, instead of just
-// marking it read. 'organization' notifications (new signups, re-signups,
-// new boats, Pro requests, Swipe payments) open that org's existing detail
-// popup -- suspend/delete/Pro controls, all in one place. 'boat_request'
-// notifications switch to the Boat Requests tab and highlight the specific
-// pending request so it's obvious which one to act on, without having to
-// scan the whole list. Older notifications from before this existed have no
-// reference_type/reference_id -- those just fall back to staying on the
-// Notifications tab, same as today.
-function navigateToNotification(n){
-  // A pro_request notification is specifically "an owner attached a
-  // transfer slip, come review it" -- landing on the generic org popup
-  // (see openAdminOrgPopup/renderAdminOrgProBlock, which only shows the
-  // Pro status pill and Grant/Revoke buttons, never the screenshot) would
-  // mean re-finding the request in the Pro Requests tab just to actually
-  // see the slip. Opening it straight into openAdminProRequestPopup()
-  // instead shows exactly what needs reviewing -- who requested it, from
-  // which boat, and the attached screenshot -- with Grant right there.
-  if(n.type === 'pro_request' && n.reference_id){
-    state.adminTab = 'proRequests';
-    renderAdminDashboard();
-    (async () => {
-      if(state.adminProRequests === null) await loadAdminProRequests();
-      if(!document.getElementById('admin-body')) return; // tab changed again before this resolved
-      openAdminProRequestPopup(n.reference_id);
-    })();
-    return;
-  }
-  if(n.reference_type === 'organization' && n.reference_id){
-    state.adminTab = 'organizations';
-    state.adminOrgDetailId = n.reference_id;
-    renderAdminDashboard();
-    (async () => {
-      if(state.adminOrgs === null) await loadAdminOrgs();
-      if(!document.getElementById('admin-body')) return; // tab changed again before this resolved
-      openAdminOrgPopup(n.reference_id);
-    })();
-    return;
-  }
-  if(n.reference_type === 'boat_request' && n.reference_id){
-    state.adminTab = 'requests';
-    state.adminHighlightRequestId = n.reference_id;
-    state.adminRequests = null; // reload so a since-reviewed request shows its current status
-    renderAdminDashboard();
-    return;
-  }
-  state.adminTab = 'notifications';
-  renderAdminDashboard();
+  adminNews();
 }
 function updateAdminTabTitleBadge(unreadCount){
   if(_adminBaseTitle == null) _adminBaseTitle = document.title.replace(/^\(\d+\)\s*/, '');
@@ -7538,14 +7396,13 @@ function createAdminBannerStack(){
   return stack;
 }
 function showAdminNotificationBanner(n){
-  const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', sales_request: 'Ticket Sales To Allow', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
-  const title = typeLabels[n.type] || n.type || 'New notification';
+  const title = adminNoteTitle(n);
   if(typeof Notification !== 'undefined' && Notification.permission === 'granted'){
     try{
       const native = new Notification('seePlan Super Admin \u2014 ' + title, { body: n.message || '', tag: 'seafare-admin-' + n.id });
       native.onclick = () => {
         window.focus();
-        navigateToNotification(n);
+        openAdminNote(n);
         native.close();
       };
     }catch(e){ /* some browsers reject construction outside a user gesture in certain contexts */ }
@@ -7562,7 +7419,7 @@ function showAdminNotificationBanner(n){
   `;
   el.addEventListener('click', (e) => {
     if(e.target.closest('[data-admin-banner-dismiss]')){ el.remove(); return; }
-    navigateToNotification(n);
+    openAdminNote(n);
     el.remove();
   });
   stack.appendChild(el);
@@ -7731,14 +7588,15 @@ function themedConfirm(message){
   });
 }
 
-function confirmAdminAction(label, onConfirm, withNote, withAmount){
+function confirmAdminAction(label, onConfirm, withNote, withAmount, more){
   const overlay = document.createElement('div');
   overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2400;display:flex;align-items:center;justify-content:center;padding:20px;';
   overlay.innerHTML = `
-    <div class="panel admin-popup-panel" style="max-width:360px;width:100%;">
-      <h3 style="margin-bottom:6px;">Confirm: ${escapeHtml(label)}</h3>
+    <div class="panel admin-popup-panel" role="dialog" aria-modal="true" style="max-width:360px;width:100%;max-height:100%;overflow-y:auto;margin:0;">
+      <h3 style="margin-bottom:6px;">${escapeHtml(label)}</h3>
+      ${more ? `<div class="note" style="margin-bottom:12px;">${escapeHtml(more)}</div>` : ''}
       ${withNote ? `
-        <label>${t("Reason (shown to the organization)")}</label>
+        <label>${t("Reason (shown to the owner)")}</label>
         <textarea id="admin-confirm-note" rows="2" placeholder="${t("e.g. Overdue payment for additional boat")}">${escapeHtml(DEFAULT_SUSPEND_NOTE)}</textarea>
       ` : ''}
       ${withAmount ? `
@@ -7746,7 +7604,7 @@ function confirmAdminAction(label, onConfirm, withNote, withAmount){
         <input type="number" id="admin-confirm-amount" placeholder="${t("e.g. 500")}" min="0" step="0.01">
         <p class="sub" style="margin-top:-8px;">${t("Shown to the owner along with a Pay to Continue option if they try to sign up again with any of their numbers.")}</p>
       ` : ''}
-      <p class="sub" style="margin-bottom:12px;">${t("Re-enter your Super Admin password to continue.")}</p>
+      <p class="sub" style="margin-bottom:12px;">${t("Write your Super Admin password to go on.")}</p>
       <input type="password" id="admin-confirm-password" placeholder="${t("Password")}">
       <div class="pin-error" id="admin-confirm-error"></div>
       <div style="display:flex;gap:8px;margin-top:8px;">
@@ -7783,768 +7641,12 @@ function confirmAdminAction(label, onConfirm, withNote, withAmount){
       await onConfirm(note, amount);
       close();
     }catch(e){
-      errorEl.textContent = 'Something went wrong. Try again.';
+      errorEl.textContent = e.status && e.status < 500 ? e.message : 'Something went wrong. Try again.';
       btn.disabled = false; btn.textContent = t('Confirm');
     }
   };
   document.getElementById('admin-confirm-go').addEventListener('click', go);
   input.addEventListener('keydown', e => { if(e.key === 'Enter') go(); });
-}
-
-// Pro status block shown once per organization (not repeated per boat --
-// Pro is org-wide now) inside the org detail popup below.
-function renderAdminOrgProBlock(orgId){
-  const org = (state.adminOrgs || []).find(o => o.id === orgId);
-  if(!org) return `<div class="tag-meta" style="color:var(--red);">Could not check Pro status.</div>`;
-  const active = org.is_pro && (!org.pro_expires_at || new Date(org.pro_expires_at).getTime() > Date.now());
-  const lapsed = org.is_pro && !active;
-  const statusPill = active
-    ? `<span class="status-pill status-delivered">Pro until ${escapeHtml(fmtDMY((org.pro_expires_at||'').slice(0,10)))}</span>`
-    : `<span class="status-pill status-pending">Free</span>`;
-  return `
-    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-      ${statusPill}
-      ${lapsed ? `<span class="tag-meta" style="color:var(--red);">(expired)</span>` : ''}
-    </div>
-    <div style="display:flex;gap:6px;width:100%;margin-top:6px;">
-      <button class="btn btn-primary" style="padding:7px 10px;font-size:calc(12px * var(--en-scale));" data-admin-approve-pro="${escapeHtml(orgId)}">${active ? 'Renew Pro (+30 days)' : 'Grant Pro (30 days)'}</button>
-      ${active ? `<button class="btn btn-ghost" style="padding:7px 10px;font-size:calc(12px * var(--en-scale));" data-admin-revoke-pro="${escapeHtml(orgId)}">Revoke Pro</button>` : ''}
-    </div>
-  `;
-}
-function wireAdminOrgProButtons(){
-  document.querySelectorAll('[data-admin-approve-pro]').forEach(btn => {
-    if(btn._proWired) return; btn._proWired = true;
-    btn.addEventListener('click', () => {
-      const orgId = btn.dataset.adminApprovePro;
-      confirmAdminAction('Grant/renew Pro for this organization (30 days) \u2014 shared by every boat, owner, manager, and staff under it, and this also clears any pending transfer-slip request', async () => {
-        await adminApproveProForOrganization(orgId);
-        state.adminOrgs = null; state.adminProRequests = null;
-        await loadAdminOrgs();
-        openAdminOrgPopup(orgId);
-      });
-    });
-  });
-  document.querySelectorAll('[data-admin-revoke-pro]').forEach(btn => {
-    if(btn._proWired) return; btn._proWired = true;
-    btn.addEventListener('click', () => {
-      const orgId = btn.dataset.adminRevokePro;
-      confirmAdminAction('Revoke Pro for this organization \u2014 every boat under it loses Pro access', async () => {
-        await adminRevokeProForOrganization(orgId);
-        state.adminOrgs = null;
-        await loadAdminOrgs();
-        openAdminOrgPopup(orgId);
-      });
-    });
-  });
-}
-
-// Organization detail popup -- same themed overlay+panel pattern as every
-// other popup in the app (invoice, delivery confirmation, etc.), reached
-// by tapping an organization in the Owners & Boats list. Replaces the old
-// in-place "detail view" that swapped the list out underneath itself.
-function openAdminOrgPopup(orgId){
-  closeAdminOrgPopup();
-  lockBodyScroll();
-  const o = (state.adminOrgs || []).find(x => x.id === orgId);
-  if(!o) return;
-  const overlay = document.createElement('div');
-  overlay.id = 'admin-org-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
-  overlay.innerHTML = `
-    <div class="panel admin-popup-panel" id="admin-org-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:460px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
-        <div>
-          <h3 style="margin-bottom:4px;">${escapeHtml(o.owner_name)}</h3>
-          <p class="sub" style="margin-bottom:2px;">${o.mobile ? telLink(o.mobile) : ''}</p>
-        </div>
-        <button type="button" class="btn btn-ghost" id="admin-org-popup-close-btn" style="padding:8px 14px;">\u2715</button>
-      </div>
-      <span class="status-pill ${o.status==='suspended'?'status-in_transit':'status-delivered'}">${escapeHtml(o.status)}</span>
-      ${o.status==='suspended' && o.suspension_note ? `<div class="note" style="border-color:var(--red);color:var(--red);margin-top:10px;">Reason: ${escapeHtml(o.suspension_note)}</div>` : ''}
-      ${o.status==='suspended' && suspensionDeleteWarning(o.suspended_at) ? `<div class="note" style="border-color:var(--red);color:var(--red);margin-top:10px;font-weight:500;">${escapeHtml(suspensionDeleteWarning(o.suspended_at))}</div>` : ''}
-      ${o.priorDeletion ? `<div class="note" style="border-color:var(--amber);color:#8a5a00;margin-top:10px;"><strong>Previously deleted:</strong> "${escapeHtml(o.priorDeletion.boat_name||'')}" was removed on ${escapeHtml(String(o.priorDeletion.deleted_at).slice(0,10))} (${o.priorDeletion.reason === 'auto_deleted_inactive_suspension' ? 'auto-deleted after 15 days suspended' : 'deleted by admin'}). This owner has since signed up again with the same mobile number.</div>` : ''}
-      <div class="tag-meta" style="margin-top:10px;">${o.contact_number ? telLink(o.contact_number) : ''} ${o.gmail ? '\u00b7 '+escapeHtml(o.gmail) : ''}</div>
-
-      ${o.sells && o.sells !== 'no' ? `<div style="margin-top:12px;">
-        <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Speedboat tickets for the public</div>
-        <div class="view-field"><span class="vf-value">${{ waiting:'Waiting for you', yes:'Allowed', refused:'Not allowed' }[o.sells]}</span>
-          ${o.sells !== 'yes' ? '<button class="vf-show" data-admin-sales="yes">Allow</button>' : ''}${o.sells !== 'refused' ? '<button class="vf-show" data-admin-sales="no">Don\u2019t allow</button>' : ''}</div>
-      </div>` : ''}
-      ${PRO_ON ? `<div style="margin-top:12px;">
-        <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Pro Subscription</div>
-        <div id="admin-org-popup-pro">${renderAdminOrgProBlock(o.id)}</div>
-      </div>` : ''}
-
-      <div style="margin-top:12px;">
-        <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Authenticator Secret</div>
-        <div class="view-field">
-          <span class="vf-value" style="font-family:'Figtree',sans-serif;word-break:break-all;">${state.adminRevealedTotp === o.id ? escapeHtml(state.adminTotpSecret || 'Not set') : '\u2022'.repeat(20)}</span>
-          <button class="vf-show" data-admin-toggle-totp="${escapeHtml(o.id)}">${state.adminRevealedTotp === o.id ? 'Hide' : 'Show'}</button>
-        </div>
-      </div>
-
-      <div style="margin-top:12px;">
-        <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Boats (${(o.boats||[]).length})</div>
-        ${(o.boats||[]).map(b => `
-          <div class="item-result-row" style="margin-bottom:6px;flex-wrap:wrap;">
-            <span>${escapeHtml(b.name)}${b.is_primary ? ' (primary)' : ''}</span>
-            <span class="rprice">${escapeHtml(b.status)}</span>
-            ${b.contact_number ? `<div class="tag-meta" style="width:100%;">${telLink(b.contact_number)}</div>` : ''}
-            ${b.status==='suspended' && b.suspension_note ? `<div class="note" style="border-color:var(--red);color:var(--red);width:100%;margin:6px 0 0;">Reason: ${escapeHtml(b.suspension_note)}</div>` : ''}
-            <div style="display:flex;gap:6px;width:100%;margin-top:6px;">
-              <button class="btn btn-ghost" style="padding:7px 10px;font-size:calc(12px * var(--en-scale));" data-boat-toggle-suspend="${escapeHtml(b.id)}" data-suspended="${b.status==='suspended'}">${b.status==='suspended' ? 'Unsuspend' : 'Suspend'}</button>
-              <button class="btn btn-danger" style="padding:7px 10px;font-size:calc(12px * var(--en-scale));" data-boat-delete="${escapeHtml(b.id)}">${t("Delete")}</button>
-            </div>
-          </div>
-        `).join('') || '<div class="empty">No boats yet.</div>'}
-      </div>
-
-      <div style="display:flex;gap:8px;margin-top:14px;">
-        <button class="btn btn-ghost" data-org-toggle-suspend="${escapeHtml(o.id)}" data-suspended="${o.status==='suspended'}">${o.status==='suspended' ? 'Unsuspend Organization' : 'Suspend Organization'}</button>
-        <button class="btn btn-danger" data-org-delete="${escapeHtml(o.id)}">${t("Delete Organization")}</button>
-      </div>
-    </div>
-  `;
-  overlay.addEventListener('click', (e) => { if(e.target === overlay) closeAdminOrgPopup(); });
-  document.body.appendChild(overlay);
-  document.getElementById('admin-org-popup-close-btn').addEventListener('click', closeAdminOrgPopup);
-  wireAdminOrgProButtons();
-
-  overlay.querySelectorAll('[data-admin-sales]').forEach(btn => btn.addEventListener('click', async () => {
-    btn.disabled = true;
-    try{
-      await adminFetch(`/api/admin/organizations/${o.id}/sales`, { method:'POST', body: { allow: btn.dataset.adminSales === 'yes' } });
-      state.adminOrgs = null;
-      await loadAdminOrgs();
-      openAdminOrgPopup(o.id);
-    }catch(e){ console.error('sales change failed', e); btn.disabled = false; alert('Something went wrong. Try again.'); }
-  }));
-  document.getElementById('admin-org-popup-panel').querySelectorAll('[data-admin-toggle-totp]').forEach(btn => btn.addEventListener('click', async () => {
-    const id = btn.dataset.adminToggleTotp, hide = state.adminRevealedTotp === id;
-    btn.disabled = true;
-    try{ state.adminTotpSecret = hide ? null : (await adminFetch(`/api/admin/organizations/${encodeURIComponent(id)}/authenticator`)).secret; }
-    catch(e){ btn.disabled = false; alert(t('Could not load this. Try again.')); return; }
-    state.adminRevealedTotp = hide ? null : id;
-    openAdminOrgPopup(orgId);
-  }));
-  document.getElementById('admin-org-popup-panel').querySelectorAll('[data-org-toggle-suspend]').forEach(btn => btn.addEventListener('click', () => {
-    const id = btn.dataset.orgToggleSuspend;
-    const isSuspended = btn.dataset.suspended === 'true';
-    confirmAdminAction(isSuspended ? 'Unsuspend organization' : 'Suspend organization', async (note, amount) => {
-      await adminFetch(`/api/admin/organizations/${id}/${isSuspended ? 'unsuspend' : 'suspend'}`, { method:'POST', body: isSuspended ? { note } : { note, dueAmount: amount } });
-      state.adminOrgs = null; state.adminBlockedNumbers = null;
-      await loadAdminOrgs();
-      openAdminOrgPopup(id);
-    }, !isSuspended, !isSuspended);
-  }));
-  document.getElementById('admin-org-popup-panel').querySelectorAll('[data-org-delete]').forEach(btn => btn.addEventListener('click', () => {
-    const id = btn.dataset.orgDelete;
-    confirmAdminAction('Permanently delete organization (cannot be undone)', async () => {
-      await adminFetch(`/api/admin/organizations/${id}`, { method:'DELETE' });
-      state.adminOrgs = null; state.adminBlockedNumbers = null;
-      closeAdminOrgPopup();
-      renderAdminDashboard();
-    });
-  }));
-  document.getElementById('admin-org-popup-panel').querySelectorAll('[data-boat-toggle-suspend]').forEach(btn => btn.addEventListener('click', () => {
-    const id = btn.dataset.boatToggleSuspend;
-    const isSuspended = btn.dataset.suspended === 'true';
-    confirmAdminAction(isSuspended ? 'Unsuspend boat' : 'Suspend boat', async (note) => {
-      await adminFetch(`/api/admin/boats/${id}/${isSuspended ? 'unsuspend' : 'suspend'}`, { method:'POST', body:{ note } });
-      state.adminOrgs = null; state.adminBlockedNumbers = null;
-      await loadAdminOrgs();
-      openAdminOrgPopup(orgId);
-    }, !isSuspended);
-  }));
-  document.getElementById('admin-org-popup-panel').querySelectorAll('[data-boat-delete]').forEach(btn => btn.addEventListener('click', () => {
-    const id = btn.dataset.boatDelete;
-    confirmAdminAction('Permanently delete boat (cannot be undone)', async () => {
-      await adminFetch(`/api/admin/boats/${id}`, { method:'DELETE' });
-      state.adminOrgs = null; state.adminBlockedNumbers = null;
-      await loadAdminOrgs();
-      openAdminOrgPopup(orgId);
-    });
-  }));
-}
-function closeAdminOrgPopup(){
-  const overlay = document.getElementById('admin-org-popup-overlay');
-  if(overlay) unlockBodyScroll();
-  overlay?.remove();
-}
-
-// Focused single-request popup -- reached from tapping a pro_request
-// notification (see navigateToNotification) so opening the notification
-// lands directly on the thing that actually needs reviewing (who
-// requested it, from which boat, and the attached transfer-slip
-// screenshot) instead of the generic org detail popup, which never shows
-// the screenshot at all. Same data (state.adminProRequests) and same
-// Grant action as the Pro Requests tab list -- this is just that one
-// request's row shown on its own, so it reads as "here's the thing you
-// tapped" rather than a list to search through.
-function openAdminProRequestPopup(orgId){
-  closeAdminProRequestPopup();
-  const r = (state.adminProRequests || []).find(x => x.organizationId === orgId);
-  if(!r){
-    // Already granted/cleared (e.g. approved from another tab/device
-    // since the notification fired) -- nothing left to review, so just
-    // fall back to the org popup so the tap still lands somewhere useful.
-    (async () => {
-      if(state.adminOrgs === null) await loadAdminOrgs();
-      openAdminOrgPopup(orgId);
-    })();
-    return;
-  }
-  lockBodyScroll();
-  const overlay = document.createElement('div');
-  overlay.id = 'admin-pro-request-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
-  overlay.innerHTML = `
-    <div class="plan-card pro" id="admin-pro-request-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:420px;margin:0;animation:invoice-pop-in 0.18s ease-out;position:relative;">
-      <button type="button" class="btn btn-ghost" id="admin-pro-request-popup-close-btn" style="position:absolute;top:14px;right:14px;padding:6px 11px;">\u2715</button>
-      <div class="plan-tier-icon pro" style="margin-bottom:14px;">
-        <svg viewBox="0 0 24 24" fill="none" stroke="var(--amber)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS.crown}</svg>
-      </div>
-      <h3 style="margin-bottom:4px;">${escapeHtml(r.ownerName)} \u2014 ${escapeHtml(r.orgBoatName)}</h3>
-      <p class="sub" style="margin-bottom:10px;">Requested from boat: ${escapeHtml(r.boatName)}${r.requestedAt ? ` \u00b7 ${fmtDate(r.requestedAt)}` : ''}</p>
-      ${r.screenshot ? `<img src="${escapeHtml(r.screenshot)}" style="max-width:100%;border-radius:8px;border:1px solid var(--line);margin-bottom:14px;">` : `<p class="sub" style="margin-bottom:14px;">No transfer slip attached.</p>`}
-      <button class="btn btn-primary" style="width:100%;" id="admin-pro-request-popup-grant-btn" ${state.adminBusyId===r.organizationId?'disabled':''}>Grant Pro (30 days)</button>
-    </div>
-  `;
-  overlay.addEventListener('click', (e) => { if(e.target === overlay) closeAdminProRequestPopup(); });
-  document.body.appendChild(overlay);
-  document.getElementById('admin-pro-request-popup-close-btn').addEventListener('click', closeAdminProRequestPopup);
-  document.getElementById('admin-pro-request-popup-grant-btn').addEventListener('click', () => {
-    confirmAdminAction('Grant Pro for this organization (30 days) \u2014 shared by every boat, owner, manager, and staff under it, and this clears the request', async () => {
-      state.adminBusyId = orgId;
-      try{ await adminApproveProForOrganization(orgId); }
-      finally{ state.adminBusyId = null; }
-      state.adminOrgs = null; state.adminProRequests = null;
-      closeAdminProRequestPopup();
-      renderAdminDashboard();
-    });
-  });
-}
-function closeAdminProRequestPopup(){
-  const overlay = document.getElementById('admin-pro-request-popup-overlay');
-  if(overlay) unlockBodyScroll();
-  overlay?.remove();
-}
-
-// Blocked Users tab -- popup listing every individually-blocked number for
-// one signup name (organization's boat_name + owner_name), including
-// which boat each one came from. Unsuspending an org/boat, or paying off
-// a due balance, removes its numbers from this list entirely -- so every
-// row shown here is currently, actively blocked. Deleted-account entries
-// (no org left to unsuspend) can only come off via the manual Unblock
-// button below.
-const BLOCKED_REASON_LABELS = {
-  suspended: 'Suspended',
-  deleted_by_admin: 'Deleted by admin',
-  auto_deleted_inactive_suspension: 'Auto-deleted (15 days suspended)',
-};
-function openBlockedGroupPopup(boatName, ownerName){
-  closeBlockedGroupPopup();
-  lockBodyScroll();
-  const g = (state.adminBlockedNumbers || []).find(x => x.boatName === boatName && x.ownerName === ownerName);
-  if(!g) return;
-  const overlay = document.createElement('div');
-  overlay.id = 'admin-blocked-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
-  overlay.innerHTML = `
-    <div class="panel admin-popup-panel" id="admin-blocked-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:460px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
-        <div>
-          <h3 style="margin-bottom:4px;">${escapeHtml(g.boatName)}</h3>
-          <p class="sub" style="margin-bottom:2px;">${escapeHtml(g.ownerName)}</p>
-        </div>
-        <button type="button" class="btn btn-ghost" id="admin-blocked-popup-close-btn" style="padding:8px 14px;">\u2715</button>
-      </div>
-      <span class="status-pill ${g.orgStatus==='suspended'?'status-in_transit':(g.orgStatus==='deleted'?'status-pending':'status-delivered')}">${escapeHtml(g.orgStatus || 'deleted')}</span>
-      ${g.orgStatus==='suspended' ? `<div class="note" style="margin-top:10px;">${t('Outstanding balance')}: <strong>${escapeHtml(g.dueCurrency||'MVR')} ${escapeHtml(String(g.dueAmount||0))}</strong> ${t('-- the owner sees this and a Pay to Continue option if they try to sign up with any of these numbers. Unsuspending the account (from Owners & Boats) clears its numbers from this list automatically.')}</div>` : ''}
-      ${g.orgStatus==='deleted' ? `<div class="note" style="margin-top:10px;">${t('This account no longer exists -- these numbers stay blocked from future signups until you unblock them below.')}</div>` : ''}
-      <div style="margin-top:12px;">
-        <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">${t('Numbers')} (${(g.numbers||[]).length})</div>
-        ${(g.numbers||[]).map(n => `
-          <div class="item-result-row" style="flex-wrap:wrap;margin-bottom:6px;">
-            <span>${escapeHtml(n.mobile)}</span>
-            <span class="rprice">${t('Blocked')}</span>
-            <div class="tag-meta" style="width:100%;">${escapeHtml(n.source_label)} \u00b7 ${escapeHtml(BLOCKED_REASON_LABELS[n.reason] || n.reason)} \u00b7 ${fmtDate(n.created_at)}</div>
-            <button type="button" class="btn btn-ghost" style="width:100%;margin-top:6px;padding:6px 10px;font-size:calc(12px * var(--en-scale));" data-unblock-id="${escapeHtml(n.id)}">${t('Unblock this number')}</button>
-          </div>
-        `).join('') || `<div class="empty">${t('No numbers on record.')}</div>`}
-      </div>
-    </div>
-  `;
-  overlay.addEventListener('click', (e) => { if(e.target === overlay) closeBlockedGroupPopup(); });
-  document.body.appendChild(overlay);
-  document.getElementById('admin-blocked-popup-close-btn').addEventListener('click', closeBlockedGroupPopup);
-  document.getElementById('admin-blocked-popup-panel').querySelectorAll('[data-unblock-id]').forEach(btn => btn.addEventListener('click', () => {
-    const id = btn.dataset.unblockId;
-    confirmAdminAction('Unblock this number', async () => {
-      await adminFetch(`/api/admin/blocked-numbers/${id}/unblock`, { method:'POST' });
-      state.adminBlockedNumbers = null;
-      await loadAdminBlockedNumbers();
-      if((state.adminBlockedNumbers || []).some(x => x.boatName === boatName && x.ownerName === ownerName)){
-        openBlockedGroupPopup(boatName, ownerName);
-      } else {
-        closeBlockedGroupPopup();
-        renderAdminDashboard();
-      }
-    });
-  }));
-}
-function closeBlockedGroupPopup(){
-  const overlay = document.getElementById('admin-blocked-popup-overlay');
-  if(overlay) unlockBodyScroll();
-  overlay?.remove();
-}
-
-// Super Admin Settings popup -- login credentials, the bank account shown
-// to owners in the Pro upgrade payment popup, and which notification types
-// should reach the admin (now actually enforced server-side by
-// notifyAdmin, not just stored).
-const ADMIN_NOTIFY_TOGGLES = [
-  { key: 'notifyNewSignups', label: 'New signups (and re-signups after deletion)' },
-  { key: 'notifyBoatRequests', label: 'Additional-boat requests' },
-  { key: 'notifyNewBoats', label: 'New boats created' },
-  { key: 'notifyProRequests', label: 'Pro upgrade requests (bank transfer)' },
-  { key: 'notifyProPayments', label: 'Pro paid via Crypto/Swipe' },
-];
-function openAdminSettingsPopup(){
-  closeAdminSettingsPopup();
-  lockBodyScroll();
-  const overlay = document.createElement('div');
-  overlay.id = 'admin-settings-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2300;display:flex;align-items:center;justify-content:center;padding:20px;';
-  overlay.innerHTML = `
-    <div class="panel admin-popup-panel" id="admin-settings-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:460px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:8px;">
-        <h3 style="margin-bottom:2px;">Super Admin Settings</h3>
-        <button type="button" class="btn btn-ghost" id="admin-settings-popup-close-btn" style="padding:8px 14px;">\u2715</button>
-      </div>
-      <div id="admin-settings-popup-body"><div class="note">Loading\u2026</div></div>
-    </div>
-  `;
-  overlay.addEventListener('click', (e) => { if(e.target === overlay) closeAdminSettingsPopup(); });
-  document.body.appendChild(overlay);
-  document.getElementById('admin-settings-popup-close-btn').addEventListener('click', closeAdminSettingsPopup);
-  renderAdminSettingsPopupBody();
-}
-function closeAdminSettingsPopup(){
-  const overlay = document.getElementById('admin-settings-popup-overlay');
-  if(overlay) unlockBodyScroll();
-  overlay?.remove();
-}
-async function renderAdminSettingsPopupBody(){
-  const body = document.getElementById('admin-settings-popup-body');
-  if(!body) return;
-  let settings;
-  try{
-    const data = await adminFetch('/api/admin/settings');
-    if(!data.ok) throw new Error(data.error || 'Could not load settings.');
-    settings = data.settings;
-  }catch(e){
-    console.error('load admin settings failed', e);
-    body.innerHTML = `<div class="note" style="border-color:var(--red);color:var(--ink-soft);">Could not load settings. Try again.</div>`;
-    return;
-  }
-  if(!document.getElementById('admin-settings-popup-body')) return; // popup closed while loading
-
-  body.innerHTML = `
-    <div class="tag-label" style="margin-bottom:6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Login Credentials</div>
-    <label style="margin-top:2px;">Username</label>
-    <input type="text" id="as-username" value="${escapeHtml(settings.username || '')}">
-    <label style="margin-top:6px;">New Password</label>
-    <input type="password" id="as-password" placeholder="At least 6 characters">
-    <p class="tag-meta" style="margin-top:4px;">Leave blank if you only want to change the username \u2014 but changing either one still requires typing a new password here (this is what the server checks against).</p>
-    <button class="btn btn-primary" id="as-credentials-save-btn" style="width:100%;margin-top:8px;">Save Credentials</button>
-    <div id="as-credentials-status" class="tag-meta" style="margin-top:6px;"></div>
-
-    <div class="tag-label" style="margin:16px 0 6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Bank Accounts${PRO_ON ? ' (shown to owners in the Pro payment popup)' : ''}</div>
-    <label>BML Account Name</label>
-    <input type="text" id="as-bank-name" value="${escapeHtml(settings.bankAccountName || '')}">
-    <label style="margin-top:6px;">BML Account Number</label>
-    <input type="text" id="as-bank-number" value="${escapeHtml(settings.bankAccountNumber || '')}">
-    <label style="margin-top:10px;">MIB Account Name</label>
-    <input type="text" id="as-mib-name" value="${escapeHtml(settings.mibAccountName || '')}">
-    <label style="margin-top:6px;">MIB Account Number</label>
-    <input type="text" id="as-mib-number" value="${escapeHtml(settings.mibAccountNumber || '')}">
-    <button class="btn btn-primary" id="as-bank-save-btn" style="width:100%;margin-top:8px;">Save Bank Accounts</button>
-    <div id="as-bank-status" class="tag-meta" style="margin-top:6px;"></div>
-
-    <div class="tag-label" style="margin:16px 0 6px;font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;">Notify Me About</div>
-    ${ADMIN_NOTIFY_TOGGLES.map(t => `
-      <label ${!PRO_ON && /Pro/.test(t.key) ? 'hidden ' : ''}style="display:${!PRO_ON && /Pro/.test(t.key) ? 'none' : 'flex'};align-items:center;gap:8px;font-weight:400;margin-bottom:8px;">
-        <input type="checkbox" id="as-notify-${t.key}" ${settings[t.key] ? 'checked' : ''} style="width:auto;">
-        ${escapeHtml(t.label)}
-      </label>
-    `).join('')}
-    <button class="btn btn-primary" id="as-notify-save-btn" style="width:100%;margin-top:4px;">Save Notification Preferences</button>
-    <div id="as-notify-status" class="tag-meta" style="margin-top:6px;"></div>
-  `;
-
-  document.getElementById('as-credentials-save-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('as-credentials-status');
-    const newUsername = document.getElementById('as-username').value.trim();
-    const newPassword = document.getElementById('as-password').value;
-    if(!newUsername){ statusEl.textContent = 'Username is required.'; return; }
-    if(!newPassword || newPassword.length < 6){ statusEl.textContent = 'Type a new password (at least 6 characters) to save changes.'; return; }
-    statusEl.textContent = 'Saving\u2026';
-    try{
-      const data = await adminFetch('/api/admin/settings/credentials', { method:'POST', body:{ newUsername, newPassword } });
-      if(!data.ok) throw new Error(data.error || 'Could not save.');
-      state.adminUsername = newUsername;
-      statusEl.textContent = 'Saved.';
-      document.getElementById('as-password').value = '';
-    }catch(e){
-      console.error(e);
-      statusEl.textContent = 'Could not save. Try again.';
-    }
-  });
-
-  document.getElementById('as-bank-save-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('as-bank-status');
-    const bankAccountName = document.getElementById('as-bank-name').value.trim();
-    const bankAccountNumber = document.getElementById('as-bank-number').value.trim();
-    const mibAccountName = document.getElementById('as-mib-name').value.trim();
-    const mibAccountNumber = document.getElementById('as-mib-number').value.trim();
-    statusEl.textContent = 'Saving\u2026';
-    try{
-      const data = await adminFetch('/api/admin/settings/bank', { method:'POST', body:{ bankAccountName, bankAccountNumber, mibAccountName, mibAccountNumber } });
-      if(!data.ok) throw new Error(data.error || 'Could not save.');
-      statusEl.textContent = 'Saved.';
-    }catch(e){
-      console.error(e);
-      statusEl.textContent = 'Could not save. Try again.';
-    }
-  });
-
-  document.getElementById('as-notify-save-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('as-notify-status');
-    const body = {};
-    ADMIN_NOTIFY_TOGGLES.forEach(t => { body[t.key] = document.getElementById(`as-notify-${t.key}`).checked; });
-    statusEl.textContent = 'Saving\u2026';
-    try{
-      const data = await adminFetch('/api/admin/settings/notifications', { method:'POST', body });
-      if(!data.ok) throw new Error(data.error || 'Could not save.');
-      statusEl.textContent = 'Saved.';
-    }catch(e){
-      console.error(e);
-      statusEl.textContent = 'Could not save. Try again.';
-    }
-  });
-}
-
-function renderAdminDashboard(){
-  const area = document.getElementById('gate-area');
-  if(state.adminNotifications === null || state.adminNotifications === undefined){
-    state.adminNotifications = [];
-    loadAdminNotifications().then(() => { if(document.getElementById('admin-body')) renderAdminDashboard(); });
-  }
-  area.innerHTML = `
-    <div style="max-width:720px;margin:0 auto;padding:20px 16px 60px;">
-      <div class="panel">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
-          <h2 style="margin:0;">Super Admin</h2>
-          <div style="display:flex;gap:8px;">
-            <button type="button" id="admin-menu-btn" title="Menu" style="background:none;border:none;width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;outline:none;padding:0;">
-              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="var(--navy-deep)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="7" x2="20" y2="7"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="17" x2="20" y2="17"/></svg>
-            </button>
-          </div>
-        </div>
-        <div class="sub-tabs">
-          <button class="${state.adminTab==='organizations'?'active':''}" data-admintab="organizations">${t("Owners & Boats")}</button>
-          <button class="${state.adminTab==='requests'?'active':''}" data-admintab="requests">${t("Boat Requests")}</button>
-          <button class="${state.adminTab==='blocked'?'active':''}" data-admintab="blocked">${t("Blocked Users")}</button>
-          ${PRO_ON ? `<button class="${state.adminTab==='proRequests'?'active':''}" data-admintab="proRequests">Pro Requests${(state.adminProRequests||[]).length ? ` (${(state.adminProRequests||[]).length})` : ''}</button>
-          <button class="${state.adminTab==='proPayments'?'active':''}" data-admintab="proPayments">Paid via Crypto/Swipe${(state.adminProPayments||[]).length ? ` (${(state.adminProPayments||[]).length})` : ''}</button>` : ''}
-          <button class="${state.adminTab==='notifications'?'active':''}" data-admintab="notifications">Notifications${(state.adminNotifications||[]).filter(n=>!n.read).length ? ` (${(state.adminNotifications||[]).filter(n=>!n.read).length})` : ''}</button>
-        </div>
-        ${state.adminTab !== 'notifications' ? `
-        <div style="margin-top:10px;">
-          <input type="text" id="admin-search-input" placeholder="${escapeHtml(ADMIN_SEARCH_PLACEHOLDERS[state.adminTab] || 'Search\u2026')}" value="${escapeHtml(state.adminSearchQuery || '')}" style="width:100%;">
-        </div>
-        ` : ''}
-        <div id="admin-body" style="margin-top:16px;">Loading\u2026</div>
-      </div>
-    </div>
-  `;
-  document.getElementById('admin-menu-btn').addEventListener('click', (e) => {
-    openAdminMenu(e.currentTarget);
-  });
-  area.querySelectorAll('[data-admintab]').forEach(b => b.addEventListener('click', () => {
-    state.adminTab = b.dataset.admintab;
-    state.adminOrgDetailId = null;
-    state.adminSearchQuery = '';
-    renderAdminDashboard();
-  }));
-  document.getElementById('admin-search-input')?.addEventListener('input', (e) => {
-    state.adminSearchQuery = e.target.value;
-    renderAdminTabBody();
-  });
-
-  renderAdminTabBody();
-}
-
-// Simple case-insensitive "does this text contain the query" filter shared
-// by every admin tab's search box below.
-function adminMatchesSearch(query, ...fields){
-  const q = (query || '').trim().toLowerCase();
-  if(!q) return true;
-  return fields.some(f => String(f || '').toLowerCase().includes(q));
-}
-const ADMIN_SEARCH_PLACEHOLDERS = {
-  organizations: 'Search by company, owner, or mobile\u2026',
-  requests: 'Search by boat name or owner\u2026',
-  blocked: 'Search by name or mobile number\u2026',
-  proRequests: 'Search by boat name or owner\u2026',
-  proPayments: 'Search by boat name or owner\u2026',
-};
-
-function renderAdminTabBody(){
-  const body = document.getElementById('admin-body');
-  if(!body) return;
-
-  if(state.adminTab === 'organizations'){
-    (async () => {
-      if(state.adminOrgs === null) await loadAdminOrgs();
-      if(!document.getElementById('admin-body')) return; // tab changed while loading
-      const orgs = (state.adminOrgs || []).filter(o => adminMatchesSearch(
-        state.adminSearchQuery, o.boat_name, o.owner_name, o.mobile, o.contact_number,
-        ...(o.boats||[]).map(b => `${b.name} ${b.contact_number||''}`)
-      ));
-
-      // Compact list -- tap an organization to open its details in a
-      // popup (contact info, authenticator secret, Pro status, boats,
-      // suspend/delete), rather than swapping this list out in place.
-      // Split into Pro / Free sections so the admin can see at a glance
-      // which organizations are actually paying, rather than scanning a
-      // single mixed list for the Pro badge on each card.
-      const isCurrentlyPro = (o) => o.is_pro && (!o.pro_expires_at || new Date(o.pro_expires_at).getTime() > Date.now());
-      const orgCardHtml = (o) => `
-        <button type="button" class="settings-block" data-open-org="${escapeHtml(o.id)}" style="display:block;width:100%;text-align:left;cursor:pointer;">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-            <div>
-              <h3 style="margin-bottom:4px;">${escapeHtml(o.boat_name)} \u2192</h3>
-              <p class="sub" style="margin-bottom:8px;">${escapeHtml([o.owner_name, o.mobile].filter(Boolean).join(', '))}</p>
-            </div>
-            <span class="status-pill ${o.status==='suspended'?'status-in_transit':'status-delivered'}">${escapeHtml(o.status)}</span>
-          </div>
-          ${o.priorDeletion ? `<div class="status-pill" style="background:var(--amber);color:#3a2600;margin-bottom:8px;display:inline-block;">\u26a0 Previously deleted \u2014 tap for details</div>` : ''}
-          ${PRO_ON && isCurrentlyPro(o) ? `<div class="status-pill status-delivered" style="margin-bottom:8px;display:inline-block;">Pro until ${escapeHtml(fmtDMY((o.pro_expires_at||'').slice(0,10)))}</div>` : ''}
-          <div class="tag-label" style="font-size:calc(11.5px * var(--en-scale));color:var(--ink-soft);font-weight:500;margin-bottom:4px;">Boats (${(o.boats||[]).length})</div>
-          ${(o.boats||[]).length ? (o.boats||[]).map(b => `<div class="tag-meta" style="margin-bottom:2px;">\u2022 ${escapeHtml(b.name)}${b.is_primary?' (primary)':''} \u2014 ${escapeHtml(b.status)}</div>`).join('') : '<div class="tag-meta">${t("No boats yet.")}</div>'}
-        </button>
-      `;
-      const sectionHtml = (label, list) => list.length ? `
-        <div class="tag-label" style="font-size:calc(12px * var(--en-scale));color:var(--ink-soft);font-weight:500;margin:14px 0 6px;">${escapeHtml(label)} (${list.length})</div>
-        ${list.map(orgCardHtml).join('')}
-      ` : '';
-
-      if(orgs.length === 0){
-        body.innerHTML = `<div class="empty">${t("No organizations yet. This phase only manages data — owner self-signup comes in a later phase.")}</div>`;
-      } else {
-        const proOrgs = orgs.filter(isCurrentlyPro);
-        const freeOrgs = orgs.filter(o => !isCurrentlyPro(o));
-        body.innerHTML = PRO_ON ? sectionHtml('Pro', proOrgs) + sectionHtml('Free', freeOrgs) : orgs.map(orgCardHtml).join('');
-      }
-
-      body.querySelectorAll('[data-open-org]').forEach(btn => btn.addEventListener('click', () => {
-        openAdminOrgPopup(btn.dataset.openOrg);
-      }));
-    })();
-  } else if(state.adminTab === 'proRequests'){
-    (async () => {
-      if(state.adminProRequests === null) await loadAdminProRequests();
-      if(!document.getElementById('admin-body')) return;
-      const reqs = (state.adminProRequests || []).filter(r => adminMatchesSearch(state.adminSearchQuery, r.ownerName, r.orgBoatName, r.boatName));
-      body.innerHTML = reqs.length === 0 ? `<div class="empty">No pending Pro requests.</div>` : reqs.map(r => `
-        <div class="settings-block">
-          <h3 style="margin-bottom:4px;">${escapeHtml(r.ownerName)} \u2014 ${escapeHtml(r.orgBoatName)}</h3>
-          <p class="sub" style="margin-bottom:8px;">Requested from boat: ${escapeHtml(r.boatName)}${r.requestedAt ? ` \u00b7 ${fmtDate(r.requestedAt)}` : ''}</p>
-          ${r.screenshot ? `<img src="${escapeHtml(r.screenshot)}" style="max-width:100%;border-radius:8px;border:1px solid var(--line);margin-bottom:10px;">` : `<p class="sub" style="margin-bottom:10px;">No transfer slip attached.</p>`}
-          <button class="btn btn-primary" style="width:100%;" data-pro-req-grant="${escapeHtml(r.organizationId)}" ${state.adminBusyId===r.organizationId?'disabled':''}>Grant Pro (30 days)</button>
-        </div>
-      `).join('');
-      body.querySelectorAll('[data-pro-req-grant]').forEach(btn => btn.addEventListener('click', async () => {
-        const orgId = btn.dataset.proReqGrant;
-        confirmAdminAction('Grant Pro for this organization (30 days) \u2014 shared by every boat, owner, manager, and staff under it, and this clears the request', async () => {
-          state.adminBusyId = orgId; renderAdminDashboard();
-          try{ await adminApproveProForOrganization(orgId); }
-          catch(e){ console.error(e); }
-          state.adminBusyId = null; state.adminOrgs = null; state.adminProRequests = null;
-          renderAdminDashboard();
-        });
-      }));
-    })();
-  } else if(state.adminTab === 'proPayments'){
-    (async () => {
-      if(state.adminProPayments === null) await loadAdminProPayments();
-      if(!document.getElementById('admin-body')) return;
-      const pays = (state.adminProPayments || []).filter(p => adminMatchesSearch(state.adminSearchQuery, p.owner_name, p.org_boat_name, p.boat_name));
-      body.innerHTML = pays.length === 0 ? `<div class="empty">No card/Swipe payments yet.</div>` : pays.map(p => `
-        <button type="button" class="settings-block" data-pro-payment-org="${escapeHtml(p.organization_id)}" style="display:block;width:100%;text-align:left;cursor:pointer;">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-            <div>
-              <h3 style="margin-bottom:4px;">${escapeHtml(p.owner_name)} \u2014 ${escapeHtml(p.org_boat_name)}</h3>
-              <p class="sub" style="margin-bottom:2px;">Paid from boat: ${escapeHtml(p.boat_name)}</p>
-              <p class="tag-meta">${p.completed_at ? fmtDate(p.completed_at) : ''}${p.provider === 'redotpay' ? ' \u2014 via Crypto (RedotPay)' : ' \u2014 via Swipe'}</p>
-            </div>
-            <span class="status-pill status-delivered">${escapeHtml(p.currency)} ${escapeHtml(String(p.amount))}</span>
-          </div>
-        </button>
-      `).join('');
-      body.querySelectorAll('[data-pro-payment-org]').forEach(btn => btn.addEventListener('click', async () => {
-        const orgId = btn.dataset.proPaymentOrg;
-        if(state.adminOrgs === null) await loadAdminOrgs();
-        openAdminOrgPopup(orgId);
-      }));
-    })();
-  } else if(state.adminTab === 'blocked'){
-    (async () => {
-      if(state.adminBlockedNumbers === null) await loadAdminBlockedNumbers();
-      if(!document.getElementById('admin-body')) return;
-      const groups = (state.adminBlockedNumbers || []).filter(g => adminMatchesSearch(
-        state.adminSearchQuery, g.boatName, g.ownerName, ...(g.numbers||[]).map(n => n.mobile)
-      ));
-      body.innerHTML = `<p class="sub" style="margin-bottom:10px;">${t("Every number tied to a suspended or deleted account, grouped by the name they signed up with. Tap one to see all of its boats' numbers.")}</p>` + (groups.length === 0 ? `<div class="empty">${t("No blocked users yet.")}</div>` : groups.map(g => {
-        const activeCount = (g.numbers||[]).filter(n => n.status === 'blocked').length;
-        return `
-        <button type="button" class="settings-block" data-blocked-boat="${escapeHtml(g.boatName)}" data-blocked-owner="${escapeHtml(g.ownerName)}" style="display:block;width:100%;text-align:left;cursor:pointer;">
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-            <div>
-              <h3 style="margin-bottom:4px;">${escapeHtml(g.boatName)} \u2192</h3>
-              <p class="sub" style="margin-bottom:4px;">${escapeHtml(g.ownerName)}</p>
-            </div>
-            <span class="status-pill ${g.orgStatus==='suspended'?'status-in_transit':(g.orgStatus==='deleted'?'status-pending':'status-delivered')}">${escapeHtml(g.orgStatus || 'deleted')}</span>
-          </div>
-          <div class="tag-meta">${activeCount} ${t("number(s) currently blocked")}${g.dueAmount ? ` \u00b7 ${t("Due")}: ${escapeHtml(g.dueCurrency||'MVR')} ${escapeHtml(String(g.dueAmount))}` : ''}</div>
-        </button>
-      `; }).join(''));
-      body.querySelectorAll('[data-blocked-boat]').forEach(btn => btn.addEventListener('click', () => {
-        openBlockedGroupPopup(btn.dataset.blockedBoat, btn.dataset.blockedOwner);
-      }));
-    })();
-  } else if(state.adminTab === 'requests'){
-    (async () => {
-      if(state.adminRequests === null) await loadAdminRequests();
-      if(!document.getElementById('admin-body')) return;
-      const reqs = (state.adminRequests || []).filter(r => adminMatchesSearch(state.adminSearchQuery, r.requested_boat_name, r.owner_name, r.org_boat_name));
-      // A notification tap can land here wanting one specific request
-      // called out (see navigateToNotification) -- give that card's
-      // wrapper a data-hook and a highlight ring so it's obvious which one
-      // to look at, instead of dropping the admin into an unmarked list.
-      const highlightId = state.adminHighlightRequestId || null;
-      body.innerHTML = reqs.length === 0 ? `<div class="empty">${t("No boat requests yet.")}</div>` : reqs.map(r => `
-        <div class="settings-block" data-request-card="${escapeHtml(r.id)}" ${r.id === highlightId ? 'style="border-color:var(--teal);box-shadow:0 0 0 2px var(--teal);"' : ''}>
-          <div style="display:flex;justify-content:space-between;align-items:flex-start;">
-            <div>
-              <h3 style="margin-bottom:4px;">${escapeHtml(r.requested_boat_name)}</h3>
-              <p class="sub" style="margin-bottom:8px;">For ${escapeHtml(r.owner_name)} (${escapeHtml(r.org_boat_name)}) \u00b7 ${fmtDate(r.created_at)}</p>
-            </div>
-            <span class="status-pill ${r.status==='approved'?'status-delivered':r.status==='rejected'?'status-in_transit':''}">${escapeHtml(r.status)}</span>
-          </div>
-          ${r.payment_screenshot ? `<img src="${escapeHtml(r.payment_screenshot)}" style="max-width:100%;border-radius:8px;border:1px solid var(--line);margin-bottom:10px;">` : `<p class="sub" style="margin-bottom:10px;">${t("No payment screenshot attached.")}</p>`}
-          ${r.status === 'pending' ? `
-            <div style="display:flex;gap:8px;">
-              <button class="btn btn-primary" data-approve="${escapeHtml(r.id)}" ${state.adminBusyId===r.id?'disabled':''}>${t("Approve")}</button>
-              <button class="btn btn-danger" data-reject="${escapeHtml(r.id)}" ${state.adminBusyId===r.id?'disabled':''}>${t("Reject")}</button>
-            </div>
-          ` : r.admin_note ? `<p class="sub">Note: ${escapeHtml(r.admin_note)}</p>` : ''}
-        </div>
-      `).join('');
-      if(highlightId){
-        // One-shot -- clears itself so the ring doesn't linger through
-        // later re-renders of this tab (approve/reject, tab revisits, etc).
-        state.adminHighlightRequestId = null;
-        document.querySelector(`[data-request-card="${highlightId}"]`)?.scrollIntoView({ behavior:'smooth', block:'center' });
-      }
-      body.querySelectorAll('[data-approve]').forEach(b => b.addEventListener('click', async () => {
-        const id = b.dataset.approve;
-        const reqRow = (state.adminRequests||[]).find(r => r.id === id);
-        if(reqRow && reqRow.payment_screenshot){
-          const proceed = await themedConfirm('Approving will download the payment screenshot to this device, then permanently delete it from the database. Continue?');
-          if(!proceed) return;
-        }
-        state.adminBusyId = id; renderAdminDashboard();
-        try{
-          const data = await adminFetch(`/api/admin/boat-requests/${id}/approve`, { method:'POST' });
-          if(data && data.paymentScreenshot){
-            downloadDataUrl(data.paymentScreenshot, `payment-slip-${(data.requestedBoatName||'boat').replace(/[^a-z0-9]+/gi,'-')}.jpg`);
-          }
-        }
-        catch(e){ console.error(e); }
-        state.adminBusyId = null; state.adminRequests = null; state.adminOrgs = null;
-        renderAdminDashboard();
-      }));
-      body.querySelectorAll('[data-reject]').forEach(b => b.addEventListener('click', async () => {
-        const note = prompt('Reason for rejecting (optional):') || '';
-        state.adminBusyId = b.dataset.reject; renderAdminDashboard();
-        try{ await adminFetch(`/api/admin/boat-requests/${b.dataset.reject}/reject`, { method:'POST', body:{ note } }); }
-        catch(e){ console.error(e); }
-        state.adminBusyId = null; state.adminRequests = null;
-        renderAdminDashboard();
-      }));
-    })();
-  } else if(state.adminTab === 'notifications'){
-    (async () => {
-      if(state.adminNotifications === null || state.adminNotifications === undefined) await loadAdminNotifications();
-      if(state.adminPushSubscribed === null || state.adminPushSubscribed === undefined) state.adminPushSubscribed = await checkAdminPushSubscribed();
-      if(!document.getElementById('admin-body')) return;
-      const notes = state.adminNotifications || [];
-      const unreadCount = notes.filter(n => !n.read).length;
-      const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: '\u26a0 Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', sales_request: 'Ticket Sales To Allow', pro_paid_via_swipe: '\u2705 Paid via Swipe', pro_paid_via_redotpay: '\u2705 Paid via Crypto (RedotPay)' };
-      body.innerHTML = `
-        <button type="button" class="btn btn-ghost" id="admin-enable-push-btn" style="width:100%;margin-bottom:12px;">${state.adminPushSubscribed ? t('\u2713 Push Notifications Enabled \u2014 tap to disable') : t('\ud83d\udd14 Enable Push Notifications on This Device')}</button>
-        ${unreadCount ? `<button type="button" class="btn btn-ghost" id="admin-notif-mark-all-btn" style="width:100%;margin-bottom:12px;">Mark all ${unreadCount} as read</button>` : ''}
-        ${notes.length === 0 ? `<div class="empty">${t("No notifications yet.")}</div>` : notes.map(n => `
-          <button type="button" class="settings-block" data-notif-id="${escapeHtml(n.id)}" style="display:block;width:100%;text-align:left;cursor:pointer;${n.read ? 'opacity:0.6;' : 'border-color:var(--teal);'}">
-            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
-              <span class="tag-label" style="font-size:calc(11.5px * var(--en-scale));color:${n.type==='resignup_after_deletion' ? 'var(--red)' : 'var(--ink-soft)'};font-weight:500;">${escapeHtml(typeLabels[n.type] || n.type)}</span>
-              ${!n.read ? `<span class="status-pill" style="background:var(--teal);color:#fff;">New</span>` : ''}
-            </div>
-            <p class="sub" style="margin-top:4px;margin-bottom:2px;">${escapeHtml(n.message)}</p>
-            <div class="tag-meta">${escapeHtml(String(n.created_at).slice(0,16).replace('T',' '))}</div>
-          </button>
-        `).join('')}
-      `;
-      document.getElementById('admin-enable-push-btn').addEventListener('click', async () => {
-        const btn = document.getElementById('admin-enable-push-btn');
-        btn.disabled = true;
-        if(state.adminPushSubscribed){
-          btn.textContent = t('Disabling\u2026');
-          const ok = await unsubscribeAdminFromPush();
-          state.adminPushSubscribed = ok ? false : state.adminPushSubscribed;
-        } else {
-          btn.textContent = t('Enabling\u2026');
-          const ok = await subscribeAdminToPush();
-          state.adminPushSubscribed = ok ? true : state.adminPushSubscribed;
-        }
-        btn.disabled = false;
-        btn.textContent = state.adminPushSubscribed ? t('\u2713 Push Notifications Enabled \u2014 tap to disable') : t('\ud83d\udd14 Enable Push Notifications on This Device');
-      });
-      document.getElementById('admin-notif-mark-all-btn')?.addEventListener('click', async () => {
-        state.adminNotifications.forEach(n => n.read = true);
-        renderAdminDashboard();
-        try{ await adminFetch('/api/admin/notifications/read-all', { method:'POST' }); }catch(e){ console.error(e); }
-      });
-      body.querySelectorAll('[data-notif-id]').forEach(btn => btn.addEventListener('click', async () => {
-        const n = state.adminNotifications.find(x => x.id === btn.dataset.notifId);
-        if(!n) return;
-        // Tapping a notification always takes you to what it's about, read
-        // or not -- marking it read shouldn't be the only thing tapping
-        // does, and it was previously a dead end once a notification had
-        // already been read.
-        const wasUnread = !n.read;
-        n.read = true;
-        navigateToNotification(n);
-        if(wasUnread){
-          try{ await adminFetch(`/api/admin/notifications/${btn.dataset.notifId}/read`, { method:'POST' }); }catch(e){ console.error(e); }
-        }
-      }));
-    })();
-  }
 }
 
 /* ---------------- Owner signup / org login (Phase 2) ---------------- */
@@ -10063,7 +9165,7 @@ function positionAnchoredDropdown(menu, field){
 // new one" calls elsewhere don't unbalance the shared lock count.
 // positionFn defaults to positionAnchoredDropdown (the plain "match the
 // field's own width" layout used by <select>/date/time pickers) but
-// callers with their own sizing -- openAppMenu/openAdminMenu's fixed-260px
+// callers with their own sizing -- openAppMenu's fixed-260px
 // hamburger menu, which is wider than the button it hangs off -- pass
 // their own (positionAppMenu) so repositionAnchoredDropdown() below
 // re-runs the SAME formula the menu was opened with, not the generic one.
