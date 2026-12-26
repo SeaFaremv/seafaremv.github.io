@@ -32,6 +32,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS hold_hours INTEGER NOT NULL DEFAULT 2`;
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS board_mins INTEGER NOT NULL DEFAULT 30`;
     await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS seats JSONB`;
+    // Where the boat lies at each island: [{ stop, place }].
+    await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS places JSONB`;
     await sql`ALTER TABLE boat_requests ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'cargo'`;
     await sql`
       CREATE TABLE IF NOT EXISTS speed_routes (
@@ -182,11 +184,11 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
 
   /* ---------------- Reading ---------------- */
   const orgOf = s => s.target.boat_org, isOwner = s => s.role === 'owner';
-  const boatsFor = (s, boatId) => sql`SELECT id, name, seats, fleet FROM boats WHERE organization_id = ${orgOf(s)} AND kind = 'speedboat' AND (${isOwner(s)}::boolean OR id = ${boatId}) ORDER BY created_at`;
+  const boatsFor = (s, boatId) => sql`SELECT id, name, seats, places, fleet FROM boats WHERE organization_id = ${orgOf(s)} AND kind = 'speedboat' AND (${isOwner(s)}::boolean OR id = ${boatId}) ORDER BY created_at`;
   // A trip with everything needed to sell on it.
   async function tripRow(id){
     return (await sql`
-      SELECT t.*, b.name AS boat_name, b.seats, b.fleet, b.status AS boat_status, b.is_primary, o.sells, o.hold_hours, o.board_mins, o.status AS org_status, o.contact_number,
+      SELECT t.*, b.name AS boat_name, b.seats, b.places, b.fleet, b.status AS boat_status, b.is_primary, o.sells, o.hold_hours, o.board_mins, o.status AS org_status, o.contact_number,
              (${!PRO_ON}::boolean OR o.is_pro AND (o.pro_expires_at IS NULL OR o.pro_expires_at > now())) AS is_pro,
              EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
       FROM speed_trips t JOIN boats b ON b.id = t.boat_id JOIN organizations o ON o.id = t.organization_id WHERE t.id = ${id}`)[0];
@@ -196,6 +198,16 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   // A trip that has tickets keeps the seats it was sold with.
   const layoutOf = t => t.sold && t.layout ? t.layout : t.seats;
   const stepOf = t => ({ status: t.status, step: t.step, day: t.day, leaves: t.leaves, stops: t.run.stops });
+  // What the customers of this trip are told: where the boat leaves from at each
+  // stop, its tracking link, where to pay and the number to call.
+  const placeAt = (places, stop) => ((places || []).find(p => rules.sameStop(p.stop, stop)) || {}).place || '';
+  // A link that is safe to open, or nothing.
+  const webLink = v => { try{ const url = new URL(/^[a-z][a-z\d+.-]*:/i.test(v) ? v : `https://${v}`); return /^https?:$/.test(url.protocol) && url.hostname.includes('.') && /[a-z]/i.test(url.hostname) ? url.href : ''; }catch(e){ return ''; } };
+  async function payTo(t){
+    const [s = {}] = await sql`SELECT value->'bankAccountName' AS a, value->'bankAccountNumber' AS n, value->'bankAccountNumberUsd' AS u, value->'tripDefaults'->>'boatContacts' AS c, value->'tripDefaults'->>'trackingLink' AS l FROM app_data WHERE boat_id = ${t.boat_id} AND key = 'settings'`;
+    const bank = v => typeof v === 'string' && v ? decryptField(v, t.boat_id) : '';
+    return { places: t.run.stops.map(x => placeAt(t.places, x)), tracking: webLink(String(s.l || '').trim()), contact: s.c || t.contact_number || '', bank: { name: bank(s.a), number: bank(s.n), usd: bank(s.u) } };
+  }
   const showTrip = t => ({ id: t.id, boatId: t.boat_id, boatName: t.boat_name, routeId: t.route_id, scheduleId: t.schedule_id, day: t.day, leaves: t.leaves, status: t.status, step: t.step, ...t.run });
   async function takenSeats(tripId, from, to){
     return new Set((await sql`SELECT DISTINCT seat FROM speed_seats WHERE trip_id = ${tripId} AND leg >= ${from} AND leg < ${to}`).map(r => r.seat));
@@ -315,7 +327,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const set = await switches.all();
       res.json({
         ok:true, today: now, day: show, can, canSell: can.sell, counterOpen: set.boatTickets, customersOpen: set.customerTickets, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins,
-        boats: boats.map(b => ({ id: b.id, name: b.name, layout: b.seats, seats: rules.seatList(b.seats).length, passengers: (b.fleet && b.fleet.passengers) || 0 })),
+        boats: boats.map(b => ({ id: b.id, name: b.name, places: b.places || [], layout: b.seats, seats: rules.seatList(b.seats).length, passengers: (b.fleet && b.fleet.passengers) || 0 })),
         routes: routes.map(r => ({ id: r.id, ...r.data })),
         schedules: schedules.map(x => ({ id: x.id, boatId: x.boat_id, routeId: x.route_id, back: x.back, days: x.days, leaves: x.leaves, from: x.from_day, to: x.to_day })),
         trips: (await withNumbers(trips)).map((x, i) => ({ ...x, otherCrew: crewChanged(trips[i]) })),
@@ -332,6 +344,18 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(error) return no(res, 400, error);
       await sql`UPDATE boats SET seats = ${JSON.stringify(data)}::jsonb, fleet = COALESCE(fleet, '{}'::jsonb) || jsonb_build_object('passengers', ${passengers}::int) WHERE id = ${req.boatId}`;
       res.json({ ok:true, seats: rules.seatList(data).length });
+    }));
+    app.put(`${base}/places`, requireBoat(...LEADS), answer(async (req, res) => {
+      const given = req.body && req.body.places, words = v => typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+      if(!Array.isArray(given) || given.length > 60) return no(res, 400, 'Something went wrong. Try again.');
+      const places = given.map(p => ({ stop: words(p && p.stop), place: words(p && p.place) })).filter(p => p.stop);
+      if(places.some(p => p.stop.length > 80 || p.place.length > 120)) return no(res, 400, 'That is too long.');
+      const [boat] = await sql`SELECT places FROM boats WHERE id = ${req.boatId} AND kind = 'speedboat'`;
+      if(!boat) return no(res, 400, 'Only for a speedboat.');
+      // The islands that are not named keep what they have; an empty place is taken off.
+      const all = [...(boat.places || []).filter(p => !places.some(x => rules.sameStop(x.stop, p.stop))), ...places.filter(p => p.place)];
+      await sql`UPDATE boats SET places = ${JSON.stringify(all)}::jsonb WHERE id = ${req.boatId}`;
+      res.json({ ok:true });
     }));
     app.put(`${base}/sales`, requireBoat('owner'), answer(async (req, res) => {
       const { holdHours = null, boardMins = null } = req.body || {};
@@ -432,8 +456,10 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         withNumbers([t]),
       ]);
       // Who sails it, while it still can be changed: only for the owner and managers.
+      const to = can.sell || can.board ? await payTo(t) : {}; // for what a customer gets
+      if(!can.sell) delete to.bank;
       const people = isLead(req.session) && ['open', 'sea'].includes(t.status) ? aboard : undefined;
-      res.json({ ok:true, can, canSell: can.sell, counterOpen: (await switches.all()).boatTickets, people, trip: { ...trips[0], boards: rules.boards(stepOf(t), t.board_mins), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
+      res.json({ ok:true, can, canSell: can.sell, counterOpen: (await switches.all()).boatTickets, people, ...to, trip: { ...trips[0], boards: rules.boards(stepOf(t), t.board_mins), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
         bookings: can.sell || can.board ? await bookingsWhere(rows, t.organization_id) : [], taken: seats.map(x => ({ seat: x.seat, leg: x.leg, bookingId: x.booking_id })), parcels: can.cargo ? parcels.map(showParcel) : [], crew: aboard.filter(p => CREW.includes(p.job) && !p.away.length).map(p => ({ name: p.name, job: p.job })) });
     }));
     // Who sails this one trip.
@@ -723,10 +749,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const t = await tripRow((row || parcel).trip_id), trip = { ...showTrip(t), boards: rules.boards(stepOf(t), t.board_mins), registration: undefined, fares: undefined };
       if(parcel) return res.json({ ok:true, trip, parcel: { code: parcel.code, status: parcel.status, sender: parcel.data.sender, receiver: parcel.data.receiver, what: parcel.data.what, from: parcel.data.from, to: parcel.data.to } });
       const b = showBooking(row, await sql`SELECT * FROM speed_passengers WHERE booking_id = ${row.id} ORDER BY length(seat), seat`, null);
-      const set = (await sql`SELECT value->'bankAccountName' AS a, value->'bankAccountNumber' AS n, value->'bankAccountNumberUsd' AS u, value->'tripDefaults'->>'boatContacts' AS c FROM app_data WHERE boat_id = ${t.boat_id} AND key = 'settings'`)[0] || {};
+      const to = await payTo(t);
       const signIn = !row.paid_at && row.status !== 'cancelled' && await asksSignIn(req, row);
-      const bank = v => typeof v === 'string' && v ? decryptField(v, t.boat_id) : '';
-      res.json({ ok:true, trip, contact: set.c || t.contact_number || '', signIn, bank: signIn ? {} : { name: bank(set.a), number: bank(set.n), usd: bank(set.u) },
+      res.json({ ok:true, trip, contact: to.contact, place: to.places[row.from_stop], tracking: to.tracking, signIn, bank: signIn ? {} : to.bank,
         ticket: { code: b.code, from: b.from, to: b.to, name: signIn ? '' : b.name, total: b.total, totalUsd: b.totalUsd, status: b.status, keepUntil: b.keepUntil, hasSlip: b.hasSlip, slipRefused: b.slipRefused, byBoat: !b.isPublic, paid: !!b.paidAt, refund: b.refund, refundUsd: b.refundUsd, refunded: !!b.refundedAt, ended: b.ended, people: b.people.map(p => ({ seat: p.seat, name: signIn ? '' : p.name, visitor: p.visitor, child: p.child, infant: p.infant, fare: p.fare, usd: p.usd, boarded: !!p.boardedAt })) } });
     }));
     app.post(`${open}/tickets/:code/slip`, limit('slip', 20, 60), answer(async (req, res) => {

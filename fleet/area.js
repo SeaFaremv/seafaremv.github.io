@@ -224,6 +224,34 @@ function sfStepper(words, before, after, pick){
 }
 
 /* ---------------- Sharing ---------------- */
+// A picture of some HTML on white paper, to send or to save. `p` holds its html
+// and name, the file once it is made, and `qr` for what goes in <img data-qr>.
+function makePicture(p){
+  const { html, name, qr } = p;
+  p.file = null;
+  p.making = (qr ? loadScriptOnce('/lib/qrcode.js') : Promise.resolve()).then(() => imageFileOf(() => {
+    const box = document.createElement('div');
+    box.className = 'payslip payslip-picture'; box.innerHTML = html; box.setAttribute('aria-hidden', 'true');
+    if(qr){ const code = qrcode(0, 'M'); code.addData(qr); code.make(); box.querySelector('[data-qr]').src = code.createDataURL(6, 12); }
+    return document.body.appendChild(box);
+  }, `${name.replace(/[^\p{L}\p{N}]+/gu, '-')}.png`)).then(file => { if(p.html === html) p.file = file; }).catch(e => console.error('picture failed', e));
+}
+// iOS opens the share sheet only straight from the tap, so the picture is made
+// as soon as its page is shown. The sheet can also save it to the photos.
+async function sendPicture(p, b, failed){
+  if(!p.file){ const word = b.textContent; b.disabled = true; b.textContent = t('Preparing\u2026'); await p.making; b.disabled = false; b.textContent = word; }
+  const { file } = p;
+  if(!file){ alert(t(failed)); makePicture(p); return; }
+  if(navigator.canShare && navigator.canShare({ files: [file] })){ navigator.share({ files: [file] }).catch(e => { if(e.name !== 'AbortError') downloadFile(file); }); return; }
+  downloadFile(file);
+}
+function downloadFile(file){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = file.name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  showToast(t('Saved to your downloads'));
+}
 async function shareText(text){
   if(navigator.share){ try{ await navigator.share({ text }); }catch(e){ if(e.name !== 'AbortError') copyText(text); } }
   else copyText(text);
@@ -304,6 +332,8 @@ function qrPicture(text){
   const m = qrSquares(text), d = m.flatMap((row, y) => row.map((v, x) => v ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('');
   return `<svg class="sf-qr" viewBox="0 0 33 33" role="img" aria-label="QR"><rect width="33" height="33" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
+// An island with its jetty, when the owner has written it down.
+const leavesFrom = (stop, place) => place ? `${stop}, ${place}` : stop;
 const spaced = code => code.replace(/(.{5})(?=.)/, '$1 ');
 // Children and infants. `x` is the trip or route: the owner's ages are on it.
 // Who somebody is, as letters: v for a tourist, c for a child, i for an infant.

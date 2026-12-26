@@ -79,15 +79,7 @@ const staff = createArea({
       document.body.classList.add('printing-list'); window.print(); document.body.classList.remove('printing-list');
       document.title = title;
     },
-    shareslip: async (_, b) => {
-      // iOS opens the share sheet only straight from the tap, so the picture is
-      // made as soon as the payslip is shown.
-      if(!payslip.file){ const word = b.textContent; b.disabled = true; b.textContent = t('Preparing\u2026'); await payslip.making; b.disabled = false; b.textContent = word; }
-      const { file } = payslip;
-      if(!file){ alert(t('The picture could not be made. Check your connection, or use Print.')); makePayslipPicture(); return; }
-      if(navigator.canShare && navigator.canShare({ files: [file] })){ navigator.share({ files: [file] }).catch(e => { if(e.name !== 'AbortError') downloadFile(file); }); return; }
-      downloadFile(file);
-    },
+    shareslip: (_, b) => sendPicture(payslip, b, 'The picture could not be made. Check your connection, or use Print.'),
     mine: () => { location.hash = 'work'; },
     more: () => { state.settingsTab = 'menu'; location.hash = 'settings'; },
   },
@@ -402,22 +394,7 @@ function payslipScreen(data, arg){
     <div class="fl-stack no-print">${sfBtn(t('Send the payslip'), arDo('shareslip'), 'btn-primary btn-lg')}${sfBtn(t('Print or save as PDF'), arDo('printslip'))}</div>
     ${p.paidAt ? '' : `<p class="fl-hint no-print" style="margin:0 2px;">${t('This salary is not marked as paid, so the amount can still change.')}</p>`}`;
 }
-function makePayslipPicture(){
-  const { html, name } = payslip;
-  payslip.file = null;
-  payslip.making = imageFileOf(() => {
-    const box = document.createElement('div');
-    box.className = 'payslip payslip-picture'; box.innerHTML = html; box.setAttribute('aria-hidden', 'true');
-    return document.body.appendChild(box);
-  }, `${name.replace(/[^\p{L}\p{N}]+/gu, '-')}.png`).then(file => { if(payslip.html === html) payslip.file = file; });
-}
-function downloadFile(file){
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file); a.download = file.name;
-  document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
-  showToast(t('Saved to your downloads'));
-}
+function makePayslipPicture(){ makePicture(payslip); }
 
 /* ---------------- Forms ---------------- */
 function personForm(p, boatId, jobs){

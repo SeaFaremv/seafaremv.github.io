@@ -1155,6 +1155,22 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await find()).trips.length, 0);
       await setSettings(S1, s => { s.bankAccountNumberUsd = '7730000222'; });
       assert.equal(JSON.stringify(await q('SELECT value FROM app_data WHERE boat_id = $1', [S1.boatId])).includes('7730000222'), false);
+      // The picture of a booking says where to pay: only for people who sell.
+      const one = (await trips(day(3)))[0].id, seller = await send('GET', `/trips/${one}`), other = await send('GET', `/trips/${one}`, undefined, bee);
+      assert.deepEqual([seller.bank, typeof seller.contact], [{ name: 'Kandu', number: '7730000111', usd: '7730000222' }, 'string']);
+      assert.deepEqual([other.status, other.bank], [200, undefined]);
+      // Where the boat leaves from, and its tracking link.
+      const place = (places, token) => send('PUT', '/places', { places }, token);
+      assert.equal((await place([{ stop: 'Male', place: 'Jetty 6' }], S1.staff)).status, 403);
+      assert.equal((await place('x')).status, 400);
+      assert.equal((await place([{ stop: 'Male', place: 'x'.repeat(121) }])).status, 400);
+      assert.equal((await place([{ stop: 'Male', place: ' Jetty  6 ' }, { stop: 'Maafushi', place: 'Harbour' }])).status, 200);
+      assert.equal((await place([{ stop: 'Maafushi', place: '' }])).status, 200); // the others stay
+      await setSettings(S1, s => { s.tripDefaults = { ...s.tripDefaults, trackingLink: 'm.followme.mv/public/1' }; });
+      const told = await send('GET', `/trips/${one}`);
+      assert.deepEqual([told.places[told.trip.stops.findIndex(s => /^Mal/.test(s))], told.places[told.trip.stops.indexOf('Maafushi')], told.tracking], ['Jetty 6', '', 'https://m.followme.mv/public/1']);
+      await setSettings(S1, s => { s.tripDefaults.trackingLink = 'javascript:alert(1)'; });
+      assert.equal((await send('GET', `/trips/${one}`)).tracking, '');
       const T3 = (await trips(day(3)))[0];
       assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([1]))).status, 404);
       assert.equal((await post(`/api/admin/organizations/${S1.organizationId}/sales`, { allow: true }, S1.token)).status, 401);

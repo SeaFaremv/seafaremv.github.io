@@ -13,7 +13,7 @@ const sale = { tripId: '', from: 0, to: 1, seats: [] }; // seats being picked
 const place = { tripId: '', boatId: '', day: '', personId: '', job: '', path: '', from: null };
 const crewPath = () => `/api/staff/${place.boatId}/crew?day=${place.day}`;
 let fromMore = false; // the seats, prices and times were opened from the settings under More
-function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'sales'].includes(booking.view); }
+function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'places', 'sales'].includes(booking.view); }
 const setupBack = () => fromMore ? sfBack(arDo('more'), fromSetup ? t('Setup') : inBoatSettings() ? settingsBoatName() : gearLabel() || t('Settings')) : sfBack(arGo(''), t('Speedboat booking'));
 function openBookingSetting(view, arg){ fromMore = true; seatEdit.boatId = ''; booking.show(view, arg); goTab('booking'); }
 const move = { booking: null, day: '', tripId: '', seats: [] };
@@ -36,7 +36,7 @@ const booking = createArea({
     if(view === 'find') return speedPath(`/find?q=${encodeURIComponent(foundText)}`);
     return speedPath(view ? '' : day);
   },
-  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, sales: salesScreen },
+  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, sales: salesScreen },
   on: {
     day: d => { booking.day = d === todayHere() ? '' : d; booking.go(''); },
     pickday: d => { if(d){ booking.day = d === todayHere() ? '' : d; booking.go(''); } },
@@ -84,6 +84,8 @@ const booking = createArea({
     },
     slip: (id, b) => showPhotoIn(document.getElementById('slip-box'), speedPath(`/bookings/${id}/slip`), b),
     share: () => shareText(ticketWords()),
+    addplace: () => { const { trip: x, places } = openTicket(); booking.openForm(placesForm(x.boatId, x.boatName, x.stops, places)); },
+    picture: (_, b) => sendPicture(ticketPicture, b, 'The picture could not be made. Check your connection and try again.'),
     whatsapp: () => { const { b } = openTicket(); window.open(`https://wa.me/${worldNumber(b.mobile)}?text=${encodeURIComponent(ticketWords())}`, '_blank'); },
     viber: () => {
       // Viber opens the chat with this number; not every version fills in the text, so it is copied too.
@@ -125,6 +127,7 @@ const booking = createArea({
     },
     route: id => booking.openForm(id ? pricesForm(booking.get(speedPath()).routes.find(r => r.id === id)) : stopsForm()),
     schedule: id => booking.openForm(scheduleForm(booking.get(speedPath()).schedules.find(s => s.id === id))),
+    places: id => { const data = booking.get(speedPath()), b = data.boats.find(x => x.id === id), stops = boatStops(data); booking.openForm(placesForm(id, b.name, stops, stops.map(s => placeAt(b, s)))); },
     hold: async v => { await booking.act('PUT', speedPath('/sales'), { holdHours: Number(v) }); },
     sharepage: () => shareText(`${t('Book a seat on our speedboat')}: ${pageLink('book/' + CURRENT_BOAT_ID)}`),
     bank: () => { state.settingsTab = 'owner'; location.hash = 'settings'; },
@@ -431,11 +434,12 @@ function passengersForm(trip, pick, o){
 function worldNumber(mobile){ const n = mobile.replace(/\D/g, '').replace(/^00/, ''); return /^[79]\d{6}$/.test(n) ? '960' + n : n; }
 // What the customer gets: the ticket, or the link to pay for it. The same page shows both.
 function ticketWords(){
-  const { b, trip: x } = openTicket(), link = pageLink('t/' + b.code), seats = countOf(b.people.length, '1 seat', '{n} seats');
-  const about = `${seats}, ${x.boatName}, ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}, ${x.leaves}`;
-  return b.paidAt ? `${t('Your ticket')}: ${about}. ${link}` : `${t('Your booking')}: ${about}. ${tf('To pay: {n}.', { n: bothWord(b.total, b.totalUsd) })} ${t('Open this link to pay:')} ${link}`;
+  const { b, trip: x, places, tracking } = openTicket(), link = pageLink('t/' + b.code), seats = countOf(b.people.length, '1 seat', '{n} seats');
+  return [`${t(b.paidAt ? 'Your ticket' : 'Your booking')}: ${seats}, ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}`, `${t('Boat')}: ${x.boatName}`,
+    `${t('Leaves from')}: ${leavesFrom(x.stops[b.from], places[b.from])}${b.from ? '' : `, ${x.leaves}`}`,
+    b.paidAt ? `${t('Open your ticket:')} ${link}` : `${tf('To pay: {n}.', { n: bothWord(b.total, b.totalUsd) })} ${t('Open this link to pay:')} ${link}`, tracking ? `${t('Track the boat:')} ${tracking}` : ''].filter(Boolean).join('\n');
 }
-function openTicket(){ const [trip, id] = booking.arg.split('|'), data = booking.get(tripPath(trip)); return { trip: data.trip, b: data.bookings.find(x => x.id === id) }; }
+function openTicket(){ const [trip, id] = booking.arg.split('|'), data = booking.get(tripPath(trip)); return { places: data.places || [], tracking: data.tracking, trip: data.trip, b: data.bookings.find(x => x.id === id) }; }
 const ENDED = { late: 'Not paid in time.', trip: 'The trip was cancelled.', staff: 'Cancelled by the boat.', passenger: 'Cancelled by the passenger.' };
 function ticketScreen(data, arg){
   const [tripId, id] = arg.split('|'), b = data.bookings.find(x => x.id === id), x = data.trip;
@@ -449,21 +453,38 @@ function ticketScreen(data, arg){
     ${b.status === 'held' ? `<p class="fl-hint" style="margin:0 0 10px;">${esc(tf('Kept until {time}, then the seats go back on sale.', { time: fleetWhen(b.keepUntil) }))}</p>` : ''}
     ${!live ? `<p class="fl-hint" style="margin:0 0 10px;">${t(ENDED[b.ended] || '')}</p>` : ''}
     ${live && !b.paidAt && sells ? b.hasSlip ? `${slip}<div class="fl-stack" style="margin-bottom:14px;">${sfBtn(t('Approve the payment'), arDo('pay', `${id}|transfer`), 'btn-primary btn-lg')}${sfBtn(t('The slip is not right'), arDo('refuse', id))}</div>`
-      : `${sendCard(b)}${sfGroup(t('Paid to you already?'))}<div class="fl-pair" style="margin-bottom:14px;">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`))}</div>` : ''}
+      : `${sendCard(b, data)}${sfGroup(t('Paid to you already?'))}<div class="fl-pair" style="margin-bottom:14px;">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`))}</div>` : ''}
     ${sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), t(p.visitor ? 'Tourist' : 'Local') + (p.infant ? `, ${t('infant')}` : p.child ? `, ${t('child')}` : ''), p.idNo, p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(' \u00b7 '), p.boardedAt ? fleetPill('in_transit', t('On board')) : board && waiting.length > 1 ? fleetPill('delivered', t('Board')) : '', !p.boardedAt && board && waiting.length > 1 ? arDo('board', `${id}|${p.id}`) : '')))}
     ${board && waiting.length ? sfBtn(waiting.length > 1 ? tf('Board all {n}', { n: waiting.length }) : t('Put on board'), `${arDo('board', `${id}|`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}
     ${sfSums([[t('Total'), bothWord(b.total, b.totalUsd)], b.paidAt ? [t('Paid'), `${t(b.method === 'transfer' ? 'Bank transfer' : 'Cash')}, ${fleetWhen(b.paidAt)}`] : null, !live && b.refund + b.refundUsd ? [t(b.refundedAt ? 'Money given back' : 'Money to give back'), bothWord(b.refund, b.refundUsd)] : null, [t('Ticket code'), spaced(b.code)], [t('Sold by'), b.isPublic ? t('Booked by the passenger') : b.by]])}
-    ${b.paidAt || !live ? slip + (live && sells ? sendCard(b) : '') : ''}
+    ${b.paidAt || !live ? slip + (live && sells ? sendCard(b, data) : '') : ''}
     ${!live && b.refund + b.refundUsd > 0 && !b.refundedAt && lead ? sfBtn(t('I have given the money back'), arDo('refunded', id), 'btn-primary btn-lg') : ''}
     ${live ? `<div class="fl-stack">${sells ? '' : sfBtn(t('Send the ticket'), arDo('share'))}
       ${open && !boarded && sells ? sfBtn(t(x.status === 'open' ? 'Move to other seats or another trip' : 'Move to another trip'), arDo('move', id)) : ''}
       ${boarded && boards ? sfBtn(t('Not on board after all'), arDo('board', `${id}||no`)) : ''}
       ${!boarded && (b.paidAt ? lead : sells) ? sfBtn(t('Cancel the booking'), arDo('cancel', id), 'btn-danger') : ''}</div>` : ''}`;
 }
+// The same as a picture: what to pay and where, with the link as a QR code; or,
+// once paid, the ticket with the code for boarding.
+const ticketPicture = { name: '', html: '', qr: '', file: null, making: null };
+function drawTicketPicture(b, data){
+  const x = data.trip, bank = data.bank || {}, paid = !!b.paidAt, link = pageLink('t/' + b.code), row = ([a, v, sum]) => `<div${sum ? ' class="sum"' : ''}><dt>${esc(a)}</dt><dd>${esc(v)}</dd></div>`;
+  const both = b.total && b.totalUsd, seats = b.people.map(p => p.seat).join(', ');
+  const accounts = paid ? [] : [[b.total, bank.number, 'Account number', fmtMoney(b.total)], [b.totalUsd, bank.usd, 'USD account number', usdWord(b.totalUsd)]].filter(([n, account]) => n && account);
+  const html = `<div class="payslip-top"><div><h3>${t(paid ? 'Ticket' : 'Booking to pay')}</h3><span>${esc(b.name)}</span></div><b>${esc(state.orgData?.companyName || '')}</b></div>
+    <dl>${[[t('Boat'), x.boatName], [t('Leaves from'), leavesFrom(x.stops[b.from], (data.places || [])[b.from])], [t('To'), x.stops[b.to]], [t('Day'), dayName(x.day)], [tf('Leaves {place} at', { place: x.stops[0] }), x.leaves], [countOf(b.people.length, '1 seat', '{n} seats'), seats], [t(paid ? 'Paid' : 'To pay'), bothWord(b.total, b.totalUsd), 1]].map(row).join('')}</dl>
+    ${accounts.length ? `<dl class="payslip-rows">${[bank.name ? [t('Account name'), bank.name] : null, ...accounts.map(([, account, label, amount]) => [t(label), both ? `${account} (${amount})` : account])].filter(Boolean).map(row).join('')}</dl>` : ''}
+    <div class="picture-qr"><img data-qr alt=""><b>${paid ? spaced(b.code) : t('Scan this to pay and send the slip')}</b><span>${paid ? t('Show this when you board.') : esc(link)}</span>${!paid && b.status === 'held' && b.keepUntil ? `<span>${esc(tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }))}</span>` : ''}${data.tracking ? `<span>${t('Track the boat:')} ${esc(data.tracking)}</span>` : ''}${data.contact ? `<span>${t('Questions? Call the boat:')} ${esc(data.contact)}</span>` : ''}</div>`;
+  if(html === ticketPicture.html && (ticketPicture.file || ticketPicture.making)) return;
+  Object.assign(ticketPicture, { html, name: `seePlan ${t(paid ? 'Ticket' : 'Booking')} ${b.code}`, qr: paid ? 'SEAFARE:' + b.code : link });
+  makePicture(ticketPicture);
+}
 // Sends the customer the link, straight to the number in the booking.
-function sendCard(b){
+function sendCard(b, data){
+  drawTicketPicture(b, data);
   return `<div class="fl-card send-card"><b class="week-name">${t(b.paidAt ? 'Send the ticket' : 'Send the payment link')}</b><p class="sub" style="margin:2px 0 12px;">${esc(tf(b.paidAt ? 'To {n}. The link shows the ticket with its QR code.' : 'To {n}. The customer opens it, pays and sends the slip. You then approve it here.', { n: b.mobile }))}</p>
-    <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('viber')}>${appIcon('viber')}Viber</button></div>${sfBtn(t('Another way'), `${arDo('share')} style="width:100%;"`)}</div>`;
+    <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('viber')}>${appIcon('viber')}Viber</button></div><div class="fl-pair" style="margin:0;">${sfBtn(t('Save as image'), arDo('picture'))}${sfBtn(t('Another way'), arDo('share'))}</div>
+    ${isTripLead() && data.places && !data.places[b.from] ? `<button type="button" class="btn-link" style="margin-top:6px;" ${arDo('addplace')}>${t('Add where the boat leaves from')}</button>` : ''}</div>`;
 }
 function refundForm(b){
   return {
@@ -702,6 +723,23 @@ function tripForm(){
   return {
     title: 'Add a trip', sub: t('One extra trip, outside the regular times.'), fields: [...boatAndWay(data), { id: 'day', label: 'Day', type: 'date', value: data.day < data.today ? data.today : data.day }, { id: 'leaves', label: 'Leaves at', type: 'time' }],
     check: v => v.day && v.leaves ? '' : 'Enter the day and the time.', submit: v => sfSend('POST', speedPath('/trips'), { ...v, ...wayOf(v), id }), done: () => { showToast(t('Saved')); booking.go('trip', id); },
+  };
+}
+// Where each speedboat lies at each island. Customers see it with their booking.
+const boatStops = data => data.routes.flatMap(r => r.stops).filter((s, i, all) => all.findIndex(x => sameStop(x, s)) === i);
+const placeAt = (b, stop) => ((b.places || []).find(p => sameStop(p.stop, stop)) || {}).place || '';
+function placesScreen(data, boatId){
+  const stops = boatStops(data), boats = data.boats.filter(b => !boatId || b.id === boatId);
+  return `${setupBack()}<h2>${t('Where the boat leaves from')}</h2><p class="sub">${t('The jetty or harbour at each island. Customers get it with their booking.')}</p>
+    ${stops.length ? boats.map(b => `${boats.length > 1 ? sfGroup(b.name) : ''}${sfList(stops.map(s => sfLine(s, placeAt(b, s) || t('Not entered'), '', arDo('places', b.id))))}`).join('') : sfEmpty(t('First add a route.'))}`;
+}
+function placesForm(id, name, stops, now){
+  return {
+    title: 'Where the boat leaves from', sub: name,
+    fields: stops.map((s, i) => ({ id: `place-${i}`, label: s, raw: true, type: 'text', max: 120, value: now[i] || '' })),
+    submit: v => sfSend('PUT', `/api/speed/${id}/places`, { places: stops.map((stop, i) => ({ stop, place: v[`place-${i}`] })) }),
+    // The page behind it, and the picture on it, are drawn with the new places.
+    done: async () => { await booking.refresh(); showToast(t('Saved')); booking.closeForm(); },
   };
 }
 function salesScreen(data){
