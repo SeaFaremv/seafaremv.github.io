@@ -19,16 +19,14 @@
  */
 
 const express = require('express');
-const cors = require('cors');
 const compression = require('compression');
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
-const twilio = require('twilio');
 const { authenticator } = require('otplib');
-const { google } = require('googleapis');
+const google = { ...require('@googleapis/sheets'), ...require('@googleapis/drive') };
 const { neon } = require('@neondatabase/serverless');
 
 const access = require('./access');
+const security = require('./security');
 
 const sql = neon(process.env.DATABASE_URL);
 const auth = require('./auth')(sql);
@@ -73,63 +71,16 @@ app.set('trust proxy', 1); // one proxy (the host's) sits in front of this serve
 // device on a slow connection actually has to download.
 app.use(compression());
 
-// The default express.json() body limit is 100kb. Shipments now carry
-// compressed photos (base64) inside the same JSON blob, and even a handful
-// of them across different shipments comfortably exceeds that -- once it
-// does, every save silently starts failing with a 413. 25mb gives plenty of
-// headroom for many photos in a single save.
-app.use(express.json({ limit: '25mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
+security.first(app);
+app.use(limit('all', 3000, 1)); // far above what many phones behind one address use
+app.use(security.readBody);
 
-// --- Owner PIN reset (emailed via Gmail) -----------------------------------
-// GMAIL_USER / GMAIL_APP_PASSWORD are the credentials the app itself sends
-// FROM (a Gmail account with an "App Password" generated at
-// https://myaccount.google.com/apppasswords — this requires 2-Step
-// Verification to be on). The reset link is sent TO whatever address the
-// Owner has registered in Settings ("Registered Gmail"). APP_URL is the
-// public URL of the front-end (your GitHub Pages site), used to build the
-// link, e.g. https://YOUR-USERNAME.github.io
-const GMAIL_USER = process.env.GMAIL_USER;
-const GMAIL_APP_PASSWORD = process.env.GMAIL_APP_PASSWORD;
-const APP_URL = (process.env.APP_URL || '').replace(/\/+$/, '');
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
-
-const mailer = (GMAIL_USER && GMAIL_APP_PASSWORD)
-  ? nodemailer.createTransport({
-      service: 'gmail',
-      auth: { user: GMAIL_USER, pass: GMAIL_APP_PASSWORD },
-    })
-  : null;
-
-// --- Owner PIN reset (texted via Twilio SMS) --------------------------------
-// TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN come from your Twilio console.
-// TWILIO_PHONE_NUMBER is the Twilio number the text is sent FROM (must be
-// SMS-capable). The reset link is texted TO whatever number the Owner has
-// registered in Settings ("Registered Phone").
-const TWILIO_ACCOUNT_SID = process.env.TWILIO_ACCOUNT_SID;
-const TWILIO_AUTH_TOKEN = process.env.TWILIO_AUTH_TOKEN;
-const TWILIO_PHONE_NUMBER = process.env.TWILIO_PHONE_NUMBER;
-
-const smsClient = (TWILIO_ACCOUNT_SID && TWILIO_AUTH_TOKEN)
-  ? twilio(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
-  : null;
 
 // Codes from an authenticator app, used by "Forgot password".
 authenticator.options = { window: 1 }; // allow 1 step (\u00b130s) of clock drift
 
-// Restrict this to your actual GitHub Pages origin in production,
-// e.g. cors({ origin: 'https://seafaremv.github.io' })
-app.use(cors());
 app.use(staffGaps.watch);
-
-// Never let browsers or intermediate CDNs cache these responses -- this data
-// changes constantly (new check-ins, staff PIN changes, etc), and a cached
-// stale response can make the app look broken even when the DB is fine.
-app.use((req, res, next) => {
-  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
-  res.set('Pragma', 'no-cache');
-  res.set('Expires', '0');
-  next();
-});
 
 const ALLOWED_KEYS = new Set(['shipments', 'rates', 'settings', 'trips']);
 
@@ -140,7 +91,7 @@ const ALLOWED_KEYS = new Set(['shipments', 'rates', 'settings', 'trips']);
 // Which version of the code is running. Render sets RENDER_GIT_COMMIT.
 app.get('/api/version', (req, res) => res.json({ ok:true, version: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7) }));
 
-app.get('/api/boats/:id/name', async (req, res) => {
+app.get('/api/boats/:id/name', limit('boat', 300, 10), async (req, res) => {
   try {
     const rows = await sql`SELECT name FROM boats WHERE id = ${req.params.id}`;
     if (!rows.length) return res.status(404).json({ error: 'unknown boat' });
@@ -245,6 +196,9 @@ app.put('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
   const saveId = typeof (req.body && req.body.saveId) === 'string' ? req.body.saveId.slice(0, 64) : null;
   if (key === 'settings' ? (!value || typeof value !== 'object' || Array.isArray(value)) : !Array.isArray(value)) {
     return res.status(400).json({ error: 'missing value' });
+  }
+  if (key === 'settings' ? !security.isPicture(value.proRequestScreenshot) : !value.every(security.goodRecord)) {
+    return res.status(400).json({ error: 'Something in this can\u2019t be saved.' });
   }
   if (role === 'staff' && (key === 'settings' || (key === 'trips' && !req.can.sail))) {
     return res.status(403).json({ error: 'Only the owner or a manager can change this.' });
@@ -378,8 +332,8 @@ const pinSignIn = role => async (req, res) => {
   }
 };
 const UNSET_STAFF_PIN = '0000'; // what the page fills in before anyone picks one
-app.post('/api/staff-login/:boatId', pinSignIn('staff'));
-app.post('/api/manager-login/:boatId', pinSignIn('manager'));
+app.post('/api/staff-login/:boatId', limit('pin', 300, 60), pinSignIn('staff'));
+app.post('/api/manager-login/:boatId', limit('pin', 300, 60), pinSignIn('manager'));
 
 app.post('/api/logout', async (req, res) => {
   try { await auth.endSession(req); res.json({ ok: true }); }
@@ -584,7 +538,7 @@ app.post('/api/pro/payment-link', requireBoat('owner'), whenSold, async (req, re
 // rather than only ever waiting on the webhook. Grants Pro here too if it
 // turns out to already be COMPLETED and this reference hasn't been
 // processed yet, in case the webhook was missed or isn't configured yet.
-app.get('/api/pro/payment-link/:reference/status', async (req, res) => {
+app.get('/api/pro/payment-link/:reference/status', limit('pay-status', 120, 10), async (req, res) => {
   try{
     const rows = await sql`SELECT * FROM pro_payments WHERE swipe_payment_id = ${req.params.reference}`;
     if(!rows.length) return res.status(404).json({ ok:false, error:'Unknown payment reference.' });
@@ -613,7 +567,7 @@ app.get('/api/pro/payment-link/:reference/status', async (req, res) => {
 // suspended organization so its numbers can be freed -- see
 // resolveDuePayment() and neon-schema.sql for the full picture. Reached
 // from the "blocked number" popup shown on a blocked signup attempt.
-app.post('/api/blocked-numbers/due-payment-link', async (req, res) => {
+app.post('/api/blocked-numbers/due-payment-link', limit('due-link', 10, 60), async (req, res) => {
   try{
     const { organizationId } = req.body || {};
     if(!organizationId) return res.status(400).json({ ok:false, error:'organizationId is required.' });
@@ -639,7 +593,7 @@ app.post('/api/blocked-numbers/due-payment-link', async (req, res) => {
   }
 });
 
-app.get('/api/blocked-numbers/due-payment-link/:reference/status', async (req, res) => {
+app.get('/api/blocked-numbers/due-payment-link/:reference/status', limit('pay-status', 120, 10), async (req, res) => {
   try{
     const rows = await sql`SELECT * FROM pro_payments WHERE swipe_payment_id = ${req.params.reference} AND purpose = 'due_clearance'`;
     if(!rows.length) return res.status(404).json({ ok:false, error:'Unknown payment reference.' });
@@ -666,7 +620,7 @@ app.get('/api/blocked-numbers/due-payment-link/:reference/status', async (req, r
 // the person can sign up clean -- and, since a brand-new organization
 // always starts on the free tier by default, that fresh signup is
 // automatically not Pro.
-app.post('/api/blocked-numbers/resolve', async (req, res) => {
+app.post('/api/blocked-numbers/resolve', limit('due-resolve', 20, 60), async (req, res) => {
   try{
     const { reference, choice } = req.body || {};
     if(!reference || !['existing','new'].includes(choice)){
@@ -677,6 +631,14 @@ app.post('/api/blocked-numbers/resolve', async (req, res) => {
     const record = rows[0];
     if(record.status !== 'COMPLETED') return res.status(400).json({ ok:false, error:'Payment has not completed yet.' });
     if(record.resolved) return res.status(400).json({ ok:false, error:'This payment has already been used.' });
+    if(choice === 'new'){
+      // This removes the old account and its boats, so only its owner may do it.
+      const right = await startAttempt(req, res, `resolve:${record.organization_id}`);
+      if(!right) return;
+      const [org] = await sql`SELECT passkey_hash FROM organizations WHERE id = ${record.organization_id}`;
+      if(!org || !verifySecret(String(req.body.passkey || ''), org.passkey_hash)) return res.status(400).json({ ok:false, wrongPin:true, error:'Enter the PIN of your previous account.' });
+      await right();
+    }
     await resolveDuePayment(record, choice);
     await sql`UPDATE pro_payments SET resolved = true WHERE id = ${record.id}`;
     res.json({ ok:true, choice });
@@ -691,9 +653,9 @@ app.post('/api/blocked-numbers/resolve', async (req, res) => {
 // closing the race where a webhook could fire before this row exists.
 // Gated by a shared secret header, not a Supabase session, since the
 // caller is a server (Maldexpress's edge function), not a browser.
-app.post('/api/internal/register-swipe-reference', async (req, res) => {
+app.post('/api/internal/register-swipe-reference', limit('internal', 600, 60), async (req, res) => {
   try{
-    if(!SEAFARE_INTERNAL_SECRET || req.headers['x-internal-secret'] !== SEAFARE_INTERNAL_SECRET){
+    if(!security.sameSecret(req.get('x-internal-secret'), SEAFARE_INTERNAL_SECRET)){
       return res.status(401).json({ registered:false, error:'Invalid internal secret.' });
     }
     const { reference, source } = req.body || {};
@@ -1026,7 +988,7 @@ app.post('/api/pro/redotpay-payment-link', requireBoat('owner'), whenSold, async
 // RedotPay directly for this order's current status rather than only ever
 // waiting on the webhook, and grants Pro here too if it's already
 // COMPLETED and this order hasn't been processed yet.
-app.get('/api/pro/redotpay-payment-link/:orderSn/status', async (req, res) => {
+app.get('/api/pro/redotpay-payment-link/:orderSn/status', limit('pay-status', 120, 10), async (req, res) => {
   try{
     const rows = await sql`SELECT * FROM pro_payments WHERE redotpay_order_sn = ${req.params.orderSn} AND provider = 'redotpay'`;
     if(!rows.length) return res.status(404).json({ ok:false, error:'Unknown payment reference.' });
@@ -1104,9 +1066,7 @@ app.post('/api/webhooks/redotpay', async (req, res) => {
 const ADMIN_USERNAME = process.env.ADMIN_USERNAME;
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
-// Reuses the same scrypt hashing already used for owner passkeys (see
-// hashPasskey/verifyPasskey further down) -- defined early here since
-// adminPasswordOk needs it above their definition.
+// Every PIN and password: scrypt with its own salt, compared in constant time.
 function hashSecret(secret){
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(String(secret), salt, 64).toString('hex');
@@ -1297,10 +1257,10 @@ async function adminPasswordOk(username, password){
     return username === row.username && verifySecret(password, row.password_hash);
   }
   // No override saved yet -- fall back to the env vars.
-  return !!(ADMIN_USERNAME && ADMIN_PASSWORD && username === ADMIN_USERNAME && password === ADMIN_PASSWORD);
+  return security.sameSecret(username, ADMIN_USERNAME) && security.sameSecret(password, ADMIN_PASSWORD);
 }
 
-app.post('/api/admin/login', async (req, res) => {
+app.post('/api/admin/login', limit('admin-login', 40, 60), async (req, res) => {
   try{
     const row = await getAdminSettingsRow();
     const hasOverride = !!(row && row.username && row.password_hash);
@@ -1363,7 +1323,7 @@ app.post('/api/admin/settings/credentials', requireAdmin, async (req, res) => {
   try{
     const { newUsername, newPassword } = req.body || {};
     if(!newUsername || !String(newUsername).trim()) return res.status(400).json({ ok:false, error:'Username is required.' });
-    if(!newPassword || String(newPassword).length < 6) return res.status(400).json({ ok:false, error:'New password must be at least 6 characters.' });
+    if(!newPassword || String(newPassword).length < 10) return res.status(400).json({ ok:false, error:'New password must be at least 10 characters.' });
     await ensureAdminSettingsRow();
     await sql`
       UPDATE admin_settings SET username = ${String(newUsername).trim()}, password_hash = ${hashSecret(newPassword)}, updated_at = now()
@@ -1397,7 +1357,7 @@ app.post('/api/admin/settings/bank', requireAdmin, async (req, res) => {
 // account details, and owners aren't authenticated as the Super Admin.
 // Only ever returns the two account name/number pairs, nothing else off
 // the admin_settings row (no credentials, no notification toggles).
-app.get('/api/pro-bank-accounts', async (req, res) => {
+app.get('/api/pro-bank-accounts', limit('bank', 120, 10), async (req, res) => {
   try{
     const row = await ensureAdminSettingsRow();
     res.json({ ok:true, accounts: {
@@ -1499,10 +1459,21 @@ app.post('/api/admin/notifications/read-all', requireAdmin, async (req, res) => 
   }catch(e){ console.error(e); res.status(500).json({ ok:false, error:'Could not update notifications.' }); }
 });
 
+// The authenticator secret of one company, only when the admin asks to see it.
+app.get('/api/admin/organizations/:id/authenticator', requireAdmin, async (req, res) => {
+  try{
+    const [org] = await sql`SELECT id, totp_secret FROM organizations WHERE id = ${req.params.id}`;
+    if(!org) return res.status(404).json({ ok:false, error:'Unknown company.' });
+    res.json({ ok:true, secret: decryptField(org.totp_secret, org.id) || '' });
+  }catch(e){
+    console.error(e);
+    res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
+  }
+});
 app.get('/api/admin/organizations', requireAdmin, async (req, res) => {
   try{
     await cleanupExpiredSuspensions();
-    const orgs = await sql`SELECT id, boat_name, owner_name, contact_number, gmail, mobile, status, suspension_note, suspended_at, totp_secret, is_pro, pro_started_at, pro_expires_at, owner_type, sells, created_at FROM organizations ORDER BY created_at DESC`;
+    const orgs = await sql`SELECT id, boat_name, owner_name, contact_number, gmail, mobile, status, suspension_note, suspended_at, is_pro, pro_started_at, pro_expires_at, owner_type, sells, created_at FROM organizations ORDER BY created_at DESC`;
     const boats = await sql`SELECT id, organization_id, name, kind, is_primary, status, suspension_note, suspended_at, created_at FROM boats ORDER BY created_at ASC`;
     // Each boat's own contact number(s) live in its settings
     // (tripDefaults.boatContacts), not the boats table itself -- pull
@@ -1887,41 +1858,8 @@ app.post('/api/admin/boat-requests/:id/reject', requireAdmin, async (req, res) =
   }
 });
 
-// Test-only helper for this phase: lets you (or me, during testing) create
-// a boat request without the owner-facing request UI existing yet -- that
-// UI is later-phase work. Remove or restrict this once real owner signups
-// exist.
-app.post('/api/admin/boat-requests/seed', requireAdmin, async (req, res) => {
-  try{
-    const { organizationId, requestedBoatName, paymentScreenshot } = req.body || {};
-    if(!organizationId || !requestedBoatName) return res.status(400).json({ ok:false, error:'organizationId and requestedBoatName are required.' });
-    const id = crypto.randomBytes(8).toString('hex');
-    await sql`
-      INSERT INTO boat_requests (id, organization_id, requested_boat_name, payment_screenshot)
-      VALUES (${id}, ${organizationId}, ${requestedBoatName}, ${paymentScreenshot || null})
-    `;
-    res.json({ ok:true, id });
-  }catch(e){
-    console.error(e);
-    res.status(500).json({ ok:false, error:'Could not create request.' });
-  }
-});
-
 // --- Owner signup / org login (Phase 2 of the multi-tenant rebuild) --------
-// Passkeys are hashed with scrypt (Node's built-in crypto, no extra
-// dependency) -- never stored or compared as plain text.
-function hashPasskey(passkey){
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto.scryptSync(String(passkey), salt, 64).toString('hex');
-  return `${salt}:${hash}`;
-}
-function verifyPasskey(passkey, stored){
-  if(!stored || !stored.includes(':')) return false;
-  const [salt, hash] = stored.split(':');
-  const check = crypto.scryptSync(String(passkey), salt, 64).toString('hex');
-  try{ return crypto.timingSafeEqual(Buffer.from(hash,'hex'), Buffer.from(check,'hex')); }
-  catch(e){ return false; }
-}
+// Passkeys are hashed by hashSecret above, never stored or compared as plain text.
 
 // --- Blocked Users / mobile-number blocking ---------------------------------
 // See neon-schema.sql for the full rationale. Short version: every
@@ -2047,206 +1985,6 @@ async function resolveDuePayment(record, choice){
   }
 }
 
-// Shared by the signup-verification endpoints below AND by POST /api/signup
-// itself (defense in depth, in case someone calls /api/signup directly
-// without going through send-code/verify-code first): is this one mobile
-// number blocked, or already actively used by another organization/boat?
-// Returns null when it's free to use.
-async function checkMobileAvailability(mobile){
-  const numbers = parseNumbers(mobile);
-  if(!numbers.length) return { ok:false, error:'Enter a valid mobile number.' };
-  const blockedRows = await sql`
-    SELECT * FROM blocked_numbers
-    WHERE status = 'blocked' AND mobile = ANY(${numbers}::text[])
-    ORDER BY created_at DESC LIMIT 1
-  `;
-  if(blockedRows.length){
-    const rec = blockedRows[0];
-    let organizationId = null, dueAmount = 0, dueCurrency = 'MVR';
-    if(rec.organization_id){
-      const orgRows = await sql`SELECT id, due_amount, due_currency FROM organizations WHERE id = ${rec.organization_id}`;
-      if(orgRows.length){
-        organizationId = rec.organization_id;
-        dueAmount = Number(orgRows[0].due_amount) || 0;
-        dueCurrency = orgRows[0].due_currency || 'MVR';
-      }
-    }
-    return {
-      ok:false, blocked:true, mobile: rec.mobile,
-      boatName: rec.boat_name, ownerName: rec.owner_name, reason: rec.reason,
-      organizationId, dueAmount, dueCurrency,
-    };
-  }
-  const conflict = await findActiveNumberConflict(numbers);
-  if(conflict){
-    return { ok:false, error: 'This mobile number is already in use. Please use another mobile number.' };
-  }
-  return null;
-}
-
-// --- Signup mobile verification (SMS OTP via Twilio) ------------------------
-// Verifies the owner actually controls the mobile number they're signing up
-// with, before an organization is created. Reuses the same
-// TWILIO_ACCOUNT_SID/TWILIO_AUTH_TOKEN/TWILIO_PHONE_NUMBER already
-// configured for PIN-reset texts (see near the top of this file) -- no
-// extra setup needed. WhatsApp delivery isn't available here since it
-// needs a separately-approved WhatsApp Business sender and message
-// template; SMS works immediately with what's already configured.
-const SIGNUP_OTP_TTL_MS = 10 * 60 * 1000;      // code valid for 10 minutes
-const SIGNUP_OTP_RESEND_COOLDOWN_MS = 45 * 1000; // 45s between sends to the same number
-const SIGNUP_OTP_MAX_ATTEMPTS = 5;
-
-app.post('/api/signup/send-code', async (req, res) => {
-  try{
-    const mobile = (req.body && req.body.mobile || '').trim();
-    if(!mobile) return res.status(400).json({ ok:false, error:'Enter a mobile number.' });
-    if(!smsClient || !TWILIO_PHONE_NUMBER){
-      return res.status(503).json({ ok:false, error:'SMS verification is not configured on this server yet.' });
-    }
-
-    const availability = await checkMobileAvailability(mobile);
-    if(availability) return res.status(409).json(availability);
-
-    const digitsOnly = parseNumbers(mobile)[0]; // the single number this OTP is scoped to
-    const existing = await sql`SELECT last_sent_at FROM signup_otps WHERE mobile = ${digitsOnly}`;
-    if(existing.length){
-      const elapsedMs = Date.now() - new Date(existing[0].last_sent_at).getTime();
-      if(elapsedMs < SIGNUP_OTP_RESEND_COOLDOWN_MS){
-        const waitSeconds = Math.ceil((SIGNUP_OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000);
-        return res.status(429).json({ ok:false, error:`Please wait ${waitSeconds}s before requesting another code.` });
-      }
-    }
-
-    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-    const codeHash = hashPasskey(code); // reuses the same scrypt hashing as PINs/passkeys
-    const expiresAt = new Date(Date.now() + SIGNUP_OTP_TTL_MS).toISOString();
-
-    await sql`
-      INSERT INTO signup_otps (mobile, code_hash, attempts, verified, last_sent_at, expires_at)
-      VALUES (${digitsOnly}, ${codeHash}, 0, false, now(), ${expiresAt})
-      ON CONFLICT (mobile) DO UPDATE SET code_hash = ${codeHash}, attempts = 0, verified = false, last_sent_at = now(), expires_at = ${expiresAt}
-    `;
-
-    await smsClient.messages.create({
-      to: `+960${digitsOnly}`, // Maldivian numbers -- matches isValidMaldivesMobile on the front-end
-      from: TWILIO_PHONE_NUMBER,
-      body: `Your seePlan verification code is ${code}. It expires in 10 minutes.`,
-    });
-
-    res.json({ ok:true, expiresInSeconds: SIGNUP_OTP_TTL_MS / 1000 });
-  }catch(e){
-    console.error('send-code failed', e);
-    res.status(502).json({ ok:false, error:'Could not send a verification code right now. Try again in a moment.' });
-  }
-});
-
-app.post('/api/signup/verify-code', async (req, res) => {
-  try{
-    const mobile = (req.body && req.body.mobile || '').trim();
-    const code = (req.body && req.body.code || '').trim();
-    if(!mobile || !code) return res.status(400).json({ ok:false, error:'Enter the code sent to your mobile number.' });
-    const digitsOnly = parseNumbers(mobile)[0];
-    const rows = await sql`SELECT * FROM signup_otps WHERE mobile = ${digitsOnly}`;
-    if(!rows.length) return res.status(400).json({ ok:false, error:'Request a verification code first.' });
-    const record = rows[0];
-    if(new Date(record.expires_at).getTime() < Date.now()){
-      return res.status(400).json({ ok:false, error:'This code has expired. Request a new one.' });
-    }
-    if(record.attempts >= SIGNUP_OTP_MAX_ATTEMPTS){
-      return res.status(400).json({ ok:false, error:'Too many incorrect attempts. Request a new code.' });
-    }
-    if(!verifyPasskey(code, record.code_hash)){
-      await sql`UPDATE signup_otps SET attempts = attempts + 1 WHERE mobile = ${digitsOnly}`;
-      const remaining = SIGNUP_OTP_MAX_ATTEMPTS - (record.attempts + 1);
-      return res.status(400).json({ ok:false, error: remaining > 0 ? `Incorrect code. ${remaining} attempt(s) left.` : 'Incorrect code. Request a new one.' });
-    }
-    await sql`UPDATE signup_otps SET verified = true WHERE mobile = ${digitsOnly}`;
-    res.json({ ok:true, verified:true });
-  }catch(e){
-    console.error('verify-code failed', e);
-    res.status(500).json({ ok:false, error:'Could not verify that code. Try again.' });
-  }
-});
-
-// --- Signup email verification (email OTP via Gmail SMTP) -------------------
-// Same idea as the SMS flow above, but sent via the existing Gmail SMTP
-// transport (`mailer`, configured near the top of this file for PIN-reset
-// emails) rather than Twilio -- chosen because it's free (Gmail's own
-// sending limits are generous for this volume) and needs no separate
-// approval process, unlike SMS or WhatsApp. This is now what POST
-// /api/signup actually requires; the mobile SMS OTP endpoints above are
-// left in place but unused by the front-end for now.
-app.post('/api/signup/send-email-code', async (req, res) => {
-  try{
-    const email = (req.body && req.body.email || '').trim().toLowerCase();
-    if(!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){
-      return res.status(400).json({ ok:false, error:'Enter a valid email address.' });
-    }
-    if(!mailer){
-      return res.status(503).json({ ok:false, error:'Email verification is not configured on this server yet.' });
-    }
-
-    const existing = await sql`SELECT last_sent_at FROM signup_email_otps WHERE email = ${email}`;
-    if(existing.length){
-      const elapsedMs = Date.now() - new Date(existing[0].last_sent_at).getTime();
-      if(elapsedMs < SIGNUP_OTP_RESEND_COOLDOWN_MS){
-        const waitSeconds = Math.ceil((SIGNUP_OTP_RESEND_COOLDOWN_MS - elapsedMs) / 1000);
-        return res.status(429).json({ ok:false, error:`Please wait ${waitSeconds}s before requesting another code.` });
-      }
-    }
-
-    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
-    const codeHash = hashPasskey(code);
-    const expiresAt = new Date(Date.now() + SIGNUP_OTP_TTL_MS).toISOString();
-
-    await sql`
-      INSERT INTO signup_email_otps (email, code_hash, attempts, verified, last_sent_at, expires_at)
-      VALUES (${email}, ${codeHash}, 0, false, now(), ${expiresAt})
-      ON CONFLICT (email) DO UPDATE SET code_hash = ${codeHash}, attempts = 0, verified = false, last_sent_at = now(), expires_at = ${expiresAt}
-    `;
-
-    await mailer.sendMail({
-      from: GMAIL_USER,
-      to: email,
-      subject: 'Your seePlan verification code',
-      text: `Your seePlan verification code is ${code}. It expires in 10 minutes.`,
-      html: `<p>Your seePlan verification code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`,
-    });
-
-    res.json({ ok:true, expiresInSeconds: SIGNUP_OTP_TTL_MS / 1000 });
-  }catch(e){
-    console.error('send-email-code failed', e);
-    res.status(502).json({ ok:false, error:'Could not send a verification code right now. Try again in a moment.' });
-  }
-});
-
-app.post('/api/signup/verify-email-code', async (req, res) => {
-  try{
-    const email = (req.body && req.body.email || '').trim().toLowerCase();
-    const code = (req.body && req.body.code || '').trim();
-    if(!email || !code) return res.status(400).json({ ok:false, error:'Enter the code sent to your email.' });
-    const rows = await sql`SELECT * FROM signup_email_otps WHERE email = ${email}`;
-    if(!rows.length) return res.status(400).json({ ok:false, error:'Request a verification code first.' });
-    const record = rows[0];
-    if(new Date(record.expires_at).getTime() < Date.now()){
-      return res.status(400).json({ ok:false, error:'This code has expired. Request a new one.' });
-    }
-    if(record.attempts >= SIGNUP_OTP_MAX_ATTEMPTS){
-      return res.status(400).json({ ok:false, error:'Too many incorrect attempts. Request a new code.' });
-    }
-    if(!verifyPasskey(code, record.code_hash)){
-      await sql`UPDATE signup_email_otps SET attempts = attempts + 1 WHERE email = ${email}`;
-      const remaining = SIGNUP_OTP_MAX_ATTEMPTS - (record.attempts + 1);
-      return res.status(400).json({ ok:false, error: remaining > 0 ? `Incorrect code. ${remaining} attempt(s) left.` : 'Incorrect code. Request a new one.' });
-    }
-    await sql`UPDATE signup_email_otps SET verified = true WHERE email = ${email}`;
-    res.json({ ok:true, verified:true });
-  }catch(e){
-    console.error('verify-email-code failed', e);
-    res.status(500).json({ ok:false, error:'Could not verify that code. Try again.' });
-  }
-});
-
 // Create a new owner + their one free boat. Returns the TOTP secret once,
 // in the response, so the front-end can show it to the owner for adding to
 // an authenticator app -- it is never returned again after this call.
@@ -2324,7 +2062,7 @@ async function notifyAdmin(type, message, ref){
 const companyName = v => typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
 const COMPANY_TAKEN = 'That company name is already taken. Choose a different one.';
 const goodKind = (v, otherwise) => ['cargo', 'speedboat'].includes(v) ? v : otherwise;
-app.post('/api/signup', async (req, res) => {
+app.post('/api/signup', limit('signup', 40, 60), async (req, res) => {
   try{
     const b = req.body || {};
     // The company signs up, and boats are added under it. A page from before
@@ -2340,14 +2078,6 @@ app.post('/api/signup', async (req, res) => {
     const ownerType = b.ownerType === undefined ? 'cargo' : b.ownerType;
     if(!['cargo', 'speedboat', 'both'].includes(ownerType)) return res.status(400).json({ ok:false, error:'Choose what you own.' });
     const boatKind = ownerType === 'both' ? goodKind(b.boatKind, 'cargo') : ownerType;
-
-    // No verification step required for mobile or email right now --
-    // both are collected as plain fields (email is optional, under
-    // Additional Setup Information). The send-code/verify-code endpoints
-    // for each (SMS and email OTP) are still in place above if this is
-    // turned back on later.
-    const emailLower = String(b.gmail || '').trim().toLowerCase();
-    const mobileDigits = parseNumbers(b.mobile)[0];
 
     // One company, one name.
     const existing = await sql`SELECT id FROM organizations WHERE lower(boat_name) = lower(${company})`;
@@ -2381,7 +2111,7 @@ app.post('/api/signup', async (req, res) => {
         }
         return res.status(409).json({
           ok:false, blocked:true, mobile: rec.mobile,
-          boatName: rec.boat_name, ownerName: rec.owner_name, reason: rec.reason,
+          reason: rec.reason,
           organizationId, dueAmount, dueCurrency,
         });
       }
@@ -2413,7 +2143,7 @@ app.post('/api/signup', async (req, res) => {
 
     const orgId = crypto.randomBytes(8).toString('hex');
     const totpSecret = authenticator.generateSecret();
-    const passkeyHash = hashPasskey(b.passkey);
+    const passkeyHash = hashSecret(b.passkey);
     // Boat contact number is optional at signup now (moved to Additional
     // Setup Information) -- when left blank, the owner's own mobile
     // number doubles as the organization's and first boat's contact
@@ -2428,7 +2158,7 @@ app.post('/api/signup', async (req, res) => {
       ) VALUES (
         ${orgId}, ${company}, ${b.ownerName}, ${effectiveContactNumber}, ${b.gmail || null}, ${b.mobile}, ${passkeyHash},
         ${b.bankAccountName ? encryptField(b.bankAccountName, orgId) : null}, ${b.bankAccountNumber ? encryptField(b.bankAccountNumber, orgId) : null}, ${b.trackingLink || null}, ${b.viberLink || null}, ${b.whatsappLink || null},
-        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, ${totpSecret}, true, ${ownerType}, ${!!companyName(b.companyName)}
+        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, ${encryptField(totpSecret, orgId)}, true, ${ownerType}, ${!!companyName(b.companyName)}
       )
     `;
 
@@ -2438,8 +2168,6 @@ app.post('/api/signup', async (req, res) => {
       VALUES (${boatId}, ${orgId}, ${b.boatName}, true, 'active', ${boatKind})
     `;
     for(const join of joined) await join(passkeyHash);
-    await sql`DELETE FROM signup_otps WHERE mobile = ${mobileDigits}`;
-    await sql`DELETE FROM signup_email_otps WHERE email = ${emailLower}`;
 
     if(priorDeletion.length > 0){
       await notifyAdmin('resignup_after_deletion', `${b.ownerName} (${b.mobile}) signed up again as "${company}" -- was previously deleted ("${priorDeletion[0].boat_name}", removed ${priorDeletion[0].deleted_at.toISOString().slice(0,10)}).`, { type:'organization', id: orgId });
@@ -2491,7 +2219,7 @@ app.post('/api/speedboat-interest', limit('interest', 10, 60), async (req, res) 
   }
 });
 
-app.post('/api/org-reset/totp-verify', async (req, res) => {
+app.post('/api/org-reset/totp-verify', limit('reset', 40, 60), async (req, res) => {
   const mobile = String((req.body && req.body.mobile) || '').trim();
   const code = (req.body && req.body.code || '').trim();
   const generic = { ok: false, error: 'Incorrect mobile number or code.' };
@@ -2502,7 +2230,7 @@ app.post('/api/org-reset/totp-verify', async (req, res) => {
     const rows = await sql`SELECT id, totp_secret FROM organizations WHERE trim(mobile) = ${mobile}`;
     const org = rows[0];
     if (!org || !org.totp_secret) return res.status(400).json(generic);
-    const valid = authenticator.verify({ token: code, secret: org.totp_secret });
+    const valid = authenticator.verify({ token: code, secret: decryptField(org.totp_secret, org.id) || '' });
     if (!valid) return res.status(400).json(generic);
     await right();
 
@@ -2512,7 +2240,7 @@ app.post('/api/org-reset/totp-verify', async (req, res) => {
     const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
     await sql`
       INSERT INTO pin_resets (token, role, expires_at, organization_id)
-      VALUES (${token}, 'org-owner', ${expiresAt}, ${org.id})
+      VALUES (${auth.hashToken(token)}, 'org-owner', ${expiresAt}, ${org.id})
     `;
     res.json({ ok: true, token });
   } catch (e) {
@@ -2521,20 +2249,20 @@ app.post('/api/org-reset/totp-verify', async (req, res) => {
   }
 });
 
-app.post('/api/org-reset/confirm', async (req, res) => {
+app.post('/api/org-reset/confirm', limit('reset-confirm', 40, 60), async (req, res) => {
   const { token, newPasskey } = req.body || {};
   if (!token || !newPasskey || String(newPasskey).length < 6) {
     return res.status(400).json({ ok: false, error: 'Password must be at least 6 characters.' });
   }
   try {
-    const rows = await sql`SELECT * FROM pin_resets WHERE token = ${token}`;
+    const rows = await sql`SELECT * FROM pin_resets WHERE token = ${auth.hashToken(token)}`;
     const record = rows[0];
     if (!record || record.role !== 'org-owner' || record.used || new Date(record.expires_at) < new Date() || !record.organization_id) {
       return res.status(400).json({ ok: false, error: 'That link is invalid or expired. Request a new one.' });
     }
-    const passkeyHash = hashPasskey(newPasskey);
+    const passkeyHash = hashSecret(newPasskey);
     await sql`UPDATE organizations SET passkey_hash = ${passkeyHash} WHERE id = ${record.organization_id}`;
-    await sql`UPDATE pin_resets SET used = true WHERE token = ${token}`;
+    await sql`UPDATE pin_resets SET used = true WHERE token = ${auth.hashToken(token)}`;
     await auth.endOwnerSessions(record.organization_id);
     res.json({ ok: true });
   } catch (e) {
@@ -2559,7 +2287,7 @@ async function ownerAccount(org){
     boats,
   };
 }
-app.post('/api/org-login', async (req, res) => {
+app.post('/api/org-login', limit('org-login', 300, 60), async (req, res) => {
   try{
     const mobile = String((req.body && req.body.mobile) || '').trim();
     const passkey = String((req.body && req.body.passkey) || '');
@@ -2568,7 +2296,7 @@ app.post('/api/org-login', async (req, res) => {
     if(!right) return;
     const rows = await sql`SELECT * FROM organizations WHERE trim(mobile) = ${mobile}`;
     const org = rows[0];
-    if(!org || !verifyPasskey(passkey, org.passkey_hash)){
+    if(!org || !verifySecret(passkey, org.passkey_hash)){
       return res.status(401).json({ ok:false, error:'Wrong mobile number or password.' });
     }
     await right();
@@ -2621,7 +2349,7 @@ app.post('/api/boat-requests', requireOwner, async (req, res) => {
   try{
     const { organizationId } = req.session;
     const { requestedBoatName, paymentScreenshot } = req.body || {};
-    if(!requestedBoatName){
+    if(!requestedBoatName || !security.isPicture(paymentScreenshot)){
       return res.status(400).json({ ok:false, error:'Missing required fields.' });
     }
     const rows = await sql`SELECT boat_name, is_pro, owner_type FROM organizations WHERE id = ${organizationId}`;
@@ -2737,7 +2465,7 @@ app.delete('/api/boats/:id', requireBoat('owner'), async (req, res) => {
     const right = await startAttempt(req, res, `delete:${organizationId}`);
     if(!right) return;
     const orgRows = await sql`SELECT passkey_hash FROM organizations WHERE id = ${organizationId}`;
-    if(!verifyPasskey((req.body && req.body.passkey) || '', orgRows[0] && orgRows[0].passkey_hash)){
+    if(!verifySecret((req.body && req.body.passkey) || '', orgRows[0] && orgRows[0].passkey_hash)){
       return res.status(400).json({ ok:false, error:'Incorrect password.' });
     }
     await right();
@@ -2786,11 +2514,11 @@ function makeGoogleOAuthClient(){
 // organization's one connection.
 async function getGoogleClientForBoat(boatId){
   const rows = await sql`
-    SELECT o.google_refresh_token FROM boats b
+    SELECT o.id, o.google_refresh_token FROM boats b
     JOIN organizations o ON o.id = b.organization_id
     WHERE b.id = ${boatId}
   `;
-  const token = rows[0] && rows[0].google_refresh_token;
+  const token = rows[0] && decryptField(rows[0].google_refresh_token, rows[0].id);
   if(!token) return null;
   const client = makeGoogleOAuthClient();
   client.setCredentials({ refresh_token: token });
@@ -2814,7 +2542,7 @@ app.get('/api/google/auth-url', requireBoat('owner'), async (req, res) => {
     const state = crypto.randomBytes(24).toString('hex');
     await sql`
       INSERT INTO pin_resets (token, role, expires_at, boat_id)
-      VALUES (${state}, 'google-connect', ${new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString()}, ${req.boatId})
+      VALUES (${auth.hashToken(state)}, 'google-connect', ${new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString()}, ${req.boatId})
     `;
     const url = makeGoogleOAuthClient().generateAuthUrl({
       access_type: 'offline',
@@ -2826,7 +2554,7 @@ app.get('/api/google/auth-url', requireBoat('owner'), async (req, res) => {
   }catch(e){ console.error(e); res.status(500).json({ error: 'Could not start the Google connection.' }); }
 });
 
-app.get('/api/google/oauth-callback', async (req, res) => {
+app.get('/api/google/oauth-callback', limit('google', 60, 60), async (req, res) => {
   const { code, state } = req.query;
   if(!googleConfigured() || typeof code !== 'string' || typeof state !== 'string'){
     return res.status(400).send('Missing information. Close this tab and try connecting again.');
@@ -2834,7 +2562,7 @@ app.get('/api/google/oauth-callback', async (req, res) => {
   try{
     const started = await sql`
       UPDATE pin_resets SET used = true
-      WHERE token = ${state} AND role = 'google-connect' AND used = false AND expires_at > now()
+      WHERE token = ${auth.hashToken(state)} AND role = 'google-connect' AND used = false AND expires_at > now()
       RETURNING boat_id
     `;
     if(!started.length) return res.status(400).send('This link has expired. Close this tab and try connecting again.');
@@ -2848,14 +2576,13 @@ app.get('/api/google/oauth-callback', async (req, res) => {
       return res.status(400).send('Google did not return a long-lived connection. Revoke access for this app in your Google Account and try again.');
     }
     client.setCredentials(tokens);
-    const oauth2 = google.oauth2({ version: 'v2', auth: client });
-    const me = await oauth2.userinfo.get();
+    const me = await client.request({ url: 'https://www.googleapis.com/oauth2/v2/userinfo' });
     const email = me.data.email;
 
     const boatRows = await sql`SELECT organization_id FROM boats WHERE id = ${boatId}`;
     const orgId = boatRows[0] && boatRows[0].organization_id;
     if(orgId){
-      await sql`UPDATE organizations SET google_refresh_token = ${tokens.refresh_token}, google_connected_email = ${email} WHERE id = ${orgId}`;
+      await sql`UPDATE organizations SET google_refresh_token = ${encryptField(tokens.refresh_token, orgId)}, google_connected_email = ${email} WHERE id = ${orgId}`;
     }
     res.redirect(`${GOOGLE_APP_URL}/#owner/${boatId}`);
   }catch(e){
@@ -3105,6 +2832,7 @@ const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
 for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, money, notify]) part.addRoutes(app);
+security.last(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
 async function createTables(){
@@ -3115,7 +2843,16 @@ async function createTables(){
   await sql.transaction(steps.map(s => sql(s))); // all of them or none
   console.log('Empty database: tables created.');
 }
-createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
+// Sign-in secrets saved before they were encrypted.
+async function encryptOldSecrets(){
+  if(!ENC_MASTER_KEY) return;
+  const open = v => v && !v.startsWith('enc:');
+  for(const o of await sql`SELECT id, totp_secret, google_refresh_token FROM organizations`){
+    if(open(o.totp_secret)) await sql`UPDATE organizations SET totp_secret = ${encryptField(o.totp_secret, o.id)} WHERE id = ${o.id} AND totp_secret = ${o.totp_secret}`;
+    if(open(o.google_refresh_token)) await sql`UPDATE organizations SET google_refresh_token = ${encryptField(o.google_refresh_token, o.id)} WHERE id = ${o.id} AND google_refresh_token = ${o.google_refresh_token}`;
+  }
+}
+createTables().then(auth.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
   () => app.listen(port, () => { console.log(`Cargo API listening on :${port}`); staffGaps.run(); }),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

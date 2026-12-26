@@ -1,0 +1,25 @@
+# The website is made from this repository. These files belong to the server or
+# to the people who work on it, so they are left out of the website.
+exclude:
+  - "*-api.js"
+  - "*-rules.js"
+  - access.js
+  - api-tools.js
+  - auth.js
+  - crew-elsewhere.js
+  - plans.js
+  - security.js
+  - server.js
+  - sms.js
+  - staff-gaps.js
+  - staff-logins.js
+  - trip-crew.js
+  - trip-notices.js
+  - neon-schema.sql
+  - env.example
+  - package.json
+  - package-lock.json
+  - README.md
+  - docs
+  - test
+  - node_modules

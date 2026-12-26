@@ -1,0 +1,29 @@
+// This page never works inside a page of somebody else.
+if(window.top !== window.self){ document.documentElement.style.setProperty('display', 'none', 'important'); window.stop(); }
+// Three addresses, one page: /fleet/ for owners and staff, /customer/ for
+// customers and /admin/ for the super admin. The index.html in each of those
+// folders comes here with ?side=, and the address is put right before
+// anything loads. A link to the bare site (#c/..., #staff/...) goes to the
+// side it belongs to, so old links and printed QR codes keep working.
+const SIDES = ['fleet', 'customer', 'admin'];
+function sideOf(hash, now){
+  const first = hash.split('/')[0];
+  if(first === 'admin') return 'admin';
+  if(['c', 'book', 't', 'my', 'customer'].includes(first)) return 'customer';
+  return first ? 'fleet' : now || 'fleet';
+}
+// What to show: the part after #, or the first page of this side.
+function pageHash(){
+  const hash = location.hash.replace('#', ''), side = location.pathname.split('/')[1];
+  return hash || (side === 'admin' || side === 'customer' ? side : '');
+}
+function putOnSide(){
+  const asked = (location.search.match(/[?&]side=(\w+)/) || [])[1], now = [asked, location.pathname.split('/')[1]].find(x => SIDES.includes(x));
+  let hash = location.hash.replace('#', '');
+  const side = sideOf(hash, now);
+  if(hash === side && side !== 'fleet') hash = ''; // /admin/#admin is /admin/
+  const to = `/${side}/${hash ? '#' + hash : ''}`;
+  if(to !== location.pathname + location.search + location.hash) history.replaceState(history.state, '', to);
+}
+const siteLink = hash => `${location.origin}/${sideOf(hash)}/${hash === 'customer' ? '' : '#' + hash}`;
+putOnSide();

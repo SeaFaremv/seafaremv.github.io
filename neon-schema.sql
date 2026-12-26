@@ -297,22 +297,6 @@ CREATE TABLE IF NOT EXISTS blocked_numbers (
 CREATE UNIQUE INDEX IF NOT EXISTS blocked_numbers_active_idx
   ON blocked_numbers (mobile, organization_id, reason) WHERE status = 'blocked';
 
-CREATE TABLE IF NOT EXISTS signup_otps (
-  mobile        TEXT PRIMARY KEY,
-  code_hash     TEXT NOT NULL,
-  attempts      INTEGER NOT NULL DEFAULT 0,
-  verified      BOOLEAN NOT NULL DEFAULT false,
-  last_sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at    TIMESTAMPTZ NOT NULL
-);
-CREATE TABLE IF NOT EXISTS signup_email_otps (
-  email         TEXT PRIMARY KEY,
-  code_hash     TEXT NOT NULL,
-  attempts      INTEGER NOT NULL DEFAULT 0,
-  verified      BOOLEAN NOT NULL DEFAULT false,
-  last_sent_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-  expires_at    TIMESTAMPTZ NOT NULL
-);
 CREATE TABLE IF NOT EXISTS external_swipe_references (
   reference   TEXT PRIMARY KEY,
   source      TEXT NOT NULL,

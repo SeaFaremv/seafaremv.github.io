@@ -65,7 +65,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   const call = async (method, p, { token, body, ip } = {}) => {
     const res = await fetch(base + p, {
       method, body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip || 'test', ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip || (p === '/api/signup' ? `new-${++phone}` : 'test'), ...(token ? { authorization: 'Bearer ' + token } : {}) },
     });
     return { status: res.status, ...(await res.json().catch(() => ({}))) };
   };
@@ -1241,7 +1241,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await get(`${pub}/tickets/${paid.code}`)).trip.day, day(4));
     });
     await t.test('islands with the same name are told apart by their atoll', async () => {
-      const rules = require('../booking-rules'), page = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
+      const rules = require('../booking-rules'), page = require('fs').readFileSync(require('path').join(__dirname, '..', 'app', 'app.js'), 'utf8');
       const atolls = Function(`${page.match(/const MALDIVES_ATOLLS = \{[\s\S]*?\n\};/)[0]} return MALDIVES_ATOLLS;`)(), all = {};
       for(const [atoll, names] of Object.entries(atolls)) for(const n of names) if(!atolls[n]) (all[n] = all[n] || []).push(atoll);
       assert.deepEqual(rules.TWINS, Object.fromEntries(Object.entries(all).filter(([, x]) => x.length > 1)));
@@ -1754,15 +1754,15 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   });
   await t.test('staff save cargo within their limits and keep photos', async () => {
     const C = await crew(await signUp()), p = C.data + 'shipments';
-    const box = { id: 'CF-1', name: 'S', status: 'loaded', invoiceId: 'I1', items: [{ name: 'Box', qty: 2, price: 50 }], total: 100, paid: false, photo: 'data:abc' };
+    const box = { id: 'CF-1', name: 'S', status: 'loaded', invoiceId: 'I1', items: [{ name: 'Box', qty: 2, price: 50 }], total: 100, paid: false, photo: 'data:image/png;base64,AAAA' };
     await put(p, [box], C.token);
     const now = await get(p, C.staff);
-    assert.equal(now.value[0].photo, 'data:abc');
+    assert.equal(now.value[0].photo, 'data:image/png;base64,AAAA');
     assert.equal((await get(p + '?photos=exclude', C.staff)).value[0].photo, undefined);
     assert.equal((await put(p, [{ ...now.value[0], paid: true, total: 1 }], C.staff, now.version)).status, 200);
     await put(p, [], C.staff);
     const [after] = (await get(p, C.token)).value;
-    assert.deepEqual([after.paid, after.total, after.photo], [true, 100, 'data:abc']);
+    assert.deepEqual([after.paid, after.total, after.photo], [true, 100, 'data:image/png;base64,AAAA']);
     await put(C.data + 'rates', [{ id: 'r', name: 'Box', price: 50 }], C.token);
     await put(C.data + 'rates', [{ id: 'n', name: 'New', price: 5 }, { id: 'r', name: 'Box', price: 1 }], C.staff);
     assert.deepEqual((await get(C.data + 'rates', C.token)).value.map(r => r.price), [5, 50]);
@@ -1958,9 +1958,62 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await get('/api/org/me', B.token)).boats.length, 0);
     assert.equal((await post('/api/boats/first-free', { boatName: 'Again', contactNumber: '7' }, B.token)).status, 200);
   });
+  await t.test('safety headers, own pages only, and plain answers to nonsense', async () => {
+    const ask = (p, o = {}) => fetch(base + p, { ...o, headers: { 'cf-connecting-ip': 'test', ...(o.headers || {}) } });
+    const own = await ask('/api/version', { headers: { origin: 'https://seeplan.viyafaari.app' } }), other = await ask('/api/version', { headers: { origin: 'https://evil.example' } });
+    assert.equal(own.headers.get('access-control-allow-origin'), 'https://seeplan.viyafaari.app');
+    assert.equal(other.headers.get('access-control-allow-origin'), null);
+    assert.equal((await ask('/api/version')).headers.get('access-control-allow-origin'), null);
+    assert.equal(own.headers.get('x-powered-by'), null);
+    assert.deepEqual(['x-content-type-options', 'x-frame-options', 'referrer-policy'].map(h => own.headers.get(h)), ['nosniff', 'DENY', 'no-referrer']);
+    assert.match(own.headers.get('strict-transport-security'), /max-age=31536000/);
+    const pre = await ask('/api/org-login', { method: 'OPTIONS', headers: { origin: 'https://seeplan.viyafaari.app', 'access-control-request-method': 'PUT', 'access-control-request-headers': 'authorization,content-type' } });
+    assert.deepEqual([pre.status, pre.headers.get('access-control-allow-headers')], [204, 'Authorization,Content-Type']);
+    const json = { 'content-type': 'application/json' };
+    const bad = await ask('/api/org-login', { method: 'POST', headers: json, body: '{bad' }), gone = await ask('/api/nothing');
+    for(const [r, status] of [[bad, 400], [gone, 404]]){ assert.equal(r.status, status); assert.doesNotMatch(await r.text(), /<|at |\.js/); }
+    assert.equal((await ask('/api/org-login', { method: 'POST', headers: json, body: JSON.stringify({ mobile: 'x'.repeat(300000) }) })).status, 413);
+    for(const p of ['/api/signup/send-code', '/api/signup/send-email-code', '/api/admin/boat-requests/seed']) assert.equal((await post(p, {}, admin)).status, 404, p);
+  });
+  await t.test('records can\u2019t carry markup in their codes', async () => {
+    const C = await crew(await signUp()), { version } = await get(C.data + 'shipments', C.staff);
+    const one = extra => [{ id: 'CF-x1', name: 'A', mobile: '7711111', island: 'Thoddoo', status: 'pending', items: [], total: 0, ...extra }];
+    for(const extra of [{ id: '"><script>' }, { status: '<b>' }, { photo: 'x" onerror="a' }]) assert.equal((await put(C.data + 'shipments', one(extra), C.staff, version)).status, 400);
+    assert.equal((await put(C.data + 'shipments', one({ name: '<b>A</b>' }), C.staff, version)).status, 200);
+  });
+  await t.test('sign-in secrets are stored encrypted, and older ones become so', async () => {
+    const C = await signUp(), stored = async id => (await q('SELECT totp_secret FROM organizations WHERE id = $1', [id]))[0].totp_secret;
+    assert.match(await stored(C.organizationId), /^enc:/);
+    assert.equal(/totp/i.test(JSON.stringify(await get('/api/admin/organizations', admin))), false);
+    assert.equal((await get(`/api/admin/organizations/${C.organizationId}/authenticator`, admin)).secret, C.totpSecret);
+    for(const token of [undefined, C.token]) assert.equal((await get(`/api/admin/organizations/${C.organizationId}/authenticator`, token)).status, 401);
+    const code = await post('/api/org-reset/totp-verify', { mobile: C.mobile, code: authenticator.generate(C.totpSecret) });
+    assert.equal((await q('SELECT 1 FROM pin_resets WHERE token = $1', [code.token])).length, 0); // only its hash
+    await q('UPDATE organizations SET totp_secret = $1 WHERE id = $2', [C.totpSecret, C.organizationId]);
+    server.kill(); await new Promise(r => server.once('exit', r)); server = await start();
+    assert.match(await stored(C.organizationId), /^enc:/);
+    assert.equal((await get(`/api/admin/organizations/${C.organizationId}/authenticator`, admin)).secret, C.totpSecret);
+  });
+  await t.test('a blocked number doesn\u2019t say whose it was, and only the owner can remove the old account', async () => {
+    const C = await signUp();
+    await post(`/api/admin/organizations/${C.organizationId}/suspend`, { note: 'unpaid' }, admin);
+    const no = await post('/api/signup', { companyName: 'Someone new', ownerName: 'N', mobile: C.mobile, passkey: 'secret1' });
+    assert.deepEqual([no.status, no.blocked, no.boatName, no.ownerName], [409, true, undefined, undefined]);
+    await q("INSERT INTO pro_payments (id, organization_id, purpose, swipe_payment_id, amount, currency, status) VALUES ('pp-t', $1, 'due_clearance', 'swipe-t', 500, 'MVR', 'COMPLETED')", [C.organizationId]);
+    const resolve = passkey => post('/api/blocked-numbers/resolve', { reference: 'swipe-t', choice: 'new', passkey });
+    for(const pin of [undefined, 'wrong1']) assert.equal((await resolve(pin)).wrongPin, true);
+    assert.equal((await q('SELECT 1 FROM organizations WHERE id = $1', [C.organizationId])).length, 1);
+    assert.equal((await resolve(C.passkey)).status, 200);
+    assert.equal((await q('SELECT 1 FROM organizations WHERE id = $1', [C.organizationId])).length, 0);
+  });
+  await t.test('sign-in and sign-up stop answering one place that keeps trying', async () => {
+    let last; for(let i = 0; i < 41; i++) last = await post('/api/signup', {}, undefined, 'flood');
+    assert.equal(last.status, 429);
+    assert.equal((await post('/api/signup', {}, undefined, 'calm')).status, 400);
+  });
   await t.test('new admin credentials end the other admin sessions', async () => {
     const other = (await post('/api/admin/login', { username: 'boss', passkey: 'secret1' })).token;
-    assert.equal((await post('/api/admin/settings/credentials', { newUsername: 'boss2', newPassword: 'secret2' }, admin)).status, 200);
+    assert.equal((await post('/api/admin/settings/credentials', { newUsername: 'boss2', newPassword: 'secret-two' }, admin)).status, 200);
     assert.equal((await get('/api/admin/settings', other)).status, 401);
     assert.equal((await get('/api/admin/settings', admin)).status, 200);
   });

@@ -7,7 +7,11 @@ shipments, and settings, all sharing one API + database.
 ## Repo structure
 
 ```
-index.html          <- the whole front-end app (deploy via GitHub Pages)
+index.html          <- the page: styles and layout (deploy via GitHub Pages)
+app/                  <- start.js (which side to open) and app.js (the app itself)
+lib/                  <- other people's code, kept here: QR codes, slip reading, spreadsheets
+_config.yml          <- what is left out of the website
+security.js          <- who may call the server, safety headers, size limits
 server.js            <- the API layer (Express + Neon serverless driver)
 auth.js               <- sign-in sessions and who may use which address
 fleet-api.js          <- fuel, engine hours, faults, repairs and papers
@@ -67,19 +71,20 @@ If you're setting up a **new** Render service too:
    to you (see the comments in that file for what each one does and which
    are optional). At minimum you need `DATABASE_URL` and `APP_URL`;
    `ADMIN_USERNAME`/`ADMIN_PASSWORD` if you want the Super Admin dashboard;
-   the Gmail/Twilio ones only if you want sign-up codes sent by email or SMS.
+   the MsgOwl ones for sign-in codes by text message.
 5. Deploy. Note the service's public URL (e.g.
    `https://your-service.onrender.com`) -- you need it for step 3.
 
 ### 3. Point the front-end at the new API
-1. Open `index.html` and find this line near the top of the `<script>` tag:
+1. Open `app/app.js` and find this line near the top (and put the same address
+   in `connect-src` at the top of `index.html`):
    ```js
    const API_BASE = 'https://YOUR-API-DOMAIN-HERE';
    ```
 2. If your API's URL changed (new Render service), update it here. If you
    only swapped the database and kept the same Render service, this line
    doesn't need to change.
-3. Commit and push `index.html` to your GitHub Pages repo.
+3. Commit and push both to your GitHub Pages repo.
 
 ### 4. Verify it's working
 1. Open your GitHub Pages URL and go to `#signup`.

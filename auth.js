@@ -186,7 +186,7 @@ module.exports = function createAuth(sql){
   };
 
   return {
-    ensureSchema, createSession, requireBoat, requireBoatOrGuest, requireOwner, requireAdmin, endSession, endOwnerSessions,
+    ensureSchema, hashToken, createSession, requireBoat, requireBoatOrGuest, requireOwner, requireAdmin, endSession, endOwnerSessions,
     endPeopleSessions, endSharedStaffSessions, endOtherAdminSessions, customerOf, sessionOf: readSession, endCustomerSessions, startAttempt, limit,
   };
 };
