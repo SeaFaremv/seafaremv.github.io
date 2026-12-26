@@ -11,8 +11,9 @@ const sale = { tripId: '', from: 0, to: 1, seats: [] }; // seats being picked
 const place = { tripId: '', boatId: '', day: '', personId: '', job: '' }; // whose place on the boat is being filled
 const crewPath = () => `/api/staff/${place.boatId}/crew?day=${place.day}`;
 let fromMore = false; // the seats, prices and times were opened from the settings under More
-const setupBack = () => fromMore ? sfBack(arDo('more'), t('More')) : sfBack(arGo(''), t('Booking'));
-function openBookingSetting(view){ fromMore = true; seatEdit.boatId = ''; booking.show(view); location.hash = 'booking'; }
+function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'sales'].includes(booking.view); }
+const setupBack = () => fromMore ? sfBack(arDo('more'), inBoatSettings() ? settingsBoatName() : t('Settings')) : sfBack(arGo(''), t('Booking'));
+function openBookingSetting(view, arg){ fromMore = true; seatEdit.boatId = ''; booking.show(view, arg); location.hash = 'booking'; }
 const move = { booking: null, day: '', tripId: '', seats: [] };
 const seatEdit = { boatId: '', layout: null, undo: [], passengers: '' };
 let scanned = null, foundText = '';
@@ -46,7 +47,7 @@ const booking = createArea({
     tofleet: () => { booking.show(''); fleet.loadedAt = 0; if(booking.fromList){ fleetHome(); render(); } else fleetGo('boat'); },
     tickets: id => { fleet.view = ''; booking.show('trip', id); location.hash = 'booking'; },
     newtrip: () => booking.openForm(tripForm()),
-    more: () => { state.settingsTab = 'menu'; location.hash = 'settings'; },
+    more: () => backToSettings(),
     next: async (id, b) => {
       const trip = booking.get(tripPath(id)).trip, step = nextStepWords(trip), left = booking.get(tripPath(id)).bookings.filter(x => x.status !== 'cancelled' && x.from * 2 === trip.step).flatMap(x => x.people).filter(p => !p.boardedAt).length;
       if(!(await booking.ask(step.ask, step.leaving && left ? countOf(left, '1 passenger is not on board yet.', '{n} passengers are not on board yet.') : '', step.yes))) return;
@@ -110,7 +111,7 @@ const booking = createArea({
     passengers: v => { seatEdit.passengers = v.replace(/\D/g, ''); booking.draw(); },
     saveseats: async (id, b) => {
       const r = await booking.send('PUT', `/api/speed/${id}/seats`, { ...seatEdit.layout, passengers: Number(seatEdit.passengers) || 0 }, { button: b });
-      if(r){ seatEdit.undo = []; if(booking.get(speedPath()).boats.length > 1) booking.go('setup'); else if(fromMore) booking.draw(); else booking.go(''); }
+      if(r){ seatEdit.undo = []; if(booking.get(speedPath()).boats.length > 1 && !(fromMore && inBoatSettings())) booking.go('setup'); else if(fromMore) booking.draw(); else booking.go(''); }
     },
     route: id => booking.openForm(id ? pricesForm(booking.get(speedPath()).routes.find(r => r.id === id)) : stopsForm()),
     schedule: id => booking.openForm(scheduleForm(booking.get(speedPath()).schedules.find(s => s.id === id))),
@@ -542,7 +543,7 @@ function seatsScreen(data, id){
   const step = (side, what, label, v) => `<div class="seat-step"><span>${t(label)}</span><button type="button" aria-label="${t('Less')}" ${arDo('size', `${side}|${what}|-1`)}>\u2212</button><b>${v}</b><button type="button" aria-label="${t('More')}" ${arDo('size', `${side}|${what}|1`)}>+</button></div>`;
   const side = (k, title) => `<div class="fl-card seat-side"><b>${t(title)}</b>${step(k, 'rows', 'Rows', l[k].rows)}${step(k, 'cols', 'Columns', l[k].cols)}</div>`;
   const wrong = !max ? t('First enter how many passengers the boat is registered for.') : n > max ? tf('Too many: registered for {n}', { n: max }) : '';
-  return `${data.boats.length > 1 ? sfBack(arGo('setup'), t('Back')) : setupBack()}<h2>${esc(tf('Seats on {boat}', { boat: b.name }))}</h2>
+  return `${data.boats.length > 1 && !(fromMore && inBoatSettings()) ? sfBack(arGo('setup'), t('Back')) : setupBack()}<h2>${esc(tf('Seats on {boat}', { boat: b.name }))}</h2>
     <label for="seat-max">${t('Passengers the boat is registered for')}</label><input type="text" inputmode="numeric" id="seat-max" value="${esc(seatEdit.passengers)}" ${arDo('passengers')}>
     <div class="sf-two">${side('port', 'Port (left)')}${side('star', 'Starboard (right)')}</div>
     <div class="fl-card"><p class="sub" style="margin-bottom:10px;">${t('Tap a seat to remove it. Tap + to put it back.')}</p>${seatMap(l, (no, key) => ({ cls: no ? '' : 'off', attr: arDo('seat', key), say: no ? tf('Seat {n}, tap to remove', { n: no }) : t('No seat here, tap to add') }), true)}

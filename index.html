@@ -3702,12 +3702,13 @@ function renderTabs(){
   el.style.display = state.tab === 'start' ? 'none' : 'flex';
   const waitingStaff = (state.settings.pendingStaff || []).length;
   // Invoices is reached from More, so More stays lit while it's open.
-  const current = state.tab === 'people' && window.staffFromSettings?.() ? 'settings' : all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'dashboard' ? 'shipments' : 'settings';
+  const current = (state.tab === 'people' && window.staffFromSettings?.()) || (state.tab === 'fleet' && window.fleetFromSettings?.()) || (state.tab === 'booking' && window.setupFromSettings?.()) ? 'settings' : all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'dashboard' ? 'shipments' : 'settings';
   el.innerHTML = all.filter(x => !x.hidden).map(x => `<button type="button" class="${x.id === current ? 'active' : ''}"${x.id === current ? ' aria-current="page"' : ''} data-tab="${x.id}">${uiIcon(x.icon)}<span>${x.label}</span>${x.id === 'settings' && waitingStaff ? `<span class="badge">${waitingStaff}</span>` : ''}</button>`).join('');
   el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.tab;
     state.addCustomerOpen = false;
     if(id === 'settings') state.settingsTab = 'menu';
+    window.leaveBoatSettings?.();
     if(id === 'fleet') window.fleetHome?.();
     window.areaOf?.(id)?.show('');
     if(id === 'shipments' && window.isSpeedboat?.()){ openACargoBoat(); return; }
@@ -8800,12 +8801,11 @@ function moreRow(icon, label, attr, end, cls){
 function renderMore(){
   const panel = document.getElementById('panel');
   const owner = state.role === 'owner';
-  const waiting = (state.settings.pendingStaff || []).length;
   const unpaid = state.shipments.filter(isUnpaid);
   const speed = window.isSpeedboat?.();
   const both = window.ownsBoth?.(), trips = speed || both;
   const group = (title, rows) => rows.some(Boolean) ? `${title ? `<div class="sf-group">${t(title)}</div>` : ''}<div class="sf-list">${rows.join('')}</div>` : '';
-  // First the pages of every day, then all settings by what they are about.
+  // The pages of every day; all settings are in one popup.
   panel.innerHTML = `
     <h2>${t('More')}</h2>
     ${group('', [
@@ -8816,48 +8816,100 @@ function renderMore(){
       owner && !speed && moreRow('qr','Customers and boat QR code','data-sub="customers"'),
       moreRow('seat','Buy a speedboat ticket','data-act="tickets"'),
     ].map(x => x || ''))}
-    <h2 style="margin-top:28px;">${t('Settings')}</h2>
-    ${group('Fleet', [
+    <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}</div>
+    <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>`;
+  panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
+  wireMoreRows(panel);
+  document.getElementById('settings-open').addEventListener('click', () => { settingsPart = ''; openSettingsPopup(); });
+  if(settingsAgain){ settingsAgain = false; openSettingsPopup(); }
+}
+function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
+function wireMoreRows(root, before){
+  const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
+  const acts = { tickets:openTicketShop, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
+  wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x)) openBoatSetting(x); else navigateToSettingsSubtab(x); });
+  wire('set', x => openBookingSetting(x));
+  wire('act', x => acts[x]());
+}
+
+/* ---------------- Settings, by what they are about ---------------- */
+let settingsPart = '', settingsAgain = false; // the part that is open, and whether More opens the popup by itself
+function settingsParts(){
+  const owner = state.role === 'owner', speed = window.isSpeedboat?.(), both = window.ownsBoth?.(), trips = speed || both;
+  return [
+    ['fleet', 'Fleet', speed ? 'speed' : 'fleet', [
+      owner && moreRow(speed ? 'speed' : 'fleet','Boats','data-sub="boats"'),
       owner && trips && moreRow('seat','Boarding time','data-sub="boarding"'),
-      owner && moreRow(speed ? 'speed' : 'fleet','Boat details','data-act="details"'),
-      speed && moreRow('route','Contact numbers and links','data-sub="trip"'),
-      owner && moreRow('gear','Boat account','data-sub="account"'),
-    ].map(x => x || ''))}
-    ${trips ? group('Booking', [
+      !owner && speed && moreRow('route','Contacts and tracking','data-sub="trip"'),
+    ]],
+    ['booking', 'Booking', 'seat', trips ? [
       owner && moreRow('seat','Seats','data-set="setup"'),
       owner && moreRow('tag','Routes and prices','data-set="routes"'),
       moreRow('route','Times','data-set="times"'),
       owner && moreRow('qr','Booking by passengers','data-set="sales"'),
-    ].map(x => x || '')) : ''}
-    ${speed ? '' : group('Cargo', [
-      moreRow('route','Routes and contacts','data-sub="trip"'),
-      owner ? moreRow('tag','Item prices','data-sub="rates"') : '',
-    ])}
-    ${group('Staff', [moreRow('staff','Staff settings','data-sub="staff"', waiting ? `<span class="badge" style="padding:3px 9px;">${waiting}</span>` : '')])}
-    ${owner ? group('Payment', [moreRow('card','Payment Details','data-sub="owner"')]) : ''}
-    ${group('App', [
-      owner ? moreRow('staff','Account Details','data-sub="me"') : '',
+    ] : []],
+    ['cargo', 'Cargo', 'cargo', speed && !both ? [] : [
+      moreRow('route','Contacts, tracking and routes','data-sub="trip"'),
+      owner && moreRow('tag','Item prices','data-sub="rates"'),
+    ]],
+    ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
+    ['payment', 'Payment', 'card', [owner && moreRow('money','Payment Details','data-sub="owner"')]],
+    ['app', 'App', 'phone', [
+      owner && moreRow('staff','Account Details','data-sub="me"'),
       moreRow('text','Text size and dark mode','data-act="prefs"'),
-      owner && !isProAccount() ? moreRow('star','Upgrade to Pro','data-act="pro"') : '',
-    ])}
-    <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>`;
-  panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
-  panel.querySelectorAll('[data-sub]').forEach(b => b.addEventListener('click', () => { document.getElementById('panel').scrollTop = 0; navigateToSettingsSubtab(b.dataset.sub); }));
-  panel.querySelectorAll('[data-set]').forEach(b => b.addEventListener('click', () => openBookingSetting(b.dataset.set)));
-  const acts = { details:openBoatDetails, tickets:openTicketShop, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
-  panel.querySelectorAll('[data-act]').forEach(b => b.addEventListener('click', () => acts[b.dataset.act]()));
+      owner && !isProAccount() && moreRow('star','Upgrade to Pro','data-act="pro"'),
+    ]],
+  ].map(([id, name, icon, rows]) => ({ id, name, icon, rows: rows.filter(Boolean) })).filter(p => p.rows.length);
+}
+function openSettingsPopup(){
+  closeSettingsPopup();
+  const overlay = document.createElement('div');
+  overlay.id = 'settings-overlay';
+  // Held at the top, so it grows downwards and nothing moves under the finger.
+  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:flex-start;justify-content:center;padding:calc(env(safe-area-inset-top) + 56px) 16px 16px;';
+  overlay.innerHTML = `
+    <div class="panel set-box" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="set-head"><h3 id="settings-title">${t('Settings')}</h3><button type="button" class="set-close" aria-label="${t('Close')}">\u2715</button></div>
+      <div class="sf-list">${settingsParts().map(p => `<button type="button" class="sf-row set-part" data-part="${p.id}" aria-expanded="false" aria-controls="set-${p.id}">${uiIcon(p.icon)}<span class="grow">${t(p.name)}</span>${p.id === 'staff' ? `<span class="end">${waitingBadge()}</span>` : ''}${uiIcon('chev','chev')}</button><div class="set-rows" id="set-${p.id}" hidden>${p.rows.join('')}</div>`).join('')}</div>
+    </div>`;
+  const show = id => {
+    settingsPart = id;
+    overlay.querySelectorAll('[data-part]').forEach(b => {
+      const on = b.dataset.part === id;
+      b.setAttribute('aria-expanded', on);
+      document.getElementById(b.getAttribute('aria-controls')).hidden = !on;
+    });
+  };
+  lockBodyScroll();
+  document.body.appendChild(overlay);
+  show(settingsPart);
+  overlay.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click', () => show(settingsPart === b.dataset.part ? '' : b.dataset.part)));
+  overlay.addEventListener('click', e => { if(e.target === overlay || e.target.closest('.set-close')) closeSettingsPopup(); });
+  wireMoreRows(overlay, () => { closeSettingsPopup(); window.leaveBoatSettings?.(); });
+}
+function closeSettingsPopup(){
+  const overlay = document.getElementById('settings-overlay');
+  if(overlay){ overlay.remove(); unlockBodyScroll(); }
+}
+window.addEventListener('hashchange', () => { if(location.hash !== '#settings') closeSettingsPopup(); });
+// Back from one setting: the popup is open again where it was.
+function backToSettings(){
+  if(window.inBoatSettings?.()){ navigateToSettingsSubtab('boat'); document.getElementById('panel').scrollTop = 0; return; }
+  settingsAgain = true; navigateToSettingsSubtab('menu'); document.getElementById('panel').scrollTop = 0;
 }
 function renderSettings(){
   const panel = document.getElementById('panel');
   const isManager = state.role === 'manager';
-  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding'];
+  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
-  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Contact numbers and links' : 'Routes and contacts', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Account Details', boarding:'Boarding time' };
+  if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
+  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Contacts and tracking' : 'Contacts, tracking and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Account Details', boarding:'Boarding time' };
+  const page = ['reports', 'customers'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
-    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${t('More')}</button>
-    <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>
+    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(window.inBoatSettings?.() ? window.settingsBoatName() : t(page ? 'More' : 'Settings'))}</button>
+    <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>${window.whichBoat?.(state.settingsTab) || ''}
     <div id="settings-body"></div>`;
-  document.getElementById('settings-back-btn').addEventListener('click', () => { state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
+  document.getElementById('settings-back-btn').addEventListener('click', () => { if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
   ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, boarding:() => boardingTime.draw() })[state.settingsTab]();
 }
 // The owner's own details, for all their boats.
