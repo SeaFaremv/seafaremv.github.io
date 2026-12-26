@@ -1556,7 +1556,7 @@ function renderStaffGate(){
           <p>${t(mode === 'signin' ? "Sign in with your mobile number" : mode === 'pin' ? "Enter the PIN the boat owner gave you" : "Ask the boat owner to let you in")}</p>
         </div>
         <div id="staff-gate-body"></div>
-        <div class="fl-stack" style="margin:16px auto 0;max-width:340px;">
+        <div class="fl-stack" style="margin:12px 0 0;">
           ${[['signin', 'Sign in with your mobile number'], ['pin', 'I got a PIN from the boat owner'], ['request', 'Request Access']]
             .filter(([m]) => m !== mode && (m === 'signin' || CURRENT_BOAT_ID)).map(([m, words]) => `<button type="button" class="btn btn-ghost" data-gm="${m}">${t(words)}</button>`).join('')}
         </div>
@@ -7538,7 +7538,7 @@ function renderBoatSuspendedPage(boat){
   const area = document.getElementById('gate-area');
   const warning = suspensionDeleteWarning(boat.suspended_at);
   area.innerHTML = `
-    <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
+    <div class="gate-page">
       <div class="panel">
         <button class="btn btn-ghost" id="boat-suspended-back-btn" style="margin-bottom:14px;">${t("\u2190 Back")}</button>
         <h2 style="margin-bottom:6px;">${escapeHtml(boat.name)}</h2>
@@ -7784,7 +7784,7 @@ function renderChoosePlanScreen(){
   // submitting.
   const proPending = !!(state.settings && state.settings.proRequestPending);
   area.innerHTML = `
-    <div style="max-width:680px;margin:0 auto;padding:20px 16px 60px;">
+    <div class="gate-page">
       <div class="panel plan-panel">
         <div class="plan-hero">
           <div class="plan-hero-waves"></div>
@@ -7860,8 +7860,7 @@ function renderOwnerTypeQuestion(){
       <h2>${t('What do you own?')}</h2>
       <p>${t('We set the app up for your boats.')}</p>
       ${OWNER_TYPES.map(o => `<button type="button" class="sf-choice" data-owns="${escapeHtml(o.id)}"><span class="ic">${uiIcon(o.icon)}</span><span><b>${t(o.name)}</b><small>${t(o.hint)}</small></span></button>`).join('')}
-      <button type="button" class="btn btn-ghost" id="owns-login-btn" style="width:100%;margin-top:6px;">${t('Already registered? Log in')}</button>
-      <button type="button" class="btn btn-ghost" id="owns-back-btn" style="width:100%;border-color:transparent;">${t('Back')}</button>
+      <div class="gate-links"><button type="button" class="btn-link" id="owns-back-btn">${t('Back')}</button><button type="button" class="btn-link" id="owns-login-btn">${t('Already registered? Log in')}</button></div>
     </div>`;
   area.querySelectorAll('[data-owns]').forEach(b => b.addEventListener('click', () => { state.signupOwns = b.dataset.owns; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); }));
   document.getElementById('owns-login-btn').addEventListener('click', () => { state.orgScreen = 'login'; state.orgError = ''; renderOrgArea(); });
@@ -7871,7 +7870,7 @@ function renderSignupForm(){
   if(!state.signupOwns){ renderOwnerTypeQuestion(); return; }
   const area = document.getElementById('gate-area');
   area.innerHTML = `
-    <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
+    <div class="gate-page">
       <div class="panel">
         <h2>${t("Register your company")}</h2>
         <p class="sub">${t("All your boats go under one company. You add them next.")}</p>
@@ -7883,17 +7882,14 @@ function renderSignupForm(){
         <label for="su-mobile">${t("Owner's personal mobile number *")}</label>
         <input type="tel" id="su-mobile" autocomplete="off">
 
-        <button type="button" class="btn-link" id="su-extras-btn">${t("More details (optional)")}</button>
-        <div id="su-extras-summary" class="tag-meta" style="margin:0 0 14px;"></div>
-
-        <label style="margin-top:6px;">Set your PIN *</label>
+        <label for="su-passkey">${t('Set your PIN *')}</label>
         <input type="password" id="su-passkey" placeholder="${t("At least 6 characters")}" autocomplete="new-password">
-        <p class="sub" style="margin-top:-10px;">${t("You'll log in later with your mobile number as your username and this PIN.")}</p>
+        <p class="fl-hint" style="margin:-6px 0 4px;">${t('You log in later with your mobile number and this PIN.')}</p>
+        <button type="button" class="btn-link" id="su-extras-btn" style="font-size:calc(13.5px * var(--en-scale));">${t("More details (optional)")}</button><span id="su-extras-summary" class="tag-meta" style="margin-inline-start:8px;"></span>
 
         <div class="pin-error" id="su-error">${escapeHtml(state.orgError || '')}</div>
-        <button class="btn btn-primary" id="su-submit-btn" style="width:100%;margin:10px 0;">${t("Sign Up")}</button>
-        <button class="btn btn-ghost" id="su-login-instead-btn" style="width:100%;margin-bottom:8px;">${t("Already registered? Log in")}</button>
-        <button class="btn btn-ghost" id="su-back-btn" style="width:100%;border-color:transparent;">${t("Back")}</button>
+        <button class="btn btn-primary" id="su-submit-btn" style="width:100%;">${t("Sign Up")}</button>
+        <div class="gate-links"><button type="button" class="btn-link" id="su-back-btn">${t("Back")}</button><button type="button" class="btn-link" id="su-login-instead-btn">${t("Already registered? Log in")}</button></div>
       </div>
     </div>
   `;
@@ -7920,7 +7916,7 @@ function renderSuExtrasSummary(){
   if(!el) return;
   const x = state.signupExtras || {};
   const filledCount = Object.values(x).filter(v => (v || '').trim()).length;
-  el.textContent = filledCount ? `${t('Added')}: ${filledCount} ${t('field(s)')}` : t('Nothing added yet \u2014 all optional, can be filled in later from Settings.');
+  el.textContent = filledCount ? `${t('Added')}: ${filledCount} ${t('field(s)')}` : '';
 }
 function openSignupExtrasPopup(){
   closeSignupExtrasPopup();
@@ -8232,22 +8228,20 @@ function renderOrgLogin(){
   area.innerHTML = `
     <div class="sf-welcome">
       <h2>${t('Sign in to seePlan')}</h2>
-      <p>${t('Boat owners sign in with their mobile number and password.')}</p>
+      <p>${t('With your mobile number and password.')}</p>
       <div class="sf-card">
         <label for="ol-mobile">${t('Your mobile number')}</label>
         <input type="tel" id="ol-mobile" autocomplete="username">
         <label for="ol-passkey">${t('Password')}</label>
         <input type="password" id="ol-passkey" autocomplete="current-password">
-        <label class="fl-tick" for="ol-keep" style="margin-top:12px;"><input type="checkbox" id="ol-keep" checked><span>${t('Keep me logged in')}</span></label>
+        <div class="keep-row"><label for="ol-keep"><input type="checkbox" id="ol-keep" checked>${t('Keep me logged in')}</label><button type="button" class="btn-link" id="ol-forgot-link">${t('Forgot password?')}</button></div>
         <div class="pin-error" id="ol-error" role="alert">${escapeHtml(t(state.orgError || ''))}</div>
         <p class="fl-hint" id="ol-wait-note" style="display:none;">${t('This can take up to a minute if the server has been idle.')}</p>
         <button type="button" class="btn btn-primary btn-lg" id="ol-submit-btn">${t('Log In')}</button>
-        <button type="button" class="btn-link" id="ol-forgot-link" style="margin-top:8px;">${t('Forgot password?')}</button>
         <p class="sf-or">${t('New to seePlan?')}</p>
         <button type="button" class="btn btn-ghost btn-lg" id="landing-signup-btn">${t('Create an account')}</button>
       </div>
-      <button type="button" class="sf-choice" id="landing-staff-btn" style="margin-top:12px;"><span class="ic">${uiIcon('staff')}</span><span><b>${t('Staff sign in')}</b><small>${t('With your mobile number')}</small></span></button>
-      <button type="button" class="sf-choice" id="landing-customer-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('I am a customer')}</b><small>${t('Book a speedboat, send or find cargo')}</small></span></button>
+      <div class="gate-ways"><button type="button" class="btn btn-ghost" id="landing-staff-btn">${uiIcon('staff')}${t('Staff sign in')}</button><button type="button" class="btn btn-ghost" id="landing-customer-btn">${uiIcon('speed')}${t('I am a customer')}</button></div>
     </div>
   `;
   document.getElementById('landing-staff-btn').addEventListener('click', () => { location.hash = INTERNAL_HASH; });
@@ -8390,7 +8384,7 @@ function renderFirstBoat(){
   const area = document.getElementById('gate-area'), org = state.orgData || {}, fresh = state.justSignedUp;
   const kind = org.ownerType === 'speedboat' ? 'speedboat' : 'cargo';
   area.innerHTML = `
-    <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
+    <div class="gate-page">
       <div class="panel">
         <h2>${escapeHtml(org.companyName || org.ownerName || '')}</h2>
         <p class="sub">${t(fresh ? 'Your company is ready. Now add your first boat. It is free.' : 'You have no boat yet. Your first one is free.')}</p>
@@ -8448,7 +8442,7 @@ function renderOrgDashboard(){
   const org = state.orgData || {};
   const boats = state.orgBoats || [];
   area.innerHTML = `
-    <div style="max-width:600px;margin:0 auto;padding:20px 16px 60px;">
+    <div class="gate-page">
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
           <h2 style="margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">

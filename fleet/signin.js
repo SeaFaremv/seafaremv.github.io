@@ -170,7 +170,7 @@ function askSmsCode(mobile, first, ask){
     lockBodyScroll();
     const box = document.createElement('div'), el = id => box.querySelector('#smscode-' + id);
     box.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
-    box.innerHTML = `<form class="panel" role="dialog" aria-modal="true" aria-label="${t('Code from the message')}" novalidate style="max-width:400px;width:100%;margin:0;">
+    box.innerHTML = `<form class="panel gate-form-box" role="dialog" aria-modal="true" aria-label="${t('Code from the message')}" novalidate style="max-width:400px;width:100%;margin:0;">
       <h3>${t('Confirm your number')}</h3><p class="sub">${esc(tf('We sent a code to {n}.', { n: mobile }))}</p>
       <label for="smscode-code">${t('Code from the message')}</label><input type="text" id="smscode-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
       <div class="pin-error" id="smscode-error" role="alert"></div>
