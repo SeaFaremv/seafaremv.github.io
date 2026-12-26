@@ -1788,7 +1788,7 @@ async function boatCapReached(organizationId){
 // Shared by the manual admin-approval path below and the automatic Pro
 // grant path in POST /api/boat-requests -- both end with an identical new
 // boat row, pre-filled the same way from the org's own info.
-async function createBoatForOrganization(organizationId, boatName, kind){
+async function createBoatForOrganization(organizationId, boatName, kind, contact){
   const boatId = crypto.randomBytes(8).toString('hex');
   await sql`
     INSERT INTO boats (id, organization_id, name, is_primary, status, kind)
@@ -1801,11 +1801,11 @@ async function createBoatForOrganization(organizationId, boatName, kind){
   // per boat from here on.
   const orgRows = await sql`SELECT contact_number, bank_account_name, bank_account_number FROM organizations WHERE id = ${organizationId}`;
   const org = orgRows[0];
-  if(org && (org.bank_account_name || org.bank_account_number || org.contact_number)){
+  if(org && (org.bank_account_name || org.bank_account_number || org.contact_number || contact)){
     const initialSettings = {
       bankAccountName: encryptField(decryptField(org.bank_account_name, organizationId) || '', boatId),
       bankAccountNumber: encryptField(decryptField(org.bank_account_number, organizationId) || '', boatId),
-      tripDefaults: { boatContacts: org.contact_number || '', trackingLink: '', viberLink: '' },
+      tripDefaults: { boatContacts: contact || org.contact_number || '', trackingLink: '', viberLink: '' },
     };
     await sql`
       INSERT INTO app_data (boat_id, key, value, updated_at)
@@ -2314,11 +2314,20 @@ async function notifyAdmin(type, message, ref){
   await sendAdminPush(type, message);
 }
 
+// The company every boat of an owner belongs to. Its name is kept in
+// organizations.boat_name, from when an account was named after its one boat.
+const companyName = v => typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
+const COMPANY_TAKEN = 'That company name is already taken. Choose a different one.';
 const goodKind = (v, otherwise) => ['cargo', 'speedboat'].includes(v) ? v : otherwise;
 app.post('/api/signup', async (req, res) => {
   try{
     const b = req.body || {};
-    const required = ['boatName','ownerName','mobile','passkey'];
+    // The company signs up, and boats are added under it. A page from before
+    // that sends only a boat name, and still gets its boat at once.
+    const company = companyName(b.companyName) || companyName(b.boatName);
+    if(!company) return res.status(400).json({ ok:false, error:'Enter the name of your company.' });
+    if(company.length > 80) return res.status(400).json({ ok:false, error:'That name is too long.' });
+    const required = ['ownerName','mobile','passkey'];
     for(const f of required){
       if(!b[f] || !String(b[f]).trim()) return res.status(400).json({ ok:false, error:`Missing ${f}.` });
     }
@@ -2335,11 +2344,9 @@ app.post('/api/signup', async (req, res) => {
     const emailLower = String(b.gmail || '').trim().toLowerCase();
     const mobileDigits = parseNumbers(b.mobile)[0];
 
-    // The first boat's name doubles as the owner's login username, so it
-    // has to be unique across every organization -- otherwise two owners
-    // could collide and neither could log in reliably.
-    const existing = await sql`SELECT id FROM organizations WHERE lower(boat_name) = lower(${b.boatName})`;
-    if(existing.length > 0) return res.status(409).json({ ok:false, error:'That boat name is already taken as a username. Choose a different one.' });
+    // One company, one name.
+    const existing = await sql`SELECT id FROM organizations WHERE lower(boat_name) = lower(${company})`;
+    if(existing.length > 0) return res.status(409).json({ ok:false, error: COMPANY_TAKEN });
 
     // Every individual number entered (both fields can carry more than
     // one number, e.g. "7777777 / 9999999") gets checked two ways:
@@ -2412,16 +2419,16 @@ app.post('/api/signup', async (req, res) => {
       INSERT INTO organizations (
         id, boat_name, owner_name, contact_number, gmail, mobile, passkey_hash,
         bank_account_name, bank_account_number, tracking_link, viber_link,
-        social_links, routes, totp_secret, plan_limits_enabled, owner_type
+        social_links, routes, totp_secret, plan_limits_enabled, owner_type, company_named
       ) VALUES (
-        ${orgId}, ${b.boatName}, ${b.ownerName}, ${effectiveContactNumber}, ${b.gmail || null}, ${b.mobile}, ${passkeyHash},
+        ${orgId}, ${company}, ${b.ownerName}, ${effectiveContactNumber}, ${b.gmail || null}, ${b.mobile}, ${passkeyHash},
         ${b.bankAccountName ? encryptField(b.bankAccountName, orgId) : null}, ${b.bankAccountNumber ? encryptField(b.bankAccountNumber, orgId) : null}, ${b.trackingLink || null}, ${b.viberLink || null},
-        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, ${totpSecret}, true, ${ownerType}
+        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, ${totpSecret}, true, ${ownerType}, ${!!companyName(b.companyName)}
       )
     `;
 
-    const boatId = crypto.randomBytes(8).toString('hex');
-    await sql`
+    const boatId = b.boatName ? crypto.randomBytes(8).toString('hex') : null;
+    if(boatId) await sql`
       INSERT INTO boats (id, organization_id, name, is_primary, status, kind)
       VALUES (${boatId}, ${orgId}, ${b.boatName}, true, 'active', ${boatKind})
     `;
@@ -2430,9 +2437,9 @@ app.post('/api/signup', async (req, res) => {
     await sql`DELETE FROM signup_email_otps WHERE email = ${emailLower}`;
 
     if(priorDeletion.length > 0){
-      await notifyAdmin('resignup_after_deletion', `${b.ownerName} (${b.mobile}) signed up again as "${b.boatName}" -- was previously deleted ("${priorDeletion[0].boat_name}", removed ${priorDeletion[0].deleted_at.toISOString().slice(0,10)}).`, { type:'organization', id: orgId });
+      await notifyAdmin('resignup_after_deletion', `${b.ownerName} (${b.mobile}) signed up again as "${company}" -- was previously deleted ("${priorDeletion[0].boat_name}", removed ${priorDeletion[0].deleted_at.toISOString().slice(0,10)}).`, { type:'organization', id: orgId });
     } else {
-      await notifyAdmin('new_signup', `New signup: ${b.ownerName} created boat "${b.boatName}".`, { type:'organization', id: orgId });
+      await notifyAdmin('new_signup', `New signup: ${b.ownerName} created "${company}".`, { type:'organization', id: orgId });
     }
 
     // Pre-fill this boat's own Payment Details and Trip Defaults contact
@@ -2440,7 +2447,7 @@ app.post('/api/signup', async (req, res) => {
     // if they didn't fill in a separate boat contact number), so this
     // always runs rather than only when contactNumber/bank fields were
     // filled in.
-    {
+    if(boatId){
       const initialSettings = {
         bankAccountName: b.bankAccountName ? encryptField(b.bankAccountName, boatId) : '',
         bankAccountNumber: b.bankAccountNumber ? encryptField(b.bankAccountNumber, boatId) : '',
@@ -2453,8 +2460,8 @@ app.post('/api/signup', async (req, res) => {
       `;
     }
 
-    await booking.boatAdded(orgId, boatKind);
-    res.json({ ok:true, token: await auth.createSession({ role:'owner', organizationId: orgId }), organizationId: orgId, ownerType, boatKind, boatId, totpSecret });
+    if(boatId) await booking.boatAdded(orgId, boatKind);
+    res.json({ ok:true, token: await auth.createSession({ role:'owner', organizationId: orgId }), organizationId: orgId, ownerType, boatKind: boatId ? boatKind : null, boatId, totpSecret });
   }catch(e){
     console.error(e);
     res.status(500).json({ ok:false, error:'Could not create your account. Try again.' });
@@ -2480,14 +2487,14 @@ app.post('/api/speedboat-interest', limit('interest', 10, 60), async (req, res) 
 });
 
 app.post('/api/org-reset/totp-verify', async (req, res) => {
-  const boatName = (req.body && req.body.boatName || '').trim();
+  const mobile = String((req.body && req.body.mobile) || '').trim();
   const code = (req.body && req.body.code || '').trim();
-  const generic = { ok: false, error: 'Incorrect boat name or code.' };
-  if (!boatName || !code || !/^\d{6}$/.test(code)) return res.status(400).json(generic);
+  const generic = { ok: false, error: 'Incorrect mobile number or code.' };
+  if (!mobile || !code || !/^\d{6}$/.test(code)) return res.status(400).json(generic);
   try {
-    const right = await startAttempt(req, res, `reset:${boatName.toLowerCase()}`);
+    const right = await startAttempt(req, res, `reset:${mobile}`);
     if (!right) return;
-    const rows = await sql`SELECT id, totp_secret FROM organizations WHERE lower(boat_name) = lower(${boatName})`;
+    const rows = await sql`SELECT id, totp_secret FROM organizations WHERE trim(mobile) = ${mobile}`;
     const org = rows[0];
     if (!org || !org.totp_secret) return res.status(400).json(generic);
     const valid = authenticator.verify({ token: code, secret: org.totp_secret });
@@ -2537,7 +2544,7 @@ async function ownerAccount(org){
   return {
     ok:true,
     organization: {
-      id: org.id, boatName: org.boat_name, ownerName: org.owner_name, ownerType: org.owner_type,
+      id: org.id, boatName: org.boat_name, companyName: org.boat_name, companyNamed: org.company_named, ownerName: org.owner_name, ownerType: org.owner_type,
       contactNumber: org.contact_number, gmail: org.gmail, mobile: org.mobile,
       bankAccountName: decryptField(org.bank_account_name, org.id), bankAccountNumber: decryptField(org.bank_account_number, org.id),
       trackingLink: org.tracking_link, viberLink: org.viber_link,
@@ -2580,6 +2587,23 @@ app.get('/api/org/me', requireOwner, async (req, res) => {
   }
 });
 
+// The owner names their company, or changes its name.
+app.put('/api/org/company', requireOwner, async (req, res) => {
+  try{
+    const { organizationId } = req.session, name = companyName(req.body && req.body.name);
+    if(!name) return res.status(400).json({ ok:false, error:'Enter the name of your company.' });
+    if(name.length > 80) return res.status(400).json({ ok:false, error:'That name is too long.' });
+    const taken = await sql`SELECT id FROM organizations WHERE lower(boat_name) = lower(${name}) AND id <> ${organizationId}`;
+    if(taken.length) return res.status(409).json({ ok:false, error: COMPANY_TAKEN });
+    await sql`UPDATE organizations SET boat_name = ${name}, company_named = true WHERE id = ${organizationId}`;
+    res.json({ ok:true, companyName: name });
+  }catch(e){
+    if(e.code === '23505') return res.status(409).json({ ok:false, error: COMPANY_TAKEN });
+    console.error(e);
+    res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
+  }
+});
+
 // Owner requests an additional boat.
 //
 // Payment + admin approval is a non-Pro-only gate. A Pro org already pays
@@ -2603,7 +2627,7 @@ app.post('/api/boat-requests', requireOwner, async (req, res) => {
       if(await boatCapReached(organizationId)){
         return res.status(400).json({ ok:false, error:'You\u2019ve reached the 15-boat limit for your plan. Contact support if you need more.' });
       }
-      const boatId = await createBoatForOrganization(organizationId, requestedBoatName, kind);
+      const boatId = await createBoatForOrganization(organizationId, requestedBoatName, kind, String(req.body.contactNumber || '').trim().slice(0, 80));
       // Informational only -- nothing for the admin to act on, so this
       // goes through the same notify type as any other new boat, not
       // 'pending_request' (which implies action is needed).
@@ -2654,11 +2678,11 @@ app.post('/api/pro-requests', requireBoat('owner'), async (req, res) => {
 app.post('/api/boats/first-free', requireOwner, async (req, res) => {
   try{
     const { organizationId } = req.session;
-    const { boatName } = req.body || {};
+    const boatName = companyName(req.body && req.body.boatName), contact = String((req.body && req.body.contactNumber) || '').trim();
     if(!boatName){
       return res.status(400).json({ ok:false, error:'Missing required fields.' });
     }
-    const rows = await sql`SELECT contact_number, bank_account_name, bank_account_number, owner_type FROM organizations WHERE id = ${organizationId}`;
+    const rows = await sql`SELECT contact_number, bank_account_name, bank_account_number, tracking_link, viber_link, owner_type FROM organizations WHERE id = ${organizationId}`;
     const org = rows[0];
     const kind = goodKind(req.body.kind, org.owner_type === 'speedboat' ? 'speedboat' : 'cargo');
     const existing = await sql`SELECT id FROM boats WHERE organization_id = ${organizationId} LIMIT 1`;
@@ -2671,11 +2695,11 @@ app.post('/api/boats/first-free', requireOwner, async (req, res) => {
       VALUES (${boatId}, ${organizationId}, ${boatName}, true, 'active', ${kind})
     `;
     await booking.boatAdded(organizationId, kind);
-    if(org.bank_account_name || org.bank_account_number || org.contact_number){
+    {
       const initialSettings = {
         bankAccountName: encryptField(decryptField(org.bank_account_name, organizationId) || '', boatId),
         bankAccountNumber: encryptField(decryptField(org.bank_account_number, organizationId) || '', boatId),
-        tripDefaults: { boatContacts: org.contact_number || '', trackingLink: '', viberLink: '' },
+        tripDefaults: { boatContacts: contact || org.contact_number || '', trackingLink: org.tracking_link || '', viberLink: org.viber_link || '' },
       };
       await sql`
         INSERT INTO app_data (boat_id, key, value, updated_at)

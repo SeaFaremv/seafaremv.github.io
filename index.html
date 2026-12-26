@@ -1830,16 +1830,16 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=22">
-<link rel="stylesheet" href="/fleet/glass.css?v=22">
-<script src="/fleet/fleet.js?v=22"></script>
-<script src="/fleet/area.js?v=22"></script>
-<script src="/fleet/staff.js?v=22"></script>
-<script src="/fleet/crew.js?v=22"></script>
-<script src="/fleet/signin.js?v=22"></script>
-<script src="/fleet/booking.js?v=22"></script>
-<script src="/fleet/money.js?v=22"></script>
-<script src="/fleet/public.js?v=22"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=23">
+<link rel="stylesheet" href="/fleet/glass.css?v=23">
+<script src="/fleet/fleet.js?v=23"></script>
+<script src="/fleet/area.js?v=23"></script>
+<script src="/fleet/staff.js?v=23"></script>
+<script src="/fleet/crew.js?v=23"></script>
+<script src="/fleet/signin.js?v=23"></script>
+<script src="/fleet/booking.js?v=23"></script>
+<script src="/fleet/money.js?v=23"></script>
+<script src="/fleet/public.js?v=23"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -8837,6 +8837,7 @@ let settingsPart = '', settingsAgain = false; // the part that is open, and whet
 function settingsParts(){
   const owner = state.role === 'owner', speed = window.isSpeedboat?.(), both = window.ownsBoth?.(), trips = speed || both;
   return [
+    ['company', 'Company', 'staff', [owner && moreRow('staff','Company and owner','data-sub="me"')]],
     ['fleet', 'Fleet', speed ? 'speed' : 'fleet', [
       owner && moreRow(speed ? 'speed' : 'fleet','Boats','data-sub="boats"'),
       owner && trips && moreRow('seat','Boarding time','data-sub="boarding"'),
@@ -8855,7 +8856,6 @@ function settingsParts(){
     ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
     ['payment', 'Payment', 'card', [owner && moreRow('money','Payment Details','data-sub="owner"')]],
     ['app', 'App', 'phone', [
-      owner && moreRow('staff','Account Details','data-sub="me"'),
       moreRow('text','Text size and dark mode','data-act="prefs"'),
       owner && !isProAccount() && moreRow('star','Upgrade to Pro','data-act="pro"'),
     ]],
@@ -8903,7 +8903,7 @@ function renderSettings(){
   const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
   if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
-  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Contacts and tracking' : 'Contacts, tracking and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Account Details', boarding:'Boarding time' };
+  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Contacts and tracking' : 'Contacts, tracking and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time' };
   const page = ['reports', 'customers'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
     <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(window.inBoatSettings?.() ? window.settingsBoatName() : t(page ? 'More' : 'Settings'))}</button>
@@ -8920,7 +8920,11 @@ function renderAccountDetails(){
     const row = (label, html) => `<div class="sf-row" style="cursor:default;"><span class="grow">${t(label)}</span><span class="end" style="min-width:0;overflow-wrap:anywhere;">${html || '\u2014'}</span></div>`;
     body.innerHTML = `
       ${state.orgSignupTotpSecret ? `<div class="note" style="margin-bottom:14px;"><b>Save this authenticator secret now \u2014 it won't be shown again:</b><br><span class="mono" style="word-break:break-all;">${escapeHtml(state.orgSignupTotpSecret)}</span></div>` : ''}
+      <form id="company-form" novalidate><label for="company-name">${t('Company name')}</label><input type="text" id="company-name" maxlength="80" autocomplete="off" value="${escapeHtml(org.companyName || '')}">
+        <p class="sub" style="margin-top:-8px;">${t('All your boats are under this company.')}</p><div class="pin-error" id="company-error" role="alert"></div>
+        <button type="submit" class="btn btn-primary" id="company-save" style="width:100%;margin-bottom:16px;">${t('Save')}</button></form>
       <div class="sf-list">
+        ${row('Boats', String((state.orgBoats || []).length))}
         ${row('Owner', escapeHtml(org.ownerName))}
         ${row('Owner mobile', org.mobile ? telLink(org.mobile) : '')}
         ${row('Boat contact', org.contactNumber ? telLink(org.contactNumber) : '')}
@@ -8931,8 +8935,22 @@ function renderAccountDetails(){
         ${isOrgPro() && org.proExpiresAt ? row('Pro until', escapeHtml(fmtDMY(String(org.proExpiresAt).slice(0, 10)))) : ''}
       </div>`;
     wireTruncatableLinks(['acct-tracking-link', 'acct-viber-link']);
+    document.getElementById('company-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const name = document.getElementById('company-name').value.trim(), error = document.getElementById('company-error'), button = document.getElementById('company-save');
+      error.textContent = name ? '' : t('Enter the name of your company.');
+      if(!name || button.disabled) return;
+      button.disabled = true;
+      try{
+        const res = await api('/api/org/company', { method: 'PUT', body: { name } }), data = await res.json().catch(() => ({}));
+        if(!res.ok || !data.ok){ error.textContent = t(data.error || 'Could not save. Check your connection and try again.'); return; }
+        Object.assign(state.orgData, { companyName: data.companyName, companyNamed: true });
+        showToast(t('Saved'));
+      }catch(err){ console.error('company name failed', err); error.textContent = t('Could not save. Check your connection and try again.'); }
+      finally{ button.disabled = false; }
+    });
   };
-  if(state.orgData){ draw(); return; }
+  if(state.orgData && state.orgBoats){ draw(); return; }
   body.innerHTML = `<div class="empty">${t('Loading\u2026')}</div>`;
   loadOrg().then(ok => {
     if(!body.isConnected) return;
@@ -10382,7 +10400,7 @@ function adminMatchesSearch(query, ...fields){
   return fields.some(f => String(f || '').toLowerCase().includes(q));
 }
 const ADMIN_SEARCH_PLACEHOLDERS = {
-  organizations: 'Search by boat name, owner, or mobile\u2026',
+  organizations: 'Search by company, owner, or mobile\u2026',
   requests: 'Search by boat name or owner\u2026',
   blocked: 'Search by name or mobile number\u2026',
   proRequests: 'Search by boat name or owner\u2026',
@@ -10413,8 +10431,8 @@ function renderAdminTabBody(){
         <button type="button" class="settings-block" data-open-org="${o.id}" style="display:block;width:100%;text-align:left;cursor:pointer;">
           <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">
             <div>
-              <h3 style="margin-bottom:4px;">${escapeHtml(o.owner_name)} \u2192</h3>
-              <p class="sub" style="margin-bottom:8px;">${escapeHtml(o.mobile || '')}</p>
+              <h3 style="margin-bottom:4px;">${escapeHtml(o.boat_name)} \u2192</h3>
+              <p class="sub" style="margin-bottom:8px;">${escapeHtml([o.owner_name, o.mobile].filter(Boolean).join(', '))}</p>
             </div>
             <span class="status-pill ${o.status==='suspended'?'status-in_transit':'status-delivered'}">${escapeHtml(o.status)}</span>
           </div>
@@ -10663,7 +10681,7 @@ function renderOrgArea(){
     if(state.showPlanChoice){ renderChoosePlanScreen(); return; }
     // Right after signing up the boat list stays: it shows the secret once.
     if(!state.orgSignupTotpSecret && !state.boatRequestOpen && openOwnerHome()) return;
-    renderOrgDashboard();
+    if(!(state.orgBoats || []).length) renderFirstBoat(); else renderOrgDashboard();
     return;
   }
   if(state.orgScreen === 'signup') renderSignupForm();
@@ -10832,20 +10850,17 @@ function renderSignupForm(){
   area.innerHTML = `
     <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
       <div class="panel">
-        <h2>${t("Register a boat")}</h2>
-        <p class="sub">${t("Your first boat is free")}</p>
+        <h2>${t("Register your company")}</h2>
+        <p class="sub">${t("All your boats go under one company. You add them next.")}</p>
 
-        <label>${t("Owner name *")}</label>
+        <label for="su-company">${t("Company name *")}</label>
+        <input type="text" id="su-company" maxlength="80" placeholder="${t("e.g. GreenLine Maldives")}" autocomplete="off">
+        <label for="su-owner-name">${t("Owner name *")}</label>
         <input type="text" id="su-owner-name" placeholder="e.g. Ahmed Bassam" autocomplete="off">
-        <label>${t("Owner's personal mobile number *")}</label>
+        <label for="su-mobile">${t("Owner's personal mobile number *")}</label>
         <input type="tel" id="su-mobile" autocomplete="off">
-        ${state.signupOwns === 'both' ? `
-          <label for="su-boat-kind">${t('What kind of boat is your first one?')}</label>
-          <select id="su-boat-kind"><option value="cargo" selected>${t('Cargo boat')}</option><option value="speedboat">${t('Speedboat')}</option></select>` : ''}
-        <label>${t("Boat name *")}</label>
-        <input type="text" id="su-boat-name" placeholder="${t("e.g. GreenLine Cargo")}" autocomplete="off">
 
-        <button type="button" class="btn-link" id="su-extras-btn">${t("Additional Setup Information (optional)")}</button>
+        <button type="button" class="btn-link" id="su-extras-btn">${t("More details (optional)")}</button>
         <div id="su-extras-summary" class="tag-meta" style="margin:0 0 14px;"></div>
 
         <label style="margin-top:6px;">Set your PIN *</label>
@@ -11204,7 +11219,7 @@ async function submitVerifySignupOtp(){
   }
 }
 
-const SIGNUP_FIELD_IDS = ['su-boat-name','su-owner-name','su-mobile','su-passkey'];
+const SIGNUP_FIELD_IDS = ['su-company','su-owner-name','su-mobile','su-passkey'];
 function clearFieldErrors(ids){ ids.forEach(id => document.getElementById(id)?.classList.remove('field-error')); }
 function markFieldError(id, clearValue){
   const el = document.getElementById(id);
@@ -11221,7 +11236,7 @@ async function submitSignup(){
 
   const extras = state.signupExtras || defaultSignupExtras();
   const body = {
-    boatName: val('su-boat-name'),
+    companyName: val('su-company'),
     ownerName: val('su-owner-name'),
     contactNumber: extras.contactNumber,
     mobile: val('su-mobile'),
@@ -11234,10 +11249,9 @@ async function submitSignup(){
     socialLinks: extras.socialLinks.split('\n').map(s=>s.trim()).filter(Boolean),
     passkey: val('su-passkey'),
     ownerType: state.signupOwns,
-    boatKind: state.signupOwns === 'both' ? val('su-boat-kind') : state.signupOwns,
   };
 
-  const requiredMap = { boatName:'su-boat-name', ownerName:'su-owner-name', mobile:'su-mobile', passkey:'su-passkey' };
+  const requiredMap = { companyName:'su-company', ownerName:'su-owner-name', mobile:'su-mobile', passkey:'su-passkey' };
   const missing = Object.keys(requiredMap).filter(k => !body[k]);
   if(missing.length){
     missing.forEach(k => markFieldError(requiredMap[k], false));
@@ -11270,28 +11284,26 @@ async function submitSignup(){
     if(res.ok && data.token){
       state.orgSignupTotpSecret = data.totpSecret;
       state.orgAuthed = true;
-      state.showPlanChoice = true;
       state.signupOwns = null;
       saveSession('owner', null, null, data.token);
       history.replaceState(null, '', '#org'); // so a refresh comes back to their boats
       state.orgData = {
-        id: data.organizationId, ownerType: data.ownerType, boatName: body.boatName, ownerName: body.ownerName,
+        id: data.organizationId, ownerType: data.ownerType, companyName: body.companyName, companyNamed: true, ownerName: body.ownerName,
         contactNumber: body.contactNumber || body.mobile, gmail: body.gmail, mobile: body.mobile,
         bankAccountName: body.bankAccountName, bankAccountNumber: body.bankAccountNumber,
         trackingLink: body.trackingLink, viberLink: body.viberLink,
         socialLinks: body.socialLinks, routes: body.routes,
       };
-      state.orgBoats = [{ id: data.boatId, name: body.boatName, is_primary: true, status: 'active', kind: data.boatKind }];
-      CURRENT_BOAT_ID = data.boatId;
-      window.rememberBoat?.({ id: data.boatId, kind: data.boatKind, ownerType: data.ownerType });
+      state.orgBoats = []; // the next screen adds the first one
       renderOrgArea();
+      document.getElementById('gate-area').scrollTop = 0; window.scrollTo(0, 0);
     } else if(data && data.blocked){
       errorEl.textContent = '';
       openBlockedNumberPopup(data);
     } else {
       const msg = (data && data.error) || 'Could not create your account.';
       errorEl.textContent = msg;
-      if(/boat name/i.test(msg)) markFieldError('su-boat-name', true);
+      if(/company/i.test(msg)) markFieldError('su-company', false);
       if(/mobile number is already in use/i.test(msg)) markFieldError('su-mobile', false);
     }
   }catch(e){
@@ -11686,6 +11698,61 @@ function showMaxBoatsPopup(){
   document.getElementById('max-boats-popup-close-btn').addEventListener('click', close);
   overlay.addEventListener('click', (e) => { if(e.target === overlay) close(); });
 }
+// A company without a boat: right after signing up, or when the last one was
+// deleted. The first boat is free and added at once.
+function renderFirstBoat(){
+  const area = document.getElementById('gate-area'), org = state.orgData || {}, fresh = !!state.orgSignupTotpSecret;
+  const kind = org.ownerType === 'speedboat' ? 'speedboat' : 'cargo';
+  area.innerHTML = `
+    <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
+      <div class="panel">
+        <h2>${escapeHtml(org.companyName || org.ownerName || '')}</h2>
+        <p class="sub">${t(fresh ? 'Your company is ready. Now add your first boat. It is free.' : 'You have no boat yet. Your first one is free.')}</p>
+        <form id="first-boat-form" novalidate>
+          <label for="first-boat-kind">${t('Kind of boat')}</label><select id="first-boat-kind"><option value="speedboat" ${kind === 'speedboat' ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${kind === 'cargo' ? 'selected' : ''}>${t('Cargo boat')}</option></select>
+          <label for="first-boat-name">${t('Boat name')}</label>
+          <input type="text" id="first-boat-name" maxlength="80" autocomplete="off">
+          <label for="first-boat-contact">${t('Contact number for this boat')}</label>
+          <input type="tel" id="first-boat-contact" autocomplete="off" value="${escapeHtml(org.contactNumber || org.mobile || '')}">
+          <div class="pin-error" id="first-boat-error" role="alert"></div>
+          <button type="submit" class="btn btn-primary btn-lg" id="first-boat-submit-btn" style="width:100%;">${t('Add boat')}</button>
+        </form>
+        <button type="button" class="btn btn-ghost" id="org-logout-btn" style="width:100%;margin-top:10px;border-color:transparent;">${t('Log out')}</button>
+      </div>
+    </div>`;
+  const val = id => document.getElementById(id).value.trim();
+  document.getElementById('org-logout-btn').addEventListener('click', logOutOfCompany);
+  document.getElementById('first-boat-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const error = document.getElementById('first-boat-error'), button = document.getElementById('first-boat-submit-btn');
+    clearFieldErrors(['first-boat-name', 'first-boat-contact']);
+    const boatName = val('first-boat-name'), contactNumber = val('first-boat-contact');
+    if(!boatName){ markFieldError('first-boat-name', false); error.textContent = t('Enter a name for your boat.'); return; }
+    if(!contactNumber){ markFieldError('first-boat-contact', false); error.textContent = t('Enter a contact number for this boat.'); return; }
+    if(button.disabled) return;
+    error.textContent = ''; button.disabled = true;
+    try{
+      const res = await api('/api/boats/first-free', { method: 'POST', body: { boatName, contactNumber, kind: val('first-boat-kind') } }), data = await res.json().catch(() => ({}));
+      // A lost answer to an earlier tap: the boat is there already.
+      const loaded = await loadOrg();
+      if(!(res.ok && data.ok) && !(loaded && state.orgBoats.length)){ error.textContent = t(data.error || 'Could not add your boat. Try again.'); button.disabled = false; return; }
+      if(!loaded){ state.orgData = null; state.orgBoats = null; }
+      if(data.boatId) CURRENT_BOAT_ID = data.boatId;
+      state.showPlanChoice = fresh && loaded;
+      renderOrgArea();
+      area.scrollTop = 0; window.scrollTo(0, 0);
+    }catch(err){
+      console.error('first boat failed', err);
+      button.disabled = false; error.textContent = t('Something went wrong. Try again.');
+    }
+  });
+}
+function logOutOfCompany(){
+  signOut('owner');
+  state.orgSignupTotpSecret = null; state.boatRequestOpen = false; state.orgScreen = 'login'; state.showPlanChoice = false;
+  resetDisplay();
+  renderOrgArea();
+}
 function renderOrgDashboard(){
   const area = document.getElementById('gate-area');
   const org = state.orgData || {};
@@ -11696,7 +11763,7 @@ function renderOrgDashboard(){
       <div class="panel">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
           <h2 style="margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-            <span>${escapeHtml(org.ownerName || '')}</span>
+            <span>${escapeHtml(org.companyName || org.ownerName || '')}</span>
             <span class="tag-meta" style="font-size:calc(13px * var(--en-scale));font-weight:400;">${org.mobile ? telLink(org.mobile) : ''}</span>
             ${isOrgPro() ? `<span class="status-pill status-delivered" style="font-size:calc(11.5px * var(--en-scale));vertical-align:middle;">PRO</span>` : ''}
           </h2>
@@ -11741,16 +11808,7 @@ function renderOrgDashboard(){
           `;
           }).join('')}
           </div>
-          ${boats.length === 0 ? `
-            <p class="sub" style="margin-bottom:10px;">${t("You don't have a boat yet — your first one is free, no approval needed.")}</p>
-            <label for="first-boat-kind">${t('Kind of boat')}</label><select id="first-boat-kind"><option value="speedboat" ${org.ownerType === 'speedboat' ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${org.ownerType === 'speedboat' ? '' : 'selected'}>${t('Cargo boat')}</option></select>
-            <label>${t("Boat name")}</label>
-            <input type="text" id="first-boat-name">
-            <label>${t("Boat contact number(s) *")}</label>
-            <input type="tel" id="first-boat-contact" placeholder="${t("e.g. 7777777 / 9999999")}">
-            <div class="pin-error" id="first-boat-error"></div>
-            <button class="btn btn-primary" id="first-boat-submit-btn" style="width:100%;">${t("+ Add Your Free Boat")}</button>
-          ` : `
+          ${`
             <button class="btn ${!isOrgPro() ? 'btn-ghost' : (!state.boatRequestOpen && boats.length >= MAX_BOATS_PER_ORG ? 'btn-ghost' : 'btn-amber')}" id="request-boat-toggle-btn" style="margin-top:10px;${!isOrgPro() || (!state.boatRequestOpen && boats.length >= MAX_BOATS_PER_ORG) ? 'opacity:0.65;' : ''}">${!isOrgPro() ? t('Upgrade to Add Another Boat') : (state.boatRequestOpen ? t('Cancel') : (boats.length >= MAX_BOATS_PER_ORG ? t('Maximum Boats Reached') : '+ Request Additional Boat'))}</button>
             ${(state.boatRequestOpen && isOrgPro()) ? `
               <div style="margin-top:14px;">
@@ -11785,12 +11843,7 @@ function renderOrgDashboard(){
   `;
 
   wireTruncatableLinks(['acct-tracking-link', 'acct-viber-link']);
-  document.getElementById('org-logout-btn').addEventListener('click', () => {
-    signOut('owner');
-    state.orgSignupTotpSecret = null; state.boatRequestOpen = false; state.orgScreen = 'login'; state.showPlanChoice = false;
-    resetDisplay();
-    renderOrgArea();
-  });
+  document.getElementById('org-logout-btn').addEventListener('click', logOutOfCompany);
   document.querySelectorAll('[data-open-dispatch]').forEach(b => b.addEventListener('click', async () => {
     const boatId = b.dataset.openDispatch;
     b.disabled = true;
@@ -11847,42 +11900,6 @@ function renderOrgDashboard(){
     state.boatRequestOpen = opening; state.orgError = '';
     if(opening) _boatRequestOpenedAt = Date.now();
     renderOrgDashboard();
-  });
-  document.getElementById('first-boat-submit-btn')?.addEventListener('click', async () => {
-    const errorEl = document.getElementById('first-boat-error');
-    const btn = document.getElementById('first-boat-submit-btn');
-    clearFieldErrors(['first-boat-name']);
-    const boatName = document.getElementById('first-boat-name').value.trim();
-    const contactNumber = document.getElementById('first-boat-contact').value.trim();
-    if(!boatName){ markFieldError('first-boat-name', false); errorEl.textContent = 'Enter a name for your boat.'; return; }
-    if(!contactNumber){ errorEl.textContent = 'Enter a contact number for this boat.'; return; }
-    // This org's first boat, so there's nothing to collide with yet --
-    // but the check stays here (rather than only in the additional-boat
-    // handler below) so this form behaves identically if it's ever
-    // reached with existing boats already on record.
-    if(boats.some(b => b.name.trim().toLowerCase() === boatName.toLowerCase())){
-      markFieldError('first-boat-name', false);
-      errorEl.textContent = t('You already have a boat with this name — use a different name.');
-      return;
-    }
-    errorEl.textContent = '';
-    btn.disabled = true; btn.textContent = 'Adding\u2026';
-    try{
-      const res = await api('/api/boats/first-free', { method:'POST', body: { boatName, contactNumber, kind: document.getElementById('first-boat-kind').value } });
-      const data = await res.json().catch(() => ({}));
-      if(res.ok && data.ok){
-        await loadOrg();
-        renderOrgDashboard();
-      } else {
-        btn.disabled = false; btn.textContent = t('+ Add Your Free Boat');
-        errorEl.textContent = (data && data.error) || 'Could not add your boat.';
-        markFieldError('first-boat-name', false);
-      }
-    }catch(e){
-      console.error('first-free boat failed', e);
-      btn.disabled = false; btn.textContent = t('+ Add Your Free Boat');
-      errorEl.textContent = 'Something went wrong. Try again.';
-    }
   });
   document.getElementById('req-boat-submit-btn')?.addEventListener('click', async () => {
     const errorEl = document.getElementById('req-boat-error');
@@ -12914,6 +12931,6 @@ applyStaticTranslations();
 
 init();
 </script>
-<script src="/fleet/motion.js?v=22"></script>
+<script src="/fleet/motion.js?v=23"></script>
 </body>
 </html>

@@ -1290,7 +1290,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   });
   await t.test('a new password signs the owner out everywhere', async () => {
     const C = await signUp();
-    const { token } = await post('/api/org-reset/totp-verify', { boatName: 'Boat ' + C.mobile, code: authenticator.generate(C.totpSecret) });
+    const { token } = await post('/api/org-reset/totp-verify', { mobile: C.mobile, code: authenticator.generate(C.totpSecret) });
     assert.equal((await post('/api/org-reset/confirm', { token, newPasskey: 'another1' })).status, 200);
     assert.equal((await get('/api/org/me', C.token)).status, 401);
     assert.equal((await post('/api/org-login', { mobile: C.mobile, passkey: 'another1' })).status, 200);
@@ -1406,6 +1406,33 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await get(`/api/google/oauth-callback?code=x&state=${A.boatId}`)).status, 400);
     const { url: link } = await get('/api/google/auth-url?boatId=' + A.boatId, A.token);
     assert.equal(new URL(link).searchParams.get('state').includes(A.boatId), false);
+  });
+  await t.test('a company signs up first and its boats are added under it', async () => {
+    const up = extra => post('/api/signup', { ownerName: 'Ann', passkey: '123456', ownerType: 'both', ...extra });
+    assert.equal((await up({ mobile: '7411111' })).status, 400);
+    assert.equal((await up({ mobile: '7411111', companyName: '   ' })).status, 400);
+    assert.equal((await up({ mobile: '7411111', companyName: 'x'.repeat(81) })).status, 400);
+    const C = await up({ mobile: '7411111', companyName: '  Atoll   Lines ', trackingLink: 'https://example.com/t' });
+    assert.deepEqual([C.status, C.boatId, C.boatKind], [200, null, null]);
+    assert.equal((await up({ mobile: '7411112', companyName: 'atoll lines' })).status, 409);
+    let me = await get('/api/org/me', C.token);
+    assert.deepEqual([me.organization.companyName, me.organization.companyNamed, me.boats.length], ['Atoll Lines', true, 0]);
+    const first = await post('/api/boats/first-free', { boatName: 'Speedy', contactNumber: '7000123', kind: 'speedboat' }, C.token);
+    assert.equal(first.status, 200);
+    assert.equal((await post('/api/boats/first-free', { boatName: 'Two', contactNumber: '7' }, C.token)).status, 400);
+    const { value } = await get(`/api/data/${first.boatId}/settings`, C.token);
+    assert.deepEqual(value.tripDefaults, { boatContacts: '7000123', trackingLink: 'https://example.com/t', viberLink: '' });
+    me = await get('/api/org/me', C.token);
+    assert.deepEqual([me.boats[0].name, me.boats[0].is_primary, me.boats[0].kind], ['Speedy', true, 'speedboat']);
+    // An account from before: named after its boat until the owner names it.
+    const D = await signUp(), name = (body, token) => call('PUT', '/api/org/company', { token, body });
+    assert.equal((await get('/api/org/me', D.token)).organization.companyNamed, false);
+    assert.equal((await name({ name: 'X' })).status, 401);
+    assert.equal((await name({ name: ' ' }, D.token)).status, 400);
+    assert.equal((await name({ name: 'ATOLL LINES' }, D.token)).status, 409);
+    assert.equal((await name({ name: 'Reef Lines' }, D.token)).status, 200);
+    me = await get('/api/org/me', D.token);
+    assert.deepEqual([me.organization.companyName, me.organization.companyNamed, me.boats[0].name], ['Reef Lines', true, 'Boat ' + D.mobile]);
   });
   await t.test('a suspended boat is closed to everybody', async () => {
     const C = await crew(await signUp());

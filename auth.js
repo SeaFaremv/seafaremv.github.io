@@ -14,6 +14,7 @@ module.exports = function createAuth(sql){
   // Adds what this version needs and changes nothing that already exists.
   async function ensureSchema(){
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS owner_type TEXT NOT NULL DEFAULT 'cargo'`;
+    await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS company_named BOOLEAN NOT NULL DEFAULT false`;
     await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'cargo'`;
     await sql`ALTER TABLE app_data ADD COLUMN IF NOT EXISTS save_id TEXT`;
     await sql`

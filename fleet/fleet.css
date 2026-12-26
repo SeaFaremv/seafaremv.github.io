@@ -18,7 +18,7 @@ button.fl-line{ cursor:pointer; }
 .fl-line .ic{ flex:none;display:flex;color:var(--brand); }
 .fl-line .ic svg{ width:22px;height:22px; }
 .fl-line:last-child{ border-bottom:0; }
-.fl-line .chev{ width:20px;height:20px;color:var(--ink-soft);flex:none; }
+.fl-line .chev,.fl-top .chev{ width:20px;height:20px;color:var(--ink-soft);flex:none; }
 .fl-stats div{ display:flex;justify-content:space-between;gap:12px;padding:5px 0;font-size:calc(14px * var(--en-scale)); }
 .fl-stats span{ color:var(--ink-soft); }
 .fl-stats b{ text-align:end;font-weight:500; }

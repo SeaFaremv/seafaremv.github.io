@@ -343,6 +343,9 @@ CREATE TABLE IF NOT EXISTS staff_people (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE staff_people ADD COLUMN IF NOT EXISTS allow JSONB;
+-- boat_name holds the company's name. Accounts from before companies had one
+-- carry the name of their first boat there until the owner sets it.
+ALTER TABLE organizations ADD COLUMN IF NOT EXISTS company_named BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE organizations ADD COLUMN IF NOT EXISTS staff_rules JSONB;
 CREATE INDEX IF NOT EXISTS staff_people_organization_idx ON staff_people (organization_id);
 CREATE UNIQUE INDEX IF NOT EXISTS staff_people_login_idx ON staff_people (login_boat, login_role, login_key);

@@ -302,7 +302,7 @@ function renderBoatSettings(panel){
   const usable = new Set(usableBoats().map(b => b.id)), boats = state.orgBoats;
   const row = b => `<button type="button" class="fl-line" ${usable.has(b.id) ? 'data-set-boat' : 'data-fl-closed'}="${escapeHtml(b.id)}"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(b.name)}</b><small>${t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat')}</small></div>${usable.has(b.id) ? '' : fleetPill('bad', t(b.status === 'suspended' ? 'Suspended' : 'Needs Pro'))}${uiIcon('chev', 'chev')}</button>`;
   panel.innerHTML = `<button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${t('Settings')}</button><h2>${t('Boats')}</h2><p class="sub">${t('Tap a boat to change its settings.')}</p>
-    ${boats ? `<div class="fl-list">${boats.map(row).join('')}</div>` : `<div class="empty">${t('Loading\u2026')}</div>`}`;
+    ${boats ? `<div class="fl-list">${boats.map(row).join('')}</div><button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>` : `<div class="empty">${t('Loading\u2026')}</div>`}`;
   document.getElementById('settings-back-btn').addEventListener('click', () => backToSettings());
   if(!boats) ownBoats().then(ok => { if(ok && state.tab === 'settings' && state.settingsTab === 'boats') renderSettings(); });
   wireFleet(panel);
@@ -393,7 +393,9 @@ function listScreen(){
         <div><span>${t('Next service')}</span><b>${fleetService(d.service)}</b></div></div>
       <button type="button" class="btn btn-primary fl-openboat" data-fl-open="${escapeHtml(b.id)}" data-fl-to="settings">${t('Boat settings')}</button></div></div>`;
   };
-  return `<h2>${t('Fleet')}</h2><p class="sub">${fleetCount(all.map(b => (details.get(b.id) || b).kind))}</p>
+  const org = state.orgData || {};
+  return `<h2>${escapeHtml(org.companyNamed ? org.companyName : t('Fleet'))}</h2><p class="sub">${fleetCount(all.map(b => (details.get(b.id) || b).kind))}</p>
+    ${org.companyNamed === false ? `<button type="button" class="fl-card fl-tap" data-fl-company><div class="fl-top"><span class="ic">${uiIcon('staff')}</span><div><b>${t('Name your company')}</b><small>${t('All your boats are under one company.')}</small></div>${uiIcon('chev', 'chev')}</div></button>` : ''}
     ${attentionList(attention)}${attention.length ? `<div class="fl-group">${t('Boats')}</div>` : ''}
     ${all.map(card).join('')}
     <button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>`;
@@ -534,10 +536,13 @@ function wireFleet(root){
     if(boat && boat.status === 'suspended') showMessageBox(boat.name, boat.suspension_note || t('This boat has been suspended and can\'t be opened right now.'));
     else openProFeatureRequiredPopup(t('Managing more than one boat is a Pro feature. Upgrade to Pro to access this boat.'));
   });
+  on('[data-fl-company]', () => { state.settingsTab = 'me'; location.hash = 'settings'; });
   on('[data-fl-add-boat]', () => {
     if(!isOrgPro()){ openProFeatureRequiredPopup(t('Managing more than one boat is a Pro feature. Upgrade to Pro to add another boat.')); return; }
     if((state.orgBoats || []).length >= MAX_BOATS_PER_ORG){ showMaxBoatsPopup(); return; }
-    fleetGo('', { kind: 'boat' });
+    if(state.tab === 'fleet'){ fleetGo('', { kind: 'boat' }); return; }
+    Object.assign(fleet, { view: '', form: { kind: 'boat' } }); // from the settings
+    location.hash = 'fleet';
   });
 }
 
@@ -570,7 +575,7 @@ function renderFleetForm(panel){
   const [title, inside, save] = forms[kind]();
   const removable = entry && entry.canEdit;
   panel.innerHTML = `<button type="button" class="btn-link sf-back" id="fl-back">${uiIcon('back')}${escapeHtml(fleetFromSettings() && kind === 'details' ? settingsBoatName() : t('Back'))}</button>
-    <h2>${t(title)}</h2><p class="sub">${escapeHtml(kind === 'boat' ? t('It is added to your account at once.') : [(b && b.name) || _boatNameCache[CURRENT_BOAT_ID], entry ? fleetWhen(entry.at) : ''].filter(Boolean).join(', '))}</p>
+    <h2>${t(title)}</h2><p class="sub">${escapeHtml(kind === 'boat' ? (state.orgData?.companyNamed ? tf('It is added under {company}.', { company: state.orgData.companyName }) : t('It is added to your account at once.')) : [(b && b.name) || _boatNameCache[CURRENT_BOAT_ID], entry ? fleetWhen(entry.at) : ''].filter(Boolean).join(', '))}</p>
     <form id="fl-form" class="sf-card" novalidate>${inside}<div class="pin-error" id="fl-error" role="alert"></div>
       <button type="submit" class="btn btn-primary btn-lg" id="fl-save">${t(save)}</button></form>
     ${removable ? `<button type="button" class="btn btn-danger" id="fl-remove" style="width:100%;margin-top:12px;">${t('Delete')}</button>` : ''}`;
