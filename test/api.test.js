@@ -1910,8 +1910,16 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await reset('confirm', { code, newPasskey: 'short' })).status, 400);
     assert.equal((await reset('confirm', { newPasskey: 'another1' })).status, 400);
     assert.equal((await reset('confirm', { code: wrong, newPasskey: 'another1' })).status, 400);
+    // The code is looked at first, and stays good for the password after it.
+    assert.equal((await reset('check', { code: wrong })).status, 400);
+    assert.equal((await reset('check', {})).status, 400);
+    const tries = async () => (await q('SELECT tries FROM customer_codes WHERE mobile = $1', [C.mobile]))[0].tries, before = await tries();
+    for(let i = 0; i < 6; i++) assert.equal((await reset('check', { code })).status, 200);
+    assert.equal(await tries(), before);
     assert.equal((await get('/api/org/me', C.token)).status, 200);
-    assert.equal((await reset('confirm', { code, newPasskey: 'another1' })).status, 200);
+    const saved = await reset('confirm', { code, newPasskey: 'another1' });
+    assert.deepEqual([saved.status, saved.mobile], [200, C.mobile]);
+    assert.equal((await reset('check', { code })).status, 400);
     assert.equal((await reset('confirm', { code, newPasskey: 'another2' })).status, 400); // once
     assert.equal((await post('/api/org-login', { mobile: C.mobile, passkey: C.passkey })).status, 401);
     assert.equal((await get('/api/org/me', C.token)).status, 401);

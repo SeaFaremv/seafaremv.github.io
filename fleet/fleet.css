@@ -417,3 +417,9 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 html[data-theme="dark"]{ --shade-1:.05;--shade-2:.13;--shade-3:.21; }
 /* On a small phone the seats left go under the trip, so the route keeps its width. */
 @media (max-width:360px){ .trip-shade .fl-top{ flex-wrap:wrap; } .trip-shade .fl-top > div{ flex:1 1 60%; } }
+/* A password box with an eye at its end. */
+.pass-box{ position:relative;margin-bottom:12px; }
+.pass-box input{ margin-bottom:0;padding-inline-end:48px; }
+.pass-eye{ position:absolute;top:0;inset-inline-end:0;width:46px;height:44px;display:flex;align-items:center;justify-content:center;background:none;border:0;padding:0;color:var(--ink-soft);cursor:pointer; }
+.pass-eye svg{ width:21px;height:21px; }
+.pass-eye[aria-pressed=true]{ color:var(--brand); }

@@ -2230,16 +2230,21 @@ app.post('/api/org-reset/start', limit('reset', 20, 60), answer(async (req, res)
   const o = await ownerWith(req, res);
   if(o) await customers.sendCode(res, o.mobile, 'reset');
 }));
+// Is it the right code? It stays good for the new password that follows.
+app.post('/api/org-reset/check', limit('reset-confirm', 40, 60), answer(async (req, res) => {
+  const o = await ownerWith(req, res);
+  if(o && await customers.checkCode(res, o.mobile, (req.body || {}).code, true)) res.json({ ok:true });
+}));
 app.post('/api/org-reset/confirm', limit('reset-confirm', 40, 60), answer(async (req, res) => {
   const { code, newPasskey } = req.body || {};
   if(typeof newPasskey !== 'string' || newPasskey.length < 6) return no(res, 400, 'Password must be at least 6 characters.');
   const o = await ownerWith(req, res);
   if(!o || !(await customers.checkCode(res, o.mobile, code))) return;
   const stored = hashSecret(newPasskey);
-  await sql`UPDATE organizations SET passkey_hash = ${stored} WHERE id = ${o.id}`;
+  const [{ mobile }] = await sql`UPDATE organizations SET passkey_hash = ${stored} WHERE id = ${o.id} RETURNING mobile`;
   await staffSignIn.confirmPin(o.mobile, stored);
   await Promise.all([auth.endOwnerSessions(o.id), auth.endCustomerSessions(o.mobile), authenticators.forgetDevices(o.id)]);
-  res.json({ ok:true });
+  res.json({ ok:true, mobile }); // the app logs in with it next
 }));
 
 // What the owner's "My boats" screen shows.

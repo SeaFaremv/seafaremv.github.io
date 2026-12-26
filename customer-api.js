@@ -75,12 +75,14 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     res.json({ ok:true, next, isNew, waitSeconds: WAIT_SECONDS });
   }
   // True when the code is right, or null after answering. The try is counted
-  // before the code is looked at, and a code works once.
-  async function goodCode(res, w, code){
+  // before the code is looked at, and a code works once; with `keep` it is only
+  // looked at, and a right one costs no try.
+  async function goodCode(res, w, code, keep){
     const [c] = await sql`UPDATE customer_codes SET tries = tries + 1 WHERE mobile = ${w.mobile} AND tries < ${CODE_TRIES}::int AND sent_at > now() - make_interval(mins => ${CODE_MINUTES}) RETURNING code_hash`;
     const old = 'This code no longer works. Ask for a new one.', stop = error => { no(res, 400, error); return null; };
     if(!c) return stop(old);
     if(!verifySecret(String(code || ''), c.code_hash)) return stop('That code is not right. Look at the message again.');
+    if(keep){ await sql`UPDATE customer_codes SET tries = tries - 1 WHERE mobile = ${w.mobile} AND code_hash = ${c.code_hash} AND tries > 0`; return true; }
     const used = await sql`UPDATE customer_codes SET code_hash = '' WHERE mobile = ${w.mobile} AND code_hash = ${c.code_hash} RETURNING mobile`;
     return used.length ? true : stop(old);
   }
@@ -159,7 +161,7 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
   // A company signs up with a number once a code sent to it comes back. True
   // then; otherwise the request is answered, first by sending that code.
   const sendCode = (res, mobile, next) => giveCode(res, { mobile, name: 'owner', customer: next !== 'company' }, next);
-  const checkCode = async (res, mobile, code) => !!(await goodCode(res, { mobile }, code));
+  const checkCode = async (res, mobile, code, keep) => !!(await goodCode(res, { mobile }, code, keep));
   async function ownNumber(req, res, mobile){
     const { code, newCode } = req.body;
     if(code && newCode !== true) return checkCode(res, mobile, code);

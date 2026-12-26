@@ -104,34 +104,33 @@ function countDown(button, seconds){
   tick();
   return timer;
 }
-// An owner who forgot the password: the number, then the code sent to it with a
-// new password.
+// An owner who forgot the password: the number, then the code sent to it, and
+// once that is right a popup for the new password.
 function renderOrgForgotPassword(sent){
   const area = document.getElementById('gate-area'), el = id => document.getElementById('ofp-' + id), mobile = state.orgForgotMobile || '';
   const back = () => { state.orgForgotMobile = ''; state.orgScreen = 'login'; renderOrgArea(); };
   area.innerHTML = `<div class="gate-wrap"><form class="gate-form-box" id="ofp-form" novalidate style="text-align:start;">
       <h2 style="margin:0 0 10px;">${t('Forgot password')}</h2>
       ${sent ? `<p class="fl-hint" style="margin-top:0;">${esc(tf('We sent a code to {n}.', { n: mobile }))}</p>
-        <label for="ofp-code">${t('Code from the message')}</label><input type="text" id="ofp-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
-        <label for="ofp-password">${t('New password')}</label><input type="password" id="ofp-password" autocomplete="new-password" placeholder="${t('At least 6 characters')}">`
+        <label for="ofp-code">${t('Code from the message')}</label><input type="text" id="ofp-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">`
       : `<label for="ofp-mobile">${t('Your mobile number')}</label><input type="tel" id="ofp-mobile" autocomplete="tel" value="${esc(mobile)}">`}
       <div class="pin-error" id="ofp-error" role="alert"></div>
-      <button type="submit" class="btn btn-primary btn-lg" id="ofp-go" style="width:100%;">${t(sent ? 'Save password' : 'Send a code')}</button>
+      <button type="submit" class="btn btn-primary btn-lg" id="ofp-go" style="width:100%;">${t(sent ? 'Confirm code' : 'Send a code')}</button>
       ${sent ? '' : `<p class="fl-hint" style="margin:12px 0 0;">${t('We send it by text message to the number you signed up with.')}</p>`}
-      <div class="fl-stack" style="margin:12px 0 0;">${sent ? `<button type="button" class="btn-link" id="ofp-again"></button><button type="button" class="btn-link" id="ofp-other">${t('Use another number')}</button>` : ''}<button type="button" class="btn-link" id="ofp-back">${t('Back to Login')}</button></div></form></div>`;
+      <div class="fl-stack" style="margin:12px 0 0;">${sent ? `<button type="button" class="btn-link" id="ofp-again"></button><button type="button" class="btn-link" id="ofp-other">${t('Use another number')}</button>` : `<button type="button" class="btn-link" id="ofp-back">${t('Back to Login')}</button>`}</div></form></div>`;
   area.querySelector('input').focus();
   // Without retries: a code works only once.
-  const send = async (what, body, words) => {
-    const fail = x => { if(el('error')) el('error').textContent = t(x); };
+  const send = async (what, body, at = el) => {
+    const fail = x => { if(at('error')) at('error').textContent = t(x); };
     fail('');
-    el('go').disabled = true;
+    at('go').disabled = true;
     try{
       const res = await fetch(`${API_BASE}/api/org-reset/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok) return data;
       fail(data.error || (res.status === 404 ? 'The app is being updated. Try again in a few minutes.' : 'Something went wrong. Try again.'));
     }catch(e){ console.error('org-reset failed', e); fail('Something went wrong. Try again.'); }
-    finally{ if(el('go')) el('go').disabled = false; }
+    finally{ if(at('go')) at('go').disabled = false; }
     return null;
   };
   const start = async () => {
@@ -152,14 +151,55 @@ function renderOrgForgotPassword(sent){
       if(!isValidMaldivesMobile(state.orgForgotMobile.replace(/^\s*(\+|00)?960/, ''))){ el('error').textContent = t('Check the mobile number.'); return; }
       return start();
     }
-    const code = el('code').value.trim(), newPasskey = el('password').value;
+    const code = el('code').value.trim();
     if(!/^\d{6}$/.test(code)){ el('error').textContent = t('Enter the 6 numbers from the message.'); return; }
-    if(newPasskey.length < 6){ el('error').textContent = t('Password must be at least 6 characters.'); return; }
-    if(await send('confirm', { mobile, code, newPasskey })){ back(); showToast(t('Password saved. Log in with it.')); }
+    if(!await send('check', { mobile, code }) || !el('form')) return;
+    askNewPassword((newPasskey, at) => send('confirm', { mobile, code, newPasskey }, at), (r, passkey, done) => { state.orgSignIn = { mobile: r.mobile || mobile, passkey, done }; back(); showToast(t('Password saved')); });
   });
   el('again')?.addEventListener('click', start);
   el('other')?.addEventListener('click', () => { state.orgForgotMobile = ''; renderOrgForgotPassword(); });
-  el('back').addEventListener('click', back);
+  el('back')?.addEventListener('click', back);
+}
+// A password box with an eye that shows what was typed.
+const withEye = input => `<div class="pass-box">${input}<button type="button" class="pass-eye" aria-pressed="false" aria-label="${t('Show password')}">${uiIcon('eye')}</button></div>`;
+function eyesWork(box){
+  box.querySelectorAll('.pass-eye').forEach(b => b.addEventListener('click', () => {
+    const input = b.previousElementSibling, shown = input.type === 'password';
+    input.type = shown ? 'text' : 'password';
+    b.innerHTML = uiIcon(shown ? 'eyeOff' : 'eye');
+    b.setAttribute('aria-pressed', shown);
+  }));
+}
+// The new password, typed twice, in a popup. `save(password, at)` sends it and
+// says in the popup what went wrong; `saved(answer, password, close)` goes on.
+function askNewPassword(save, saved){
+  lockBodyScroll();
+  const box = document.createElement('div'), el = id => box.querySelector('#newpass-' + id);
+  box.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
+  box.innerHTML = `<form class="panel gate-form-box" role="dialog" aria-modal="true" aria-label="${t('New password')}" novalidate style="max-width:400px;width:100%;margin:0;">
+      <h3>${t('New password')}</h3><p class="sub">${t('Your code is right. Type the new password twice.')}</p>
+      <label for="newpass-first">${t('New password')}</label>${withEye(`<input type="password" id="newpass-first" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password" placeholder="${t('At least 6 characters')}">`)}
+      <label for="newpass-second">${t('New password again')}</label>${withEye('<input type="password" id="newpass-second" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="new-password">')}
+      <div class="pin-error" id="newpass-error" role="alert"></div>
+      <button type="submit" class="btn btn-primary btn-lg" id="newpass-go" style="width:100%;">${t('Save password')}</button>
+      <div class="fl-stack" style="margin:12px 0 0;"><button type="button" class="btn-link" id="newpass-back">${t('Cancel')}</button></div></form>`;
+  document.body.appendChild(box);
+  eyesWork(box);
+  const close = () => { if(!box.isConnected) return; window.removeEventListener('hashchange', close); box.remove(); unlockBodyScroll(); };
+  box.querySelector('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    if(el('go').disabled) return;
+    const first = el('first').value, wrong = first.length < 6 ? 'Password must be at least 6 characters.' : first !== el('second').value ? 'The two passwords are not the same.' : '';
+    if(wrong){ el('error').textContent = t(wrong); return; }
+    const r = await save(first, el);
+    if(!r || !box.isConnected) return;
+    // It stays over the login page until the app is open.
+    el('go').disabled = true; el('go').textContent = t('Logging in\u2026');
+    saved(r, first, close);
+  });
+  el('back').addEventListener('click', close);
+  window.addEventListener('hashchange', close);
+  el('first').focus();
 }
 
 // The code of a company that signs up, over its form so that nothing typed is

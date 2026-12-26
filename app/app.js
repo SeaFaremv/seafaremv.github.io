@@ -6162,6 +6162,8 @@ function render(){
 
 /* ---------------- Redesign: shared bits ---------------- */
 const UI_ICONS = {
+  eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>',
+  eyeOff: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/><path d="M4 20 20 4"/>',
   home:'<path d="M4 11l8-7 8 7v8a1.500 1.500 0 01-1.500 1.500h-13A1.500 1.500 0 014 19z"/><path d="M9.500 20.500V14h5v6.500"/>',
   fleet:'<path d="M12 3v12"/><path d="M12 4.500l6 8h-6"/><path d="M3.500 16h17l-2.500 4.500h-12z"/>',
   trip:'<path d="M3 17l1.5-6h15L21 17"/><path d="M5 17v2a1 1 0 001 1h12a1 1 0 001-1v-2"/><path d="M12 3v8"/><path d="M8 6l4-3 4 3"/>',
@@ -8288,6 +8290,7 @@ function renderOrgLogin(){
       waitNote.style.display = 'none';
       btn.disabled = false; btn.textContent = t('Log In');
       if(data.next === 'authenticator'){
+        signIn?.done();
         const second = await askAuthenticator(ask, d => d.token, 'Log In');
         if(!second) return;
         ({ res, data } = second);
@@ -8324,6 +8327,14 @@ function renderOrgLogin(){
     Object.assign(state, { orgScreen: 'signup', orgError: '' });
     if(location.hash === '#signup') renderOrgArea(); else location.hash = 'signup';
   });
+  // Straight on after a new password; `done` closes the popup it was typed in.
+  const signIn = state.orgSignIn;
+  delete state.orgSignIn;
+  if(signIn){
+    document.getElementById('ol-mobile').value = signIn.mobile;
+    document.getElementById('ol-passkey').value = signIn.passkey;
+    submit().finally(signIn.done);
+  }
 }
 
 function showSuspendedAccount(data){
