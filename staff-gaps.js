@@ -29,17 +29,18 @@ function createStaffGaps({ sql, notify, onTrip, clock = Date.now }){
   let timer = null, soon = null, ping = null, running = null, again = false;
   const dayAt = ms => new Date(ms + 5 * 60 * MINUTE).toISOString().slice(0, 10);
   // Every gap from today on, in all companies where somebody was put on a trip
-  // or taken off one.
+  // or taken off one. `watched`: trips that count on somebody who comes back
+  // just before; they are looked at again when it is time to remind.
   async function find(){
-    const today = dayAt(clock()), out = [];
+    const today = dayAt(clock()), out = [], watched = [];
     const rows = await sql`
       WITH changed AS (SELECT DISTINCT organization_id FROM sailings WHERE status <> 'cancelled' AND day >= ${dayAt(clock() - 31 * 1440 * MINUTE)} AND crew IS NOT NULL AND jsonb_array_length(crew->'add') + jsonb_array_length(crew->'off') > 0)
       SELECT * FROM sailings WHERE organization_id IN (SELECT organization_id FROM changed) AND status = 'open' AND day >= ${today} ORDER BY day, leaves`;
     for(const org of new Set(rows.map(r => r.organization_id))){
       const trips = rows.filter(r => r.organization_id === org), aboard = await onTrip(org, trips);
-      trips.forEach((t, i) => out.push(...gapsOf(t, aboard[i])));
+      trips.forEach((t, i) => { out.push(...gapsOf(t, aboard[i])); if(aboard[i].some(p => p.justBack)) watched.push(t); });
     }
-    return out;
+    return { gaps: out, watched };
   }
   const when = t => [dayWord(t.day), t.leaves].filter(Boolean).join(', ');
   const whoIs = p => `${p.name} (${p.job === 'captain' ? 'captain' : 'crew'}) is on ${p.on.boatName}`;
@@ -50,7 +51,7 @@ function createStaffGaps({ sql, notify, onTrip, clock = Date.now }){
     const { trip: t, person: p } = some[0], n = some.length;
     return {
       ref: `gap:${t.boat_id}:${p.id}:${p.on.boatId}:${p.on.from}:${p.on.to}`, url: urlOf(t), title: `Assign staff: ${t.boat_name}`,
-      body: `${whoIs(p)} ${p.on.to > p.on.from ? `from ${dayWord(p.on.from)} to ${dayWord(p.on.to)}` : `on ${dayWord(p.on.from)}`}. ${n === 1 ? '1 trip needs' : `${n} trips need`} somebody else${n === 1 ? '' : ', the first'}: ${t.stops[0]} to ${t.stops[t.stops.length - 1]}, ${when(t)}.`,
+      body: `${whoIs(p)} ${p.on.to > p.on.from ? `from ${dayWord(p.on.from)} to ${dayWord(p.on.to)}` : `on ${dayWord(p.on.from)}`}${p.on.next ? `, then back on ${t.boat_name} for ${when(p.on.next)}` : ''}. ${n === 1 ? '1 trip needs' : `${n} trips need`} somebody else${n === 1 ? '' : ', the first'}: ${t.stops[0]} to ${t.stops[t.stops.length - 1]}, ${when(t)}.`,
     };
   };
   // One message about a trip that is about to leave, whoever is missing.
@@ -65,7 +66,7 @@ function createStaffGaps({ sql, notify, onTrip, clock = Date.now }){
   async function round(){
     // Until now there was a message for every trip; one for all takes their place.
     if(!tidied){ await sql`DELETE FROM notices WHERE ref LIKE 'gap:%:now'`; tidied = true; }
-    const gaps = await find(), leads = {}, now = clock(), groups = new Map();
+    const { gaps, watched } = await find(), leads = {}, now = clock(), groups = new Map();
     for(const g of gaps){
       const { trip: t, person: p } = g, stage = stageOf(t, now);
       if(!stage || (stage === 'now' && !p)) continue; // they may be busy choosing
@@ -78,7 +79,7 @@ function createStaffGaps({ sql, notify, onTrip, clock = Date.now }){
       leads[t.boat_id] = leads[t.boat_id] || await notify.leadsOf(t.organization_id, t.boat_id, false);
       await notify.send(leads[t.boat_id], stage === 'now' ? lentNews(some) : soonNews(some, stage));
     }
-    return gaps.map(g => nextAt(g.trip, now)).filter(Boolean);
+    return [...gaps.map(g => g.trip), ...watched].map(t => nextAt(t, now)).filter(Boolean);
   }
   // Looks now, and sets the timer for the next time.
   function run(){

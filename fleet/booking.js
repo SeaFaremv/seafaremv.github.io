@@ -239,7 +239,7 @@ async function askTrip(title, more, yes, data, p, q){
   const lines = [t('Do the same on the return trip?'), `${sfWay(back.stops)}, ${dayName(back.day)}, ${back.leaves}`,
     captain && (!p || captain.id !== p.id) ? tf('{name} is captain there now.', { name: captain.name }) : '',
     also.length ? goesToo(q, also) : '',
-    lent(q) ? tf('{name} is off {boat} until the return trip.', { name: q.name, boat: (data.boats.find(x => x.id === q.boatId) || {}).name || '' }) : '',
+    lent(q) ? tf('{name} is off {boat} until the return trip arrives, and on its next trip from there.', { name: q.name, boat: (data.boats.find(x => x.id === q.boatId) || {}).name || '' }) : '',
     t('After the return trip, the usual staff are back.')].filter(Boolean);
   const which = await askChoice(title, [more, lines.join('\n')].filter(Boolean).join('\n\n'), [{ label: t('Yes, also the return trip'), value: 'both', main: true }, { label: t('No, this trip only'), value: 'one' }]);
   return which ? which === 'both' ? { back: back.id } : {} : null;

@@ -25,12 +25,13 @@ module.exports = function createTripCrew({ sql, elsewhere, onTrip, standInFor, n
       )`;
     await sql`
       CREATE OR REPLACE VIEW sailings AS
-      SELECT t.id, t.organization_id, t.boat_id, b.name AS boat_name, 'speedboat' AS kind, t.day, t.leaves, t.status, t.crew, t.run->'stops' AS stops
+      SELECT t.id, t.organization_id, t.boat_id, b.name AS boat_name, 'speedboat' AS kind, t.day, t.leaves, t.status, t.crew, t.run->'stops' AS stops, t.done_at::text AS ended
       FROM speed_trips t JOIN boats b ON b.id = t.boat_id
       UNION ALL
       SELECT x->>'id', b.organization_id, b.id, b.name, 'cargo', COALESCE(x->>'date', ''), COALESCE(x->>'departureTime', ''),
              CASE WHEN x->>'finished' = 'true' THEN CASE WHEN x->>'departed' = 'true' THEN 'done' ELSE 'cancelled' END WHEN x->>'departed' = 'true' THEN 'sea' ELSE 'open' END,
-             c.crew, jsonb_build_array(COALESCE(x->'origin', '""'::jsonb)) || CASE WHEN jsonb_typeof(x->'destinations') = 'array' THEN x->'destinations' ELSE '[]'::jsonb END
+             c.crew, jsonb_build_array(COALESCE(x->'origin', '""'::jsonb)) || CASE WHEN jsonb_typeof(x->'destinations') = 'array' THEN x->'destinations' ELSE '[]'::jsonb END,
+             COALESCE(CASE WHEN x->>'arrivedIsland' = x->'destinations'->>-1 THEN x->>'arrivedAt' END, x->>'finishedAt')
       FROM app_data d JOIN boats b ON b.id = d.boat_id
         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(d.value) = 'array' THEN d.value ELSE '[]'::jsonb END) AS x
         LEFT JOIN cargo_crews c ON c.boat_id = d.boat_id AND c.trip_id = x->>'id'

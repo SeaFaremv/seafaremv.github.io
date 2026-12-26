@@ -223,12 +223,13 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
   // For the Fleet cards: { boatId: [days] } -> { boatId: its people }.
   async function crewOf(organizationId, days){
     const people = (await everyone(organizationId)).filter(p => !p.leftAt && days[p.boatId]), now = today(), [away, spans] = await Promise.all([awayOf(people.map(p => p.id), Object.values(days).flat()), elsewhere(organizationId, people, now)]);
-    const lent = id => { const s = (spans.get(id) || []).find(x => x.to >= now); return s && { boatName: s.boatName, from: s.from, to: s.to }; }; // away with another boat now or next
+    const lent = id => { const s = (spans.get(id) || []).find(x => x.until > Date.now()); return s && { boatName: s.boatName, from: s.from, to: s.to }; }; // away with another boat now or next
     return Object.fromEntries(Object.keys(days).map(id => [id, people.filter(p => p.boatId === id).sort(byJob).map(p => ({ id: p.id, name: p.name, job: p.job, away: away(p.id, days[id]), lent: lent(p.id) }))]));
   }
   // The people of each of these trips: those of the boat, without the ones taken
   // off that trip or with another boat then, and with the ones put on it. `gone`
   // on each list has those who are with another boat, and `on`: where.
+  // `justBack`: this is their first trip after it.
   async function onTrip(organizationId, trips){
     const people = (await everyone(organizationId)).filter(p => !p.leftAt).sort(byJob), days = trips.map(t => t.day).filter(Boolean).sort();
     const [away, spans] = await Promise.all([awayOf(people.map(p => p.id), trips.map(t => t.day)), elsewhere(organizationId, people, days[0])]);
@@ -236,7 +237,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       const { add, off } = t.crew || { add: [], off: [] };
       const usual = people.filter(p => p.boatId === t.boat_id && !add.includes(p.id) && !off.includes(p.id) && CREW.includes(p.job)), gone = usual.map(p => ({ id: p.id, name: p.name, job: p.job, on: elsewhereAt(spans.get(p.id), t) })).filter(p => p.on);
       const aboard = people.filter(p => add.includes(p.id) || (p.boatId === t.boat_id && !off.includes(p.id) && !gone.some(x => x.id === p.id)))
-        .map(p => ({ id: p.id, name: p.name, job: p.job, standIn: p.boatId !== t.boat_id, away: away(p.id, [t.day]) }));
+        .map(p => ({ id: p.id, name: p.name, job: p.job, standIn: p.boatId !== t.boat_id, away: away(p.id, [t.day]), ...((spans.get(p.id) || []).some(s => p.boatId === t.boat_id && s.next && s.next.day === t.day && s.next.leaves === t.leaves) && { justBack: true }) }));
       return Object.assign(aboard, { gone });
     });
   }
