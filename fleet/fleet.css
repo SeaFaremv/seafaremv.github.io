@@ -391,3 +391,5 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .date-picker-menu .dp-month{ font-size:calc(15px * var(--en-scale)); }
 .date-picker-menu .dp-day.dp-off{ visibility:visible; opacity:.35; cursor:default; }
 .date-picker-menu .dp-footer button{ min-height:44px; padding:0 12px; font-size:calc(14px * var(--en-scale)); color:var(--brand); }
+.staff-part .grow{ min-width:0; }
+.staff-part small{ display:block;color:var(--ink-soft);font-weight:400;font-size:max(10.5px,calc(12.5px * var(--en-scale))); }

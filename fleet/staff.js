@@ -22,7 +22,7 @@ const hoursWord = n => tf('{n} hours', { n: fleetNumber(n) });
 const staff = createArea({
   tab: 'people',
   source: (view, arg) => view === 'week' ? staffPath(`?from=${arg}`) : view === 'pay' ? staffPath(`/pay/${arg}`) : ['slip', 'payslip'].includes(view) ? staffPath(`/pay/${arg.split('|')[0]}`) : staffPath(),
-  screens: { '': staffHome, person: personScreen, setup: personSettings, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen, payslip: payslipScreen },
+  screens: { '': staffHome, person: personScreen, setup: personSettings, part: staffPart, one: staffPartOf, week: weekScreen, leave: leaveScreen, pay: payScreen, slip: slipScreen, payslip: payslipScreen },
   on: {
     pickweek: d => { if(d) staff.go('week', dayPlus(d, -new Date(d).getUTCDay())); },
     add: () => staff.openForm(personForm()),
@@ -117,18 +117,25 @@ const ALLOW_NAMES = {
   cargo: ['Cargo and parcels', 'See, add, load and deliver'], accept: ['Accept customers\u2019 cargo', 'Before it can be loaded, on every trip they are put on'], pay: ['Take payment for cargo', 'Cash or bank transfer'], fuel: ['Fuel and engine hours', 'Log fuel and read the meter'],
 };
 const canBoard = (data, p) => !!p.allow && p.allow.board && (data.boats.find(b => b.id === p.boatId) || {}).kind !== 'cargo' && data.boats.some(b => b.kind === 'speedboat');
+// What can be switched for this person, by the one who is signed in.
+function allowKeys(data, p){
+  if(!p.allow) return [];
+  const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
+  const more = data.boats.some(b => b.kind === 'cargo') ? ['accept'] : [];
+  if(state.role !== 'owner') return [...(speed ? ['board'] : []), ...(p.allow.accept === undefined ? [] : more)];
+  return p.signIn === 'manager' ? (speed ? ['board'] : []) : [...(speed ? ['sell', 'board'] : []), 'sail', 'cargo', ...more, 'pay', 'fuel'];
+}
 function allowCard(data, p){
   const title = sfGroup(tf('What {name} can use', { name: p.name }));
   if(!p.allow) return '';
   const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
   const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${!p.allow.cargo && (k === 'pay' || k === 'accept' || (k === 'sail' && !speed)) ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
-  const supply = data.boats.some(b => b.kind === 'cargo'), more = supply ? ['accept'] : [];
+  const rows = allowKeys(data, p);
   if(state.role !== 'owner'){
-    const rows = [...(speed ? ['board'] : []), ...(p.allow.accept === undefined ? [] : more)];
     return rows.length ? `${title}${sfList(rows.map(row))}` : '';
   }
-  if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices and the owner\u2019s account. They see salaries and can make payslips, but can\u2019t change them.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
-  return `${title}${sfList([...(speed ? ['sell', 'board'] : []), 'sail', 'cargo', ...more, 'pay', 'fuel'].map(row))}
+  if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices and the owner\u2019s account. They see salaries and can make payslips, but can\u2019t change them.')}</p></div>${rows.length ? sfList(rows.map(row)) : ''}`;
+  return `${title}${sfList(rows.map(row))}
     <p class="fl-hint" style="margin:-4px 0 14px;">${esc(`${boat ? tf('They see only {boat}.', { boat: boat.name }) : t('They can\u2019t sign in until you choose their boat.')} ${t('Everyone can report a fault and see their own work.')}`)}</p>`;
 }
 // The list on the settings page. `id` '' opens the form for a new person.
@@ -141,6 +148,39 @@ async function staffListIn(box){
   if(known) draw(known); else box.innerHTML = `<div class="empty">${t('Loading\u2026')}</div>`;
   try{ const data = await fleetGet(staffPath()); if(box.isConnected) draw(data); }
   catch(e){ console.error('staff list failed', e); if(box.isConnected && !known) box.innerHTML = `<div class="empty">${t(fleetFailure(e))}</div>`; }
+}
+// Staff settings by what they are about: everybody in one list, each opening only that part.
+const ALLOW_SHORT = { sell: 'Seats', board: 'Boarding', sail: 'Trip status', cargo: 'Cargo', accept: 'Customers\u2019 cargo', pay: 'Cargo payment', fuel: 'Fuel' };
+const PARTS = { allow: ['Permissions', 'Tap a person to choose what they can use.'], salary: ['Salaries', 'Tap a person to set their salary.'], sign: ['Sign-in', 'Tap a person for their link or a new PIN.'], papers: ['Papers', 'Tap a person to see or add their papers.'] };
+const payTerms = p => p.pay && [p.pay.basic ? tf('{n} a month', { n: fmtMoney(p.pay.basic) }) : '', p.pay.rate ? tf('{n} a trip', { n: fmtMoney(p.pay.rate) }) : ''].filter(Boolean).join(', ');
+const papersCard = (data, p) => `${sfGroup(t('Papers'))}${sfList(p.papers.map(x => sfLine(crewPaperName(x), tf('Ends {date}', { date: fmtDMY(x.ends) }), x.ends < data.today ? fleetPill('bad', t('Ended')) : x.due ? fleetPill('pending', t('Soon')) : fleetPill('delivered', t('In date')), p.canEdit ? arDo('paper', `${p.id}|${x.id}`) : '')))}
+    ${p.canEdit ? sfBtn(t('Add a paper'), `${arDo('paper', `${p.id}|`)} style="width:100%;margin-bottom:18px;"`) : ''}`;
+const linkBox = (label, url) => `<div class="url-box"><div><div class="tag-label">${t(label)}</div><div class="u">${esc(url)}</div></div></div>`;
+async function openStaffPart(part){
+  staffReturn = null; justAdded = false;
+  if(part === 'salary' && state.role !== 'owner') staff.show('pay', fleetDay(new Date()).slice(0, 7)); // managers only make payslips
+  else staff.show('part', part);
+  staff.stale(); cameFromSettings = true;
+  location.hash = 'people';
+}
+function staffPart(data, part){
+  const line = {
+    allow: p => { const keys = allowKeys(data, p), on = keys.filter(k => p.allow[k]).map(k => t(ALLOW_SHORT[k])); return [p.signIn === 'manager' && state.role === 'owner' ? [t('Manager, uses everything'), ...on].join(', ') : keys.length ? on.join(', ') || t('Nothing is on') : t('Nothing to change'), '', keys.length || (p.signIn === 'manager' && state.role === 'owner') ? arGo('one', `allow|${p.id}`) : '']; },
+    salary: p => { const terms = payTerms(p); return [terms || t('No salary entered yet'), terms ? '' : fleetPill('loaded', t('Add')), arDo('terms', p.id)]; },
+    sign: p => [p.mobile || t('No mobile number'), p.signIn ? '' : fleetPill('loaded', t('Not signed in yet')), arGo('one', `sign|${p.id}`)],
+    papers: p => { const bad = p.papers.some(x => x.ends < data.today), n = p.papers.length; return [n ? n === 1 ? t('1 paper') : tf('{n} papers', { n }) : t('No papers yet'), bad ? fleetPill('bad', t('Ended')) : p.papers.some(x => x.due) ? fleetPill('pending', t('Soon')) : '', arGo('one', `papers|${p.id}`)]; },
+  }[part];
+  const people = data.people.filter(p => part === 'allow' || p.canEdit), own = { boatId: CURRENT_BOAT_ID }, month = data.today.slice(0, 7);
+  return `${sfBack(arDo('settings'), t('Staff settings'))}<h2>${t(PARTS[part][0])}</h2><p class="sub">${t(PARTS[part][1])}</p>
+    ${part === 'salary' ? sfList([sfLine(monthName(month), t('Pay, extra hours and payslips'), '', arGo('pay', month))]) : ''}
+    ${people.length ? sfList(people.map(p => { const [sub, end, go] = line(p); return sfLine(p.name, sub, end, go); })) : sfEmpty(t('Nobody is on the list yet.'))}
+    ${part === 'sign' ? `<details class="sf-details"><summary>${t('Sign-in links')}</summary>${linkBox('Staff, to sign in or ask for access', staffLink(own))}${linkBox('Staff, to add to the Home Screen', `${baseUrl()}staff/`)}${state.role === 'manager' ? '' : linkBox('Managers, to sign in', managerLink(own))}</details>` : ''}`;
+}
+function staffPartOf(data, arg){
+  const [part, id] = arg.split('|'), p = data.people.find(x => x.id === id), back = sfBack(arGo('part', part), t(PARTS[part][0]));
+  if(!p) return `${back}${sfEmpty(t('This person is no longer on the list.'))}`;
+  return `${back}<div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(`${t(p.signIn === 'manager' ? 'Manager' : JOB_NAMES[p.job])}, ${boatOf(data, p)}`)}</small></div></div>
+    ${{ allow: () => allowCard(data, p), sign: () => signInCard(p), papers: () => papersCard(data, p) }[part]()}`;
 }
 let cameFromSettings = false, justAdded = false, staffReturn = null; // staffReturn: back to the page a person was opened from
 async function openStaffPerson(id){
@@ -186,8 +226,7 @@ function personScreen(data, id){
     ${leave.some(l => l.status === 'waiting') ? leave.filter(l => l.status === 'waiting').map(l => p.canEdit ? leaveRequest(data, l) : '').join('') : ''}
     ${leave.some(l => l.status === 'approved') ? sfGroup(t('Leave')) + sfList(leave.filter(l => l.status === 'approved').map(l => sfLine(t(LEAVE_NAMES[l.kind]), leaveDays(l), '', p.canEdit ? arDo('dropleave', l.id) : ''))) : ''}
     ${leaveLeftCard(p.leaveLeft)}
-    ${sfGroup(t('Papers'))}${sfList(p.papers.map(x => sfLine(crewPaperName(x), tf('Ends {date}', { date: fmtDMY(x.ends) }), x.ends < data.today ? fleetPill('bad', t('Ended')) : x.due ? fleetPill('pending', t('Soon')) : fleetPill('delivered', t('In date')), p.canEdit ? arDo('paper', `${id}|${x.id}`) : '')))}
-    ${p.canEdit ? sfBtn(t('Add a paper'), `${arDo('paper', `${id}|`)} style="width:100%;margin-bottom:18px;"`) : ''}
+    ${papersCard(data, p)}
     ${sfList([
       p.canEdit && !cameFromSettings ? sfLine(t('Settings'), t('What they can use, sign-in, name, job and boat'), '', arGo('setup', id)) : '',
     ].filter(Boolean))}`;
@@ -196,14 +235,13 @@ function personScreen(data, id){
 function personSettings(data, id){
   const p = data.people.find(x => x.id === id);
   if(!p) return `${sfBack(arDo('settings'), t('Staff settings'))}${sfEmpty(t('This person is no longer on the list.'))}`;
-  const terms = p.pay && [p.pay.basic ? tf('{n} a month', { n: fmtMoney(p.pay.basic) }) : '', p.pay.rate ? tf('{n} a trip', { n: fmtMoney(p.pay.rate) }) : ''].filter(Boolean).join(', ');
   return `${setupBackOf(id)}
     <div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(`${t(p.signIn === 'manager' ? 'Manager' : JOB_NAMES[p.job])}, ${boatOf(data, p)}`)}</small>${p.mobile ? `<small>${telLink(p.mobile)}</small>` : ''}</div>${p.signIn ? '' : fleetPill('loaded', t('Not signed in yet'))}</div>
     ${p.canEdit ? allowCard(data, p) : ''}
+    ${state.role === 'owner' ? sfGroup(t('Salary')) + sfList([sfLine(t('Salary'), payTerms(p) || t('Not entered'), '', arDo('terms', id))]) : ''}
     ${signInCard(p)}
     ${sfGroup(t('Details'))}${sfList([
       p.canEdit ? sfLine(t('Name, job and boat'), t('Change these, or remove the person'), '', arDo('edit', id)) : '',
-      state.role === 'owner' ? sfLine(t('Salary'), terms || t('Not entered'), '', arDo('terms', id)) : '',
       sfLine(t('Days, leave and papers'), p.now ? `${t('Today')}: ${t(DAY_NAMES[p.now])}` : t('Today is not entered'), '', arGo('person', id)),
     ].filter(Boolean))}`;
 }
@@ -229,7 +267,8 @@ function leaveScreen(data){
 }
 function payScreen(data, m){
   const shown = data.people.filter(p => p.slip), total = shown.reduce((n, p) => n + p.slip.net, 0), left = shown.filter(p => !p.paidAt).reduce((n, p) => n + p.slip.net, 0);
-  return `${sfBack(arGo(''), t('Staff'))}<h2>${t('Salaries')}</h2>${sfStepper(monthName(m), arGo('pay', monthPlus(m, -1)), arGo('pay', monthPlus(m, 1)))}
+  const back = !cameFromSettings ? sfBack(arGo(''), t('Staff')) : state.role === 'owner' ? sfBack(arGo('part', 'salary'), t('Salaries')) : sfBack(arDo('settings'), t('Staff settings'));
+  return `${back}<h2>${t('Salaries')}</h2>${sfStepper(monthName(m), arGo('pay', monthPlus(m, -1)), arGo('pay', monthPlus(m, 1)))}
     ${sfSums([[t('Total'), fmtMoney(total)], [t('Still to pay'), fmtMoney(left)]])}
     ${sfList(data.people.map(p => p.slip ? sfLine(p.name, fmtMoney(p.slip.net), p.paidAt ? fleetPill('delivered', t('Paid')) : fleetPill('pending', t('Not paid')), arGo('slip', `${m}|${p.id}`))
       : state.role === 'owner' ? sfLine(p.name, t('No salary entered yet'), fleetPill('loaded', t('Add')), arGo('setup', p.id)) : sfLine(p.name, t('No salary entered yet')))) || sfEmpty(t('Nobody is on the list yet.'))}`;
@@ -304,7 +343,7 @@ function personForm(p, boatId, jobs){
     ],
     check: v => v.name ? '' : 'Enter the name.',
     submit: v => sfSend(p ? 'PUT' : 'POST', staffPath(p ? `/people/${id}` : '/people'), { ...(only && { job: only }), ...v, id }),
-    done: () => { showToast(t('Saved')); if(!p) justAdded = true; staff.go('setup', id); },
+    done: () => { showToast(t('Saved')); if(p && staff.view === 'one'){ staff.closeForm(); return; } if(!p) justAdded = true; staff.go('setup', id); },
     ...(p && { remove: { label: 'Remove from staff', ask: 'Remove this person?', more: p.signIn ? 'Their sign-in to the app stops working too.' : '', path: staffPath(`/people/${id}`), done: () => { refreshSettings(); if(cameFromSettings) toStaffSettings(); else staff.go(''); } } }),
   };
 }
@@ -334,7 +373,7 @@ function hoursForm(p, day, now){
 function rulesForm(set){
   const days = (id, label, hint) => ({ id, label, type: 'num', value: set[id], hint });
   return {
-    title: 'All staff', sub: t('These are the same for everybody on all your boats.'), back: toStaffSettings,
+    title: 'Leave and extra hours', sub: t('These are the same for everybody on all your boats.'), back: toStaffSettings,
     fields: [
       { id: 'h1', type: 'html', html: sfGroup(t('Days of leave each year')) },
       days('annual', 'Annual leave'), days('sick', 'Medical leave', 'Days you mark as Sick count too.'), days('family', 'Family responsibility leave', 'All days count, Fridays too. Each year starts again on 1 January.'),

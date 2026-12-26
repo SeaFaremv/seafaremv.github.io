@@ -5332,14 +5332,23 @@ function renderStaffManagement(){
   // trade-off for PINs never being stored or transmitted in a readable
   // form after the moment they're created.
   const justSetPins = {}; // id -> plaintext pin, this screen-open only
+  const icons = { allow:'check', salary:'money', sign:'phone', papers:'report' };
+  const part = (id, name, sub) => `<button type="button" class="sf-row staff-part" data-staff-part="${id}">${uiIcon(icons[id])}<span class="grow">${t(name)}<small>${t(sub)}</small></span>${uiIcon('chev', 'chev')}</button>`;
 
   body.innerHTML = `
-    <p class="sub" style="margin-bottom:12px;">${t("Tap a person to open their settings.")}</p>
     <div class="settings-block"${(state.settings.pendingStaff || []).length ? '' : ' hidden'}>
       <h3>${t("Pending Access Requests")}</h3>
       <div id="pending-list"></div>
     </div>
-    ${isManager ? '' : `<div class="sf-list" style="margin-bottom:14px;"><button type="button" class="fl-line" id="all-staff-btn"><div><b>${t('All staff')}</b><small>${t('Days of leave, extra hours')}</small></div>${uiIcon('chev', 'chev')}</button></div>`}
+    <div class="sf-list" style="margin-bottom:14px;">
+      ${part('allow', 'Permissions', isManager ? 'Who can board passengers and accept cargo' : 'What each person can use')}
+      ${part('salary', 'Salaries', isManager ? 'Pay for each month, payslips' : 'What each person is paid, payslips')}
+      ${part('sign', 'Sign-in', 'Links and PINs')}
+      ${isManager ? '' : `<button type="button" class="sf-row staff-part" id="all-staff-btn">${uiIcon('gear')}<span class="grow">${t('Leave and extra hours')}<small>${t('The same for all staff')}</small></span>${uiIcon('chev', 'chev')}</button>`}
+      ${part('papers', 'Papers', 'ID cards, licences, medical checks')}
+    </div>
+    <div class="sf-group">${t('People')}</div>
+    <p class="sub" style="margin-bottom:12px;">${t("Tap a person to open all their settings.")}</p>
     <div id="staff-list"></div>
     ${(PRO_ON && state.settings.planLimitsEnabled && (state.settings.staffUsers||[]).length >= (state.settings.isPro ? 10 : 2)) ? `
       <div class="note" style="margin-bottom:10px;">${state.settings.isPro ? t('You\u2019ve reached the 10-staff limit for this boat on the Pro plan.') : t('You\u2019ve reached the 2-staff limit on the Free plan. Upgrade to Pro for up to 10 per boat.')}</div>
@@ -5349,11 +5358,6 @@ function renderStaffManagement(){
       <button type="button" class="btn btn-primary" id="staff-add-btn">${t('Add a person')}</button>
       ${isManager ? '' : `<button type="button" class="btn btn-ghost" id="open-manager-invite-btn">${t('Add Manager')}</button>`}
     </div>
-    <details class="sf-details"><summary>${t('Sign-in links')}</summary>
-      <div class="url-box"><div><div class="tag-label">${t('Staff, to sign in or ask for access')}</div><div class="u">${escapeHtml(staffUrl)}</div></div></div>
-      <div class="url-box"><div><div class="tag-label">${t('Staff, to add to the Home Screen')}</div><div class="u">${escapeHtml(baseUrl() + 'staff/')}</div></div></div>
-      ${isManager ? '' : `<div class="url-box"><div><div class="tag-label">${t('Managers, to sign in')}</div><div class="u">${escapeHtml(managerUrl)}</div></div></div>`}
-    </details>
   `;
 
   const renderPendingList = () => {
@@ -5427,6 +5431,7 @@ function renderStaffManagement(){
   // The people themselves, each with their own settings page (fleet/staff.js).
   const renderStaffList = () => { window.staffListIn?.(document.getElementById('staff-list')); };
   renderStaffList();
+  body.querySelectorAll('[data-staff-part]').forEach(b => b.addEventListener('click', () => openStaffPart(b.dataset.staffPart)));
   document.getElementById('all-staff-btn')?.addEventListener('click', openAllStaff);
   document.getElementById('staff-add-btn').addEventListener('click', () => openStaffPerson(''));
 
