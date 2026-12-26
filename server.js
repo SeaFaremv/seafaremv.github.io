@@ -39,7 +39,7 @@ const allowOf = (session, boatId) => staff.allowOf(session, boatId);
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
 const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x) });
 const logins = require('./staff-logins')(sql);
-const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: booking.tripsDone, placesChanged: booking.placesChanged });
+const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: booking.tripsDone, placesChanged: booking.placesChanged, leftBoat: booking.leftBoat });
 const money = require('./money-api')({ sql, auth });
 const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret });
 const boatNumbers = require('./boat-number-api')({ sql, auth, hashSecret, verifySecret, usedElsewhere: async (mobile, organizationId) => !!(await findActiveNumberConflict([mobile], organizationId)) });

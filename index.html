@@ -1830,17 +1830,17 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=23">
-<link rel="stylesheet" href="/fleet/glass.css?v=23">
-<script src="/fleet/fleet.js?v=23"></script>
-<script src="/fleet/area.js?v=23"></script>
-<script src="/fleet/staff.js?v=23"></script>
-<script src="/fleet/crew.js?v=23"></script>
-<script src="/fleet/signin.js?v=23"></script>
-<script src="/fleet/number.js?v=23"></script>
-<script src="/fleet/booking.js?v=23"></script>
-<script src="/fleet/money.js?v=23"></script>
-<script src="/fleet/public.js?v=23"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=24">
+<link rel="stylesheet" href="/fleet/glass.css?v=24">
+<script src="/fleet/fleet.js?v=24"></script>
+<script src="/fleet/area.js?v=24"></script>
+<script src="/fleet/staff.js?v=24"></script>
+<script src="/fleet/crew.js?v=24"></script>
+<script src="/fleet/signin.js?v=24"></script>
+<script src="/fleet/number.js?v=24"></script>
+<script src="/fleet/booking.js?v=24"></script>
+<script src="/fleet/money.js?v=24"></script>
+<script src="/fleet/public.js?v=24"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -2852,6 +2852,7 @@ function onSuspended(info){
 // Signs this phone out, on the server as well.
 function signOut(role){
   const token = _tokens[role];
+  if(role === 'staff') try{ localStorage.removeItem(STAFF_MOBILE); }catch(e){}
   if(token) fetch(`${API_BASE}/api/logout`, { method:'POST', keepalive:true, headers:{ Authorization:`Bearer ${token}` } }).catch(e => console.error('sign-out failed', e));
   delete _tokens[role];
   if(role === 'admin'){ clearAdminSession(); return; }
@@ -8227,7 +8228,7 @@ function isOnBoard(s){ return s.status === 'loaded' || s.status === 'in_transit'
 // Resolves to the picked choice's value, or null when dismissed.
 // `stop`: what is asked cannot be undone. The yes is red, the no says so, and a
 // quick second tap on what opened it answers nothing.
-function askChoice(title, message, choices, stop){
+function askChoice(title, message, choices, stop, close){
   return new Promise(resolve => {
     lockBodyScroll();
     const overlay = document.createElement('div');
@@ -8238,7 +8239,7 @@ function askChoice(title, message, choices, stop){
         ${message ? `<p class="sub" style="white-space:pre-line;">${escapeHtml(message)}</p>` : ''}
         <div class="trip-main">
           ${choices.map((c,i) => `<button type="button" class="btn ${!c.main ? 'btn-ghost' : stop ? 'btn-stop' : 'btn-primary'}" data-choice="${i}">${escapeHtml(c.label)}</button>`).join('')}
-          <button type="button" class="btn btn-ghost" data-choice="x">${stop || t('Cancel')}</button>
+          <button type="button" class="btn btn-ghost" data-choice="x">${stop || close || t('Cancel')}</button>
         </div>
       </div>`;
     const opened = Date.now();
@@ -12296,7 +12297,10 @@ async function init(){
       history.replaceState(null, '', '#' + gateHash(role, saved.boatId));
     }
   }
-  if(signInAgain) state.notice = state.orgError = 'Please sign in again.';
+  if(signInAgain){
+    state.notice = state.orgError = 'Please sign in again.';
+    try{ phoneGate.mobile = localStorage.getItem(STAFF_MOBILE) || ''; phoneGate.look = true; }catch(e){}
+  }
   await handleHash();
   hideStartupLoading();
   startApp();
@@ -12917,6 +12921,6 @@ applyStaticTranslations();
 
 init();
 </script>
-<script src="/fleet/motion.js?v=23"></script>
+<script src="/fleet/motion.js?v=24"></script>
 </body>
 </html>

@@ -2,10 +2,13 @@
 // time (with a PIN they choose), or their PIN after that. #staff/<boat> is the
 // link the owner sends; #staff alone works too. Customers sign in the same way
 // (CUSTOMER_GATE); a new one also writes their name.
+const STAFF_MOBILE = 'cfl_staff_mobile';
 const phoneGate = {
   step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, at: '/api/staff-signin', more: () => ({ boatId: CURRENT_BOAT_ID || undefined }),
   hint: 'Use the number the boat owner added for you.', links: [['owner', 'Boat owner? Sign in here']], other: () => { location.hash = 'org'; },
-  enter: async data => { CURRENT_BOAT_ID = data.boatId; await enterBoat('staff', data); },
+  look: false, // signed out by the server: ask at once what is next for the last number
+  enter: async data => { try{ localStorage.setItem(STAFF_MOBILE, data.mobile); }catch(e){}
+    CURRENT_BOAT_ID = data.boatId; await enterBoat('staff', data); },
 };
 
 function renderPhoneGate(body, gate){
@@ -45,19 +48,26 @@ function renderPhoneGate(body, gate){
       const res = await fetch(`${API_BASE}${g.at}/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mobile: g.mobile, ...g.more(), ...more }) });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok) return data;
+      if(data.waiting){ go.disabled = false; waitForJob(data); return null; }
       el('error').textContent = res.status === 404 && !data.error ? t('The app is being updated. Try again in a few minutes.') : data.waitSeconds ? signInError(data) : t(data.error || 'Something went wrong. Try again.') + (data.reason ? ` (${data.reason})` : '');
     }catch(e){ console.error('staff sign-in failed', e); el('error').textContent = t('Something went wrong. Try again.'); }
     go.disabled = false;
     return null;
   };
-  const enter = async data => { clearInterval(g.timer); Object.assign(g, { step: 'mobile', mobile: '', pin: '' }); await g.enter(data); };
+  // On the staff list, but on no boat now.
+  const waitForJob = async data => {
+    const again = await askChoice(t('No job yet'), t('Please wait until the management assigns you a job.') + (data.hasPin ? `\n${t('Then sign in with the same PIN. You don\u2019t need a new code.')}` : ''), [{ label: t('Check again'), value: true, main: true }], '', t('Close'));
+    if(again && body.isConnected) start({ look: true });
+  };
+  const enter = async data => { clearInterval(g.timer); data = { ...data, mobile: g.mobile }; Object.assign(g, { step: 'mobile', mobile: '', pin: '' }); await g.enter(data); };
   const start = async more => { const r = await send('start', more); if(r) next(r, more); };
   const next = (r, more) => {
+    if(r.next === 'mobile'){ el('go').disabled = false; showToast(t('You have a boat now. Tap Next.')); return; }
     g.until = Date.now() + (r.waitSeconds || 0) * 1000;
     g.isNew = !!r.isNew; g.boat = !!r.boat;
     show(r.next);
     if(r.early) el('error').textContent = t('We just sent you a code. Wait for it before asking for a new one.');
-    else if(more) showToast(t('Code sent'));
+    else if(more && !more.look) showToast(t('Code sent'));
   };
   document.getElementById('phonegate').addEventListener('submit', async e => {
     e.preventDefault();
@@ -76,6 +86,7 @@ function renderPhoneGate(body, gate){
     const r = await send('pin', { pin: g.pin });
     if(r) next(r, true);
   });
+  if(g.look){ g.look = false; if(g.mobile) start({ look: true }); }
   el('owner')?.addEventListener('click', () => g.other());
   el('back')?.addEventListener('click', () => show('mobile'));
 }

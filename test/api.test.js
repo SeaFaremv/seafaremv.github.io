@@ -316,7 +316,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await move('crew-cap-1', two, null)).status, 200);
       assert.equal((await move('crew-cap-1', two, null)).status, 200);
       assert.equal((await users(two)).length, 0);
-      assert.equal((await post('/api/staff-signin/start', { mobile: '7803333' })).status, 409);
+      const n = texts().length, asked = await post('/api/staff-signin/start', { mobile: '7803333' });
+      assert.deepEqual([asked.status, asked.waiting, asked.hasPin], [409, true, true]);
+      for(const [way, more] of [['start', { newCode: true }], ['pin', { pin: '482913' }], ['code', { code: '123456', pin: '715246' }]]) assert.equal((await post('/api/staff-signin/' + way, { mobile: '7803333', ...more })).waiting, true);
+      assert.equal(texts().length, n);
+      // Still one account: their tickets open with the same PIN.
+      assert.equal((await post('/api/customer/start', { mobile: '7803333' })).next, 'pin');
+      assert.doesNotMatch(JSON.stringify([await get(base(M.boatId), M.token), await get(base(M.boatId) + '/crew', M.token)]), /waiting"|scrypt|"pin"/);
       const p = (await get(base(M.boatId), M.token)).people.find(x => x.id === 'crew-cap-1');
       assert.deepEqual([p.boatId, p.signIn], [null, null]);
     });
@@ -377,10 +383,37 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await move('crew-man-1', two, out.boatId)).status, 400);
       assert.equal((await move('crew-man-1', two, out.boatId, out.token, out.boatId)).status, 404);
       const r = await post('/api/staff-signin/start', { mobile: '7803333' });
-      assert.equal(r.next, 'code');
-      const me = await post('/api/staff-signin/code', { mobile: '7803333', code: texts().pop().code, pin: '482913' });
+      assert.equal(r.next, 'pin'); // back on a boat with the PIN they had
+      const me = await post('/api/staff-signin/pin', { mobile: '7803333', pin: '482913' });
+      assert.equal(me.boatId, M.boatId);
       assert.equal((await get(base(M.boatId) + '/crew', me.token)).status, 403);
       assert.equal((await move('crew-man-1', two, M.boatId, me.token)).status, 403);
+    });
+    await t.test('waiting for a boat: the PIN stays, but not with another number', async () => {
+      const look = mobile => post('/api/staff-signin/start', { mobile, look: true }), edit = (mobile, boatId) => call('PUT', `${base(M.boatId)}/people/crew-cap-1`, { token: M.token, body: { name: 'Cap', mobile, job: 'captain', boatId } });
+      const row = async () => (await q("SELECT waiting, login_key FROM staff_people WHERE id = 'crew-cap-1'"))[0];
+      // Off and on again in their own page, with a new name.
+      assert.equal((await edit('7803333', null)).status, 200);
+      assert.equal((await row()).waiting.name, 'Cap');
+      assert.equal((await edit('7803333', two)).status, 200);
+      assert.deepEqual([(await row()).waiting, (await users(two)).filter(u => u.id === 'crew-cap-1').map(u => u.name)], [null, ['Cap']]);
+      assert.equal((await look('7803333')).next, 'pin');
+      assert.equal((await post('/api/staff-signin/pin', { mobile: '7803333', pin: '482913' })).boatId, two);
+      // Put on a boat twice at once.
+      await move('crew-cap-1', two, null);
+      assert.deepEqual((await Promise.all([move('crew-cap-1', null, two), move('crew-cap-1', null, two)])).map(x => x.status), [200, 200]);
+      assert.equal((await users(two)).filter(u => u.id === 'crew-cap-1').length, 1);
+      assert.equal((await look('7803333')).next, 'pin');
+      // A new number while they wait: that one gets a code, and asking alone sends none.
+      await move('crew-cap-1', two, null);
+      assert.equal((await edit('7803334', null)).status, 200);
+      assert.equal((await row()).waiting, null);
+      assert.deepEqual([(await look('7803334')).waiting, (await look('7803334')).hasPin], [true, false]);
+      await move('crew-cap-1', null, two);
+      const n = texts().length;
+      assert.equal((await look('7803334')).next, 'mobile');
+      assert.equal(texts().length, n);
+      assert.equal((await post('/api/staff-signin/start', { mobile: '7803334' })).next, 'code');
     });
   });
 
@@ -985,6 +1018,17 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal(await caps(t1), 'c');
       // A switch for all trips leaves the one trip with its stand-in.
       assert.equal((await call('PUT', `${staff}/people/only-cap-a/swap`, { token: S1.token, body: { with: 'only-cap-b', from: second } })).status, 200);
+      assert.deepEqual([await caps(t1), await caps(t2)], ['c', 'b']);
+      // Taken off their boat: off its trips, and off the ones they were only helping on.
+      const place = (id, from, to) => call('PUT', `${staff}/people/${id}/boat`, { token: S1.token, body: { from, boatId: to } });
+      await put(t2, { out: null, in: 'only-cap-a' });
+      assert.equal(await caps(t2), 'ab');
+      assert.equal((await place('only-cap-b', S1.boatId, null)).status, 200);
+      assert.equal(await caps(t2), 'a');
+      assert.equal((await place('only-cap-a', second, null)).status, 200);
+      assert.equal(await caps(t2), '');
+      // Back on a boat: on its trips again.
+      await place('only-cap-b', null, S1.boatId); await place('only-cap-a', null, second);
       assert.deepEqual([await caps(t1), await caps(t2)], ['c', 'b']);
       // Nonsense and other jobs.
       assert.equal((await put(t1, { out: 'only-cap-c', in: 'only-off-d' })).status, 404);

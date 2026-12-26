@@ -11,7 +11,7 @@ const rules = require('./staff-rules');
 const { maldivesDay, day: dateOf } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, createNames } = require('./api-tools');
 
-module.exports = function createStaff({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged }){
+module.exports = function createStaff({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat }){
   const { requireBoat } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -33,6 +33,8 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
         created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
       )`;
     await sql`ALTER TABLE staff_people ADD COLUMN IF NOT EXISTS allow JSONB`;
+    // Their line of the sign-in list while they are on no boat.
+    await sql`ALTER TABLE staff_people ADD COLUMN IF NOT EXISTS waiting JSONB`;
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS staff_rules JSONB`;
     await sql`CREATE INDEX IF NOT EXISTS staff_people_organization_idx ON staff_people (organization_id)`;
     await sql`CREATE UNIQUE INDEX IF NOT EXISTS staff_people_login_idx ON staff_people (login_boat, login_role, login_key)`;
@@ -94,7 +96,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       .filter(u => access.userKey(u)).map(u => ({ boatId: r.boat_id, role, key: access.userKey(u), name: u.name || u.username || 'Staff', mobile: u.mobile || '' }))));
   }
   const worksFrom = p => rules.worksFrom(p, maldivesDay(new Date(p.createdAt).getTime()));
-  const toPerson = p => ({ id: p.id, createdAt: p.created_at, organizationId: p.organization_id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, allow: p.allow, leftAt: p.left_at });
+  const toPerson = p => ({ id: p.id, createdAt: p.created_at, organizationId: p.organization_id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boat_id, loginBoat: p.login_boat, loginRole: p.login_role, loginKey: p.login_key, pay: p.pay, allow: p.allow, waiting: p.waiting, leftAt: p.left_at });
   // The staff list, after adding anyone who has a sign-in but isn't on it.
   async function everyone(organizationId){
     const list = await signIns(organizationId);
@@ -150,8 +152,9 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
     const has = v => access.mobileKeys(v).includes(mobile);
     const owners = (await sql`SELECT id, owner_name, mobile, passkey_hash FROM organizations WHERE regexp_replace(mobile, '\\D', '', 'g') LIKE ${`%${mobile}%`}`)
       .filter(o => has(o.mobile)).map(o => ({ kind: 'owner', organizationId: o.id, name: o.owner_name, pin: o.passkey_hash }));
-    const people = (await withMobile(mobile)).filter(p => !p.leftAt && p.loginKey && has(p.mobile));
+    const people = (await withMobile(mobile)).filter(p => !p.leftAt && (p.loginKey || p.waiting) && has(p.mobile));
     const lists = await Promise.all(people.map(async p => {
+      if(!p.loginKey) return { kind: 'staff', organizationId: p.organizationId, personId: p.id, boatId: null, key: p.waiting.id, name: p.name, pin: p.waiting.pin };
       const [d] = await sql`SELECT value->${access.PEOPLE_KEYS[p.loginRole]}::text AS list FROM app_data WHERE boat_id = ${p.loginBoat} AND key = 'settings'`;
       const user = d && Array.isArray(d.list) && d.list.find(u => access.userKey(u) === p.loginKey);
       return { kind: p.loginRole, organizationId: p.organizationId, personId: p.id, boatId: p.loginBoat, key: p.loginKey, name: p.name, pin: user && user.pin };
@@ -172,6 +175,15 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
   // Their sign-in goes along to another boat. After a new number they have to
   // get a code first, so the old phone is signed out. Answers why not, or ''.
   async function moveSignIn(p, to, change, newNumber, room){
+    if(!p.loginKey && p.waiting){ // back from no boat, with the PIN they had
+      const { id } = p.waiting, user = { ...p.waiting, ...change };
+      if(newNumber && user.phone || !to){ await sql`UPDATE staff_people SET waiting = ${newNumber && user.phone ? null : JSON.stringify(user)}::jsonb WHERE id = ${p.id}`; return ''; }
+      const full = !room && await logins.full(to);
+      if(full) return full;
+      await sql.transaction([logins.put(to, id, user), sql`UPDATE staff_people SET login_boat = ${to}, login_role = 'staff', login_key = ${id}, waiting = NULL WHERE id = ${p.id}`]);
+      await auth.endSharedStaffSessions(to);
+      return '';
+    }
     const user = p.loginRole === 'staff' && (await logins.all(p.loginBoat)).find(u => access.userKey(u) === p.loginKey);
     if(!user) return '';
     const moved = to !== p.loginBoat, again = newNumber && user.phone, full = moved && !room && await logins.full(to);
@@ -184,9 +196,12 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
     if(moved || again) await auth.endPeopleSessions(p.loginBoat, 'staff', [p.loginKey]);
     return '';
   }
-  // On no boat: their sign-in ends.
-  async function dropSignIn(p){
-    await sql.transaction([logins.drop(p.loginBoat, 'staffUsers', p.loginKey), sql`UPDATE staff_people SET login_boat = NULL, login_role = NULL, login_key = NULL WHERE id = ${p.id}`, sql`DELETE FROM staff_codes WHERE person_id = ${p.id}`]);
+  // On no boat: they are signed out and have to wait. Their PIN is kept for
+  // the next boat, unless it was chosen with a number they no longer have.
+  async function dropSignIn(p, change, newNumber){
+    const user = (await logins.all(p.loginBoat)).find(u => access.userKey(u) === p.loginKey), keep = user && user.pin && !(newNumber && user.phone);
+    const waiting = keep ? JSON.stringify({ ...user, ...change, id: p.loginKey }) : null;
+    await sql.transaction([logins.drop(p.loginBoat, 'staffUsers', p.loginKey), sql`UPDATE staff_people SET login_boat = NULL, login_role = NULL, login_key = NULL, waiting = ${waiting}::jsonb WHERE id = ${p.id}`, sql`DELETE FROM staff_codes WHERE person_id = ${p.id}`]);
     await auth.endPeopleSessions(p.loginBoat, 'staff', [p.loginKey]);
   }
   // Whom somebody may put on a boat: an owner anyone, a manager only crew who
@@ -312,7 +327,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(place === undefined) return no(res, 400, 'Choose the boat.');
       const same = (x, y) => access.mobileKeys(x).join() === access.mobileKeys(y).join(), newNumber = !same(p.mobile, data.mobile);
       if(newNumber && await taken(orgOf(s), data.mobile, p.id)) return no(res, 409, TAKEN);
-      const other = newNumber && p.loginKey && await hasOther(data.mobile, p.id);
+      const other = newNumber && (p.loginKey || p.waiting) && await hasOther(data.mobile, p.id);
       if(other) return no(res, 409, other);
       // Crew see only the boat they are on, so without one they can't sign in.
       const off = !place && CREW.includes(data.job) && p.loginRole === 'staff';
@@ -320,7 +335,8 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(full) return no(res, 409, full);
       if(newNumber) await sql`DELETE FROM staff_codes WHERE person_id = ${p.id}`;
       await sql`UPDATE staff_people SET name = ${data.name}, mobile = ${data.mobile}, job = ${data.job}, boat_id = ${place} WHERE id = ${p.id}`;
-      if(off) await dropSignIn(p);
+      if(place !== p.boatId) await leftBoat(orgOf(s), p.id, p.boatId, place);
+      if(off) await dropSignIn(p, { name: data.name, mobile: data.mobile }, newNumber);
       res.json({ ok:true });
     }));
     app.put('/api/staff/:boatId/people/:personId/allow', requireBoat(...LEADS), answer(async (req, res) => {
@@ -361,7 +377,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       await sql.transaction([
         logins.put(boat, key, { ...user, id: key, name: p.name, mobile: p.mobile, status: 'approved', pin: hashSecret(pin), phone: false }),
         ...(user && moved ? [logins.drop(p.loginBoat, 'staffUsers', key)] : []),
-        sql`UPDATE staff_people SET login_boat = ${boat}, login_role = 'staff', login_key = ${key} WHERE id = ${p.id}`,
+        sql`UPDATE staff_people SET login_boat = ${boat}, login_role = 'staff', login_key = ${key}, waiting = NULL WHERE id = ${p.id}`,
       ]);
       for(const b of new Set([p.loginBoat, boat])) if(b) await auth.endPeopleSessions(b, 'staff', [key]);
       await auth.endSharedStaffSessions(boat);
@@ -386,9 +402,10 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(p.loginRole === 'manager') return no(res, 409, 'Managers have a sign-in for their own boat, so they can\u2019t be moved here.');
       if(to && !(await sql`SELECT 1 FROM boats WHERE id = ${to} AND organization_id = ${orgOf(s)} AND status <> 'suspended'`).length) return no(res, 400, 'Choose the boat.');
       if(p.boatId !== from && p.boatId !== to) return no(res, 409, CHANGED);
-      if(to && p.loginKey && p.loginBoat !== to){ const full = await logins.full(to); if(full) return no(res, 409, full); }
+      if(to && (p.loginKey || p.waiting) && p.loginBoat !== to){ const full = await logins.full(to); if(full) return no(res, 409, full); }
       const moved = await sql`UPDATE staff_people SET boat_id = ${to} WHERE id = ${p.id} AND left_at IS NULL AND (boat_id IS NOT DISTINCT FROM ${from}::text OR boat_id IS NOT DISTINCT FROM ${to}::text) RETURNING id`;
       if(!moved.length) return no(res, 409, CHANGED);
+      if(from !== to) await leftBoat(orgOf(s), p.id, from, to);
       if(to) await moveSignIn(p, to);
       else if(p.loginKey) await dropSignIn(p);
       res.json({ ok:true });
@@ -412,7 +429,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(p.boatId !== boatId || q.boatId !== from) return already();
       if((await sql`SELECT id FROM boats WHERE id = ANY(${[boatId, from].filter(Boolean)}::text[]) AND organization_id = ${orgOf(s)} AND status <> 'suspended'`).length !== (from ? 2 : 1)) return no(res, 400, 'Choose the boat.');
       // Only one of them signs in: that boat gets one more.
-      const more = !!p.loginKey === !!q.loginKey ? '' : q.loginKey ? boatId : from, full = more && await logins.full(more);
+      const signs = x => !!(x.loginKey || x.waiting), more = signs(p) === signs(q) ? '' : signs(q) ? boatId : from, full = more && await logins.full(more);
       if(full) return no(res, 409, full);
       const moved = await sql`
         WITH now AS (SELECT id, boat_id FROM staff_people WHERE id IN (${p.id}, ${q.id}) AND left_at IS NULL ORDER BY id FOR UPDATE),
@@ -420,6 +437,8 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
         UPDATE staff_people x SET boat_id = CASE WHEN x.id = ${p.id} THEN ${from}::text ELSE ${boatId} END FROM good WHERE good.ok AND x.id IN (${p.id}, ${q.id}) RETURNING x.id`;
       if(!moved.length) return already();
       await placesChanged(boatId, from, p.id, q.id);
+      await leftBoat(orgOf(s), p.id, boatId, from);
+      if(from) await leftBoat(orgOf(s), q.id, from, boatId);
       if(from) await moveSignIn(p, from, null, false, true); else if(p.loginKey) await dropSignIn(p);
       await moveSignIn(q, boatId, null, false, true);
       res.json({ ok:true });
@@ -433,7 +452,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
         await logins.drop(p.loginBoat, access.PEOPLE_KEYS[p.loginRole], p.loginKey);
         await auth.endPeopleSessions(p.loginBoat, p.loginRole, [p.loginKey]);
       }
-      await sql`UPDATE staff_people SET left_at = now() WHERE id = ${p.id}`;
+      await sql`UPDATE staff_people SET left_at = now(), waiting = NULL WHERE id = ${p.id}`;
       res.json({ ok:true });
     }));
     app.put('/api/staff/:boatId/people/:personId/pay', requireBoat('owner'), answer(async (req, res) => {

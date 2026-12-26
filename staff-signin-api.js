@@ -63,10 +63,10 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
     const p = found.find(x => boatId && x.boatId === boatId) || found[0];
     if(found.length > 1 && !(boatId && p.boatId === boatId)) return stop(409, 'This number is on more than one list. Open the link the boat sent you.');
     const at = p.boatId || (p.signIn && p.loginBoat);
-    if(!at) return stop(409, 'You have no boat yet. Ask the boat owner to choose one for you.');
+    if(!at){ res.status(409).json({ ok:false, waiting: true, hasPin: !!(p.waiting && p.waiting.phone), error: 'Please wait until the management assigns you a job.' }); return null; }
     const [boat] = await sql`SELECT b.organization_id, b.status, b.suspension_note, o.status AS org_status FROM boats b JOIN organizations o ON o.id = b.organization_id WHERE b.id = ${at}`;
     if(boat.status === 'suspended' || boat.org_status === 'suspended') return stop(403, 'This boat has been suspended.');
-    const user = p.signIn ? (await logins.all(p.loginBoat)).find(u => access.userKey(u) === p.loginKey) : null;
+    const user = p.signIn ? (await logins.all(p.loginBoat)).find(u => access.userKey(u) === p.loginKey) : p.waiting;
     const registered = !!(user && user.phone && user.pin);
     if(!registered){
       const other = await staff.hasOther(mobile, p.id);
@@ -77,7 +77,7 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
 
   // In on the boat they are assigned to, also when that changed.
   async function enter(res, w, change){
-    const { p, boatId } = w, key = p.signIn ? p.loginKey : p.id, moved = !p.signIn || p.loginBoat !== boatId;
+    const { p, boatId } = w, key = p.signIn ? p.loginKey : p.waiting ? p.waiting.id : p.id, moved = !p.signIn || p.loginBoat !== boatId;
     if(moved){
       const full = await logins.full(boatId);
       if(full) return no(res, 409, 'This boat has no room for more sign-ins. Ask the boat owner.');
@@ -86,7 +86,7 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
       await sql.transaction([
         logins.put(boatId, key, { id: key, name: p.name, mobile: p.mobile, status: 'approved', ...(moved && w.user), ...change }),
         ...(moved && p.signIn ? [logins.drop(p.loginBoat, 'staffUsers', key)] : []),
-        sql`UPDATE staff_people SET login_boat = ${boatId}, login_role = 'staff', login_key = ${key} WHERE id = ${p.id}`,
+        sql`UPDATE staff_people SET login_boat = ${boatId}, login_role = 'staff', login_key = ${key}, waiting = NULL WHERE id = ${p.id}`,
       ]);
       // A new PIN signs their other phones out; so does another boat.
       for(const b of new Set([p.loginBoat, boatId])) if(b) await auth.endPeopleSessions(b, 'staff', [key]);
@@ -103,6 +103,7 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
       const w = await findPerson(req, res);
       if(!w) return;
       if(w.registered && !(req.body && req.body.newCode === true)) return res.json({ ok:true, next: 'pin' });
+      if(req.body.look === true) return res.json({ ok:true, next: 'mobile' }); // only asking: no code goes out
       if(!sms.ready()) return no(res, 503, 'Codes can\u2019t be sent yet. Ask the boat owner for a PIN.');
       const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'), hash = hashSecret(code);
       // One row a person, so two taps at once send one message. After the

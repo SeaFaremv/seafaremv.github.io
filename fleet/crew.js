@@ -20,8 +20,8 @@ const crew = createArea({
       // One captain a boat: two captains on two boats change places.
       const captains = p.job === 'captain' && p.boatId && pick.to ? data.people.filter(x => x.job === 'captain' && x.canMove && x.id !== id && x.boatId === (here ? pick.to : crew.arg)) : [];
       if(captains.length === 1){ if(await changePlaces(crew, crew.arg, data, ...(here ? [p, captains[0]] : [captains[0], p]), b)) crew.draw(); return; }
-      const more = pick.to ? (p.boatId ? tf('From {a} to {b}.', { a: name(p.boatId), b: name(pick.to) }) : name(pick.to)) + (p.signIn && p.boatId ? `\n${t('They sign in again, and then see the new boat.')}` : '')
-        : t('They stay on the staff list.') + (p.signIn ? `\n${t('They can\u2019t open the app until you put them on a boat again. They then get a new code.')}` : '');
+      const more = pick.to ? (p.boatId ? tf('From {a} to {b}, for all trips.', { a: name(p.boatId), b: name(pick.to) }) : name(pick.to)) + (p.signIn && p.boatId ? `\n${t('They sign in again, and then see the new boat.')}` : '')
+        : t('They come off all trips of this boat and stay on the staff list.') + (p.signIn ? `\n${t('Until you put them on a boat again, the app tells them to wait for a job. They keep their PIN, so no new code is needed.')}` : '');
       if(!(await askChoice(pick.to ? tf('Move {name}?', { name: p.name }) : tf('Take {name} off this boat?', { name: p.name }), more, [{ label: t(pick.to ? 'Move' : 'Take off'), value: true, main: true }]))) return;
       fleet.loadedAt = 0; staff.stale();
       crew.act('PUT', `/api/staff/${crew.arg}/people/${encodeURIComponent(id)}/boat`, { boatId: pick.to, from: p.boatId }, { button: b, say: pick.to ? 'Moved' : 'Taken off this boat' });
@@ -50,7 +50,7 @@ const signInAgain = people => people.some(p => p.signIn) ? `\n${t('They sign in 
 async function changePlaces(area, boatId, data, p, q, button){
   const name = id => (data.boats.find(x => x.id === id) || {}).name || '';
   const more = q.boatId ? `${tf('{name} goes to {boat}.', { name: q.name, boat: name(boatId) })}\n${tf('{name} goes to {boat}.', { name: p.name, boat: name(q.boatId) })}${signInAgain([p, q])}`
-    : `${tf('{name} goes to {boat}.', { name: q.name, boat: name(boatId) })}\n${tf('{name} comes off this boat and stays on the staff list.', { name: p.name })}${p.signIn ? ` ${t('They can\u2019t open the app until you put them on a boat again. They then get a new code.')}` : ''}`;
+    : `${tf('{name} goes to {boat}.', { name: q.name, boat: name(boatId) })}\n${tf('{name} comes off all trips of this boat and stays on the staff list.', { name: p.name })}${p.signIn ? ` ${t('Until you put them on a boat again, the app tells them to wait for a job. They keep their PIN, so no new code is needed.')}` : ''}`;
   if(!(await askChoice(tf(q.boatId ? 'Switch {a} and {b}?' : 'Replace {a} with {b}?', { a: p.name, b: q.name }), more, [{ label: t(q.boatId ? 'Switch' : 'Replace'), value: true, main: true }]))) return false;
   const ok = await area.send('PUT', `/api/staff/${boatId}/people/${encodeURIComponent(p.id)}/swap`, { with: q.id, from: q.boatId }, { button, say: q.boatId ? 'Switched' : 'Replaced' });
   crewChanged();

@@ -795,5 +795,11 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     if(from) await change(from, q, p);
   }
 
-  return { ensureSchema, addRoutes, boatAdded, statusOf, tripsDone, placesChanged };
+  // Somebody left this boat: also off its trips they were put on one by one.
+  // On no boat at all (`to` null) they have no trips.
+  const leftBoat = (organizationId, person, from, to) => sql`
+    UPDATE speed_trips SET crew = jsonb_set(crew, '{add}', (crew->'add') - ${person}::text)
+    WHERE organization_id = ${organizationId} AND status IN ('open', 'sea') AND jsonb_exists(crew->'add', ${person}) AND (boat_id = ${from}::text OR ${to}::text IS NULL)`;
+
+  return { ensureSchema, addRoutes, boatAdded, statusOf, tripsDone, placesChanged, leftBoat };
 };
