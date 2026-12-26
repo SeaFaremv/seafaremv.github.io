@@ -96,10 +96,11 @@ function createArea(o){
       const p = opt || {};
       if(p.button) p.button.disabled = true;
       try{
-        const answer = await withRetries(signal => api(path, { method, signal, body: body || {} }), { retries: 1, timeoutMs: p.slow ? 60000 : 20000 });
+        const answer = await sfSend(method, path, body || {}, p.slow);
         if(p.say !== '') showToast(t(p.say || 'Saved'));
         return answer;
       }catch(e){
+        if(e.kept) return null;
         console.error('could not send', path, e);
         if(p.no) p.no(e); else alert(t(e.status && e.status < 500 ? e.message : 'Could not save. Check your connection and try again.'));
         return null;
@@ -174,9 +175,10 @@ function drawForm(area, root){
       if(form.done) form.done(answer, v);
       else { showToast(t('Saved')); area.closeForm(); }
     }catch(err){
-      console.error('form save failed', err);
+      if(!err.kept) console.error('form save failed', err);
       if(area.form !== form) return;
       button.disabled = false;
+      if(err.kept) return;
       fail(err.status && err.status < 500 ? err.message : 'Could not save. Check your connection and try again.');
       form.failed?.(err);
     }
@@ -187,7 +189,26 @@ function drawForm(area, root){
   });
 }
 // For a form's submit: sends and hands back the answer, or throws why not.
-const sfSend = (method, path, body, slow) => withRetries(signal => api(path, { method, signal, body }), { retries: 1, timeoutMs: slow ? 60000 : 20000 });
+// Somebody at sea is only given another trip or boat after a warning; `kept` on
+// the error says the person chose to leave it as it is.
+async function sfSend(method, path, body, slow){
+  const send = more => withRetries(signal => api(path, { method, signal, body: { ...body, ...more } }), { retries: 1, timeoutMs: slow ? 60000 : 20000 });
+  try{ return await send(); }
+  catch(e){
+    const sea = e.data && e.data.atSea;
+    if(!sea) throw e;
+    if(!(await askAtSea(sea))) throw Object.assign(e, { kept: true });
+    return send({ sure: true });
+  }
+}
+function askAtSea(list){
+  const move = 'to' in list[0], one = list[0];
+  const lines = list.flatMap(x => [`${tf('{name} is at sea with {boat}:', { name: x.name, boat: x.boatName })}\n${[sfWay(x.stops), dayName(x.day), x.leaves].filter(Boolean).join(', ')}`,
+    x.otherKind ? tf('After the move {name} can\u2019t open this trip in the app. Somebody else marks it as arrived.', { name: x.name }) : '']);
+  const asks = move ? list.map(x => tf('Are you sure you want to move {name} to {boat}?', { name: x.name, boat: x.to })).join('\n') : tf('Are you sure you want to assign {name} to this trip?', { name: one.name });
+  return askChoice(list.length > 1 ? t('They are at sea now') : tf('{name} is at sea now', { name: one.name }),
+    [...lines, asks, t(list.length > 1 ? 'They stay on the trips they are on now until those end.' : 'They stay on the trip they are on now until it ends.')].filter(Boolean).join('\n\n'), [{ label: t(move ? 'Yes, move' : 'Yes, assign'), value: true, main: true }], t('Cancel'));
+}
 
 /* ---------------- Days and months ---------------- */
 const dayPlus = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);

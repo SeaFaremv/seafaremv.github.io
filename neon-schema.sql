@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS organizations (
   whatsapp_link           TEXT,
   social_links            JSONB NOT NULL DEFAULT '[]'::jsonb,
   routes                  JSONB NOT NULL DEFAULT '[]'::jsonb,
-  totp_secret             TEXT NOT NULL,
+  totp_secret             TEXT, -- the owner's authenticator app, when set up
   status                  TEXT NOT NULL DEFAULT 'active',   -- 'active' | 'suspended'
   suspension_note         TEXT,
   google_refresh_token    TEXT,

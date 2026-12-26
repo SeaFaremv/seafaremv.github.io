@@ -12,7 +12,7 @@ const { maldivesDay, day: dateOf } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, createNames } = require('./api-tools');
 const { elsewhereAt, leavesAt } = require('./crew-elsewhere');
 
-module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat, atSea, joinedBoat, fillTrips, notices, forgetPhones }){
+module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat, atSea, seaWords, keepOn, joinedBoat, fillTrips, notices, forgetPhones }){
   const { requireBoat } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -249,12 +249,20 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     const p = await find(s, boatId, id, () => true);
     return p && !p.leftAt && p.loginRole !== 'manager' && CREW.includes(p.job) && (isOwner(s) || p.boatId === boatId || maySwap(s, p)) ? p : null;
   }
-  // On a trip that has left, somebody stays with that boat until it has ended.
-  async function sailing(res, organizationId, ...people){
-    const sea = await atSea(organizationId), p = people.find(x => sea.has(x.id));
-    if(p) no(res, 409, `${p.name} is at sea now with ${sea.get(p.id).boat_name}. You can change this when that trip has ended. To give ${p.name} a later trip, open that trip and add them there.`);
-    return !!p;
+  // `moves`: [person, the boat they go to]. Somebody at sea can't be taken off
+  // every boat; to another boat they go once asked and sure. True when answered.
+  // Otherwise `req.sea` has who is on which trip, for stayOn.
+  async function sailing(req, res, ...moves){
+    const all = await atSea(orgOf(req.session)), out = moves.filter(([p]) => all.has(p.id)), ashore = out.find(([, to]) => !to);
+    req.sea = out.map(([p]) => [all.get(p.id), p.id]);
+    if(ashore){ const [p] = ashore; no(res, 409, `${p.name} is at sea now with ${all.get(p.id).boat_name}. You can change this when that trip has ended.`); return true; }
+    if(!out.length || (req.body || {}).sure) return false;
+    const boats = await sql`SELECT id, name, kind FROM boats WHERE id = ANY(${out.map(([, to]) => to)}::text[])`;
+    res.status(409).json({ ok:false, error: `${out[0][0].name} is at sea now with ${all.get(out[0][0].id).boat_name}. Look at it again.`,
+      atSea: out.map(([p, to]) => { const b = boats.find(x => x.id === to) || {}, x = all.get(p.id); return { ...seaWords(p, x), to: b.name || '', otherKind: b.kind !== x.kind }; }) });
+    return true;
   }
+  const stayOn = async req => { for(const [trip, id] of req.sea || []) await keepOn(trip, id); };
   const CREW = ['captain', 'crew', 'engineer'], CHANGED = 'Someone else just changed this. Look at it again.';
   const NOT_HERE = 'This person is no longer on the list.';
   const showLeave = l => ({ id: l.id, personId: l.person_id, kind: l.kind, from: l.from_day, to: l.to_day, note: l.note, status: l.status, by: l.decided_by });
@@ -343,7 +351,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(error) return no(res, 400, error);
       const place = await placeOf(s, boatId, b.boatId);
       if(place === undefined) return no(res, 400, 'Choose the boat.');
-      if(place !== p.boatId && await sailing(res, orgOf(s), p)) return;
+      if(place !== p.boatId && await sailing(req, res, [p, place])) return;
       const same = (x, y) => access.mobileKeys(x).join() === access.mobileKeys(y).join(), newNumber = !same(p.mobile, data.mobile);
       if(newNumber && await taken(orgOf(s), data.mobile, p.id)) return no(res, 409, TAKEN);
       const other = newNumber && (p.loginKey || p.waiting) && await hasOther(data.mobile, p.id);
@@ -355,7 +363,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(newNumber) await sql`DELETE FROM staff_codes WHERE person_id = ${p.id}`;
       await sql`UPDATE staff_people SET name = ${data.name}, mobile = ${data.mobile}, job = ${data.job}, boat_id = ${place} WHERE id = ${p.id}`;
       if(place !== p.boatId) await leftBoat(orgOf(s), p.id, p.boatId, place);
-      if(place && place !== p.boatId) await joinedBoat(place, p.id);
+      if(place && place !== p.boatId){ await joinedBoat(place, p.id); await stayOn(req); }
       if(off) await dropSignIn(p, { name: data.name, mobile: data.mobile }, newNumber);
       if(newNumber) await forgetPhones(p.id);
       notices.assigned(p.id, p.boatId, place, s);
@@ -446,12 +454,12 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(p.loginRole === 'manager') return no(res, 409, 'Managers have a sign-in for their own boat, so they can\u2019t be moved here.');
       if(to && !(await sql`SELECT 1 FROM boats WHERE id = ${to} AND organization_id = ${orgOf(s)} AND status <> 'suspended'`).length) return no(res, 400, 'Choose the boat.');
       if(p.boatId !== from && p.boatId !== to) return no(res, 409, CHANGED);
-      if(p.boatId !== to && await sailing(res, orgOf(s), p)) return;
+      if(p.boatId !== to && await sailing(req, res, [p, to])) return;
       if(to && (p.loginKey || p.waiting) && p.loginBoat !== to){ const full = await logins.full(to); if(full) return no(res, 409, full); }
       const moved = await sql`UPDATE staff_people SET boat_id = ${to} WHERE id = ${p.id} AND left_at IS NULL AND (boat_id IS NOT DISTINCT FROM ${from}::text OR boat_id IS NOT DISTINCT FROM ${to}::text) RETURNING id`;
       if(!moved.length) return no(res, 409, CHANGED);
       if(from !== to) await leftBoat(orgOf(s), p.id, from, to);
-      if(to && p.boatId !== to) await joinedBoat(to, p.id);
+      if(to && p.boatId !== to){ await joinedBoat(to, p.id); await stayOn(req); }
       if(to) await moveSignIn(p, to);
       else if(p.loginKey) await dropSignIn(p);
       notices.assigned(p.id, p.boatId, to, s);
@@ -474,7 +482,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
         return done(at(p.id), at(q.id)) ? res.json({ ok:true }) : no(res, 409, CHANGED);
       };
       if(p.boatId !== boatId || q.boatId !== from) return already();
-      if(await sailing(res, orgOf(s), p, q)) return;
+      if(await sailing(req, res, [p, from], [q, boatId])) return;
       if((await sql`SELECT id FROM boats WHERE id = ANY(${[boatId, from].filter(Boolean)}::text[]) AND organization_id = ${orgOf(s)} AND status <> 'suspended'`).length !== (from ? 2 : 1)) return no(res, 400, 'Choose the boat.');
       // Only one of them signs in: that boat gets one more.
       const signs = x => !!(x.loginKey || x.waiting), more = signs(p) === signs(q) ? '' : signs(q) ? boatId : from, full = more && await logins.full(more);
@@ -489,6 +497,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(from) await leftBoat(orgOf(s), q.id, from, boatId);
       await joinedBoat(boatId, q.id);
       if(from) await joinedBoat(from, p.id);
+      await stayOn(req);
       if(from) await moveSignIn(p, from, null, false, true); else if(p.loginKey) await dropSignIn(p);
       await moveSignIn(q, boatId, null, false, true);
       notices.assigned(p.id, boatId, from, s);
@@ -500,7 +509,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     app.delete('/api/staff/:boatId/people/:personId', requireBoat(...LEADS), answer(async (req, res) => {
       const { session: s, boatId } = req, p = await find(s, boatId, req.params.personId);
       if(!p) return res.json({ ok:true });
-      if(await sailing(res, orgOf(s), p)) return;
+      if(await sailing(req, res, [p, null])) return;
       if(p.loginKey){
         await logins.drop(p.loginBoat, access.PEOPLE_KEYS[p.loginRole], p.loginKey);
         await auth.endPeopleSessions(p.loginBoat, p.loginRole, [p.loginKey]);

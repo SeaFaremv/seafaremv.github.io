@@ -47,7 +47,7 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
 
   // Sends a code and answers with the step it is for.
   async function giveCode(res, w, next){
-    if(!sms.ready()) return no(res, 503, 'Codes can\u2019t be sent yet. Call the boat.');
+    if(!sms.ready()) return no(res, 503, `Codes can\u2019t be sent yet. ${['company', 'reset', 'sms'].includes(next) ? 'Try again later.' : 'Call the boat.'}`);
     const [busy] = await sql`
       SELECT (SELECT count(*) FROM customer_codes c WHERE c.sent_at > now() - interval '1 hour' AND NOT EXISTS (SELECT 1 FROM speed_bookings b WHERE b.mobile = c.mobile))::int AS strangers,
         EXISTS (SELECT 1 FROM speed_bookings WHERE mobile = ${w.mobile}) AS booked`;
@@ -156,5 +156,15 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     await right();
     return async stored => { await staffSignIn.confirmPin(mobile, stored); await sql`DELETE FROM customers WHERE mobile = ${mobile}`; };
   }
-  return { ensureSchema, addRoutes, becomeOwner };
+  // A company signs up with a number once a code sent to it comes back. True
+  // then; otherwise the request is answered, first by sending that code.
+  const sendCode = (res, mobile, next) => giveCode(res, { mobile, name: 'owner', customer: next !== 'company' }, next);
+  const checkCode = async (res, mobile, code) => !!(await goodCode(res, { mobile }, code));
+  async function ownNumber(req, res, mobile){
+    const { code, newCode } = req.body;
+    if(code && newCode !== true) return checkCode(res, mobile, code);
+    await sendCode(res, mobile, 'company');
+    return false;
+  }
+  return { ensureSchema, addRoutes, becomeOwner, ownNumber, sendCode, checkCode };
 };

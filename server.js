@@ -21,7 +21,6 @@
 const express = require('express');
 const compression = require('compression');
 const crypto = require('crypto');
-const { authenticator } = require('otplib');
 const google = { ...require('@googleapis/sheets'), ...require('@googleapis/drive') };
 const { neon } = require('@neondatabase/serverless');
 
@@ -47,7 +46,7 @@ const booking = require('./booking-api')({ sql, auth, encryptField, decryptField
 const admin = require('./admin-api')({ sql, auth, notify, booking, switches, encrypted: !!process.env.APP_DATA_ENCRYPTION_KEY });
 const { PRO_ON } = require('./plans');
 const logins = require('./staff-logins')(sql);
-const staff = require('./staff-api')({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, atSea: tripCrew.atSea, joinedBoat: tripCrew.joinedBoat, fillTrips: (org, supply) => Promise.all([booking.keepFilled(org), ...supply.map(cargo.keepFilled)]), notices, forgetPhones });
+const staff = require('./staff-api')({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, atSea: tripCrew.atSea, seaWords: tripCrew.seaWords, keepOn: tripCrew.keepOn, joinedBoat: tripCrew.joinedBoat, fillTrips: (org, supply) => Promise.all([booking.keepFilled(org), ...supply.map(cargo.keepFilled)]), notices, forgetPhones });
 const money = require('./money-api')({ sql, auth });
 const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret, forgetPhones });
 // Blocked numbers of other companies count as used.
@@ -56,7 +55,8 @@ const usedElsewhere = async (mobile, organizationId) => !!(await findActiveNumbe
 const boatNumbers = require('./boat-number-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret, usedElsewhere });
 const company = require('./company-api')({ sql, auth, encryptField, decryptField, account: org => ownerAccount(org) });
 const customers = require('./customer-api')({ sql, auth, switches, staff, staffSignIn, hashSecret, verifySecret });
-const { createNeeds, NOT_ALLOWED } = require('./api-tools');
+const { createNeeds, NOT_ALLOWED, answer, no } = require('./api-tools');
+const authenticators = require('./authenticator-api')({ sql, auth, customers, encryptField, decryptField });
 const needs = createNeeds(allowOf);
 const { departing, tripNews } = require('./fleet-rules');
 const { nextUp, crewTrips, takesCargo } = require('./cargo-rules');
@@ -81,8 +81,6 @@ app.use('/api/admin', (req, res, next) => admin.watch(req, res, next)); // keeps
 
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
-// Codes from an authenticator app, used by "Forgot password".
-authenticator.options = { window: 1 }; // allow 1 step (\u00b130s) of clock drift
 
 app.use(staffGaps.watch);
 app.use(switches.guard);
@@ -1475,17 +1473,6 @@ app.post('/api/admin/notifications/read-all', requireAdmin, async (req, res) => 
   }catch(e){ console.error(e); res.status(500).json({ ok:false, error:'Could not update notifications.' }); }
 });
 
-// The authenticator secret of one company, only when the admin asks to see it.
-app.get('/api/admin/organizations/:id/authenticator', requireAdmin, async (req, res) => {
-  try{
-    const [org] = await sql`SELECT id, totp_secret FROM organizations WHERE id = ${req.params.id}`;
-    if(!org) return res.status(404).json({ ok:false, error:'Unknown company.' });
-    res.json({ ok:true, secret: decryptField(org.totp_secret, org.id) || '' });
-  }catch(e){
-    console.error(e);
-    res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
-  }
-});
 app.get('/api/admin/organizations', requireAdmin, async (req, res) => {
   try{
     await cleanupExpiredSuspensions();
@@ -2001,9 +1988,7 @@ async function resolveDuePayment(record, choice){
   }
 }
 
-// Create a new owner + their one free boat. Returns the TOTP secret once,
-// in the response, so the front-end can show it to the owner for adding to
-// an authenticator app -- it is never returned again after this call.
+// Create a new company. A code sent to its number comes back first.
 // Small helper for the Super Admin notification queue -- used from
 // signup, boat requests, and boat-request approval below.
 //
@@ -2078,7 +2063,7 @@ async function notifyAdmin(type, message, ref){
 const companyName = v => typeof v === 'string' ? v.trim().replace(/\s+/g, ' ') : '';
 const COMPANY_TAKEN = 'That company name is already taken. Choose a different one.';
 const goodKind = (v, otherwise) => ['cargo', 'speedboat'].includes(v) ? v : otherwise;
-app.post('/api/signup', limit('signup', 40, 60), async (req, res) => {
+app.post('/api/signup', limit('signup', 60, 60), async (req, res) => {
   try{
     const b = req.body || {};
     // The company signs up, and boats are added under it. A page from before
@@ -2142,12 +2127,14 @@ app.post('/api/signup', limit('signup', 40, 60), async (req, res) => {
     if((await Promise.all(keys.map(staff.accounts))).flat().length){
       return res.status(409).json({ ok:false, error: 'This mobile number is already in use. Please use another mobile number.' });
     }
+    if(keys.length !== 1 || !/^[79]\d{6}$/.test(keys[0])) return res.status(400).json({ ok:false, error:'Check the mobile number.' });
     const joined = [];
     for(const key of keys){
       const join = await customers.becomeOwner(req, res, key, String(b.passkey));
       if(!join) return;
       joined.push(join);
     }
+    if(!(await customers.ownNumber(req, res, keys[0]))) return;
 
     // Was this mobile number previously deleted (by an admin, or
     // automatically after 15 days suspended)? Flag it distinctly for the
@@ -2158,7 +2145,6 @@ app.post('/api/signup', limit('signup', 40, 60), async (req, res) => {
     const priorDeletion = await sql`SELECT boat_name, reason, deleted_at FROM deleted_accounts WHERE mobile = ${b.mobile} ORDER BY deleted_at DESC LIMIT 1`;
 
     const orgId = crypto.randomBytes(8).toString('hex');
-    const totpSecret = authenticator.generateSecret();
     const passkeyHash = hashSecret(b.passkey);
     // Boat contact number is optional at signup now (moved to Additional
     // Setup Information) -- when left blank, the owner's own mobile
@@ -2170,11 +2156,11 @@ app.post('/api/signup', limit('signup', 40, 60), async (req, res) => {
       INSERT INTO organizations (
         id, boat_name, owner_name, contact_number, gmail, mobile, passkey_hash,
         bank_account_name, bank_account_number, tracking_link, viber_link, whatsapp_link,
-        social_links, routes, totp_secret, plan_limits_enabled, owner_type, company_named
+        social_links, routes, plan_limits_enabled, owner_type, company_named
       ) VALUES (
-        ${orgId}, ${company}, ${b.ownerName}, ${effectiveContactNumber}, ${b.gmail || null}, ${b.mobile}, ${passkeyHash},
+        ${orgId}, ${company}, ${b.ownerName}, ${effectiveContactNumber}, ${null}, ${b.mobile}, ${passkeyHash},
         ${b.bankAccountName ? encryptField(b.bankAccountName, orgId) : null}, ${b.bankAccountNumber ? encryptField(b.bankAccountNumber, orgId) : null}, ${b.trackingLink || null}, ${b.viberLink || null}, ${b.whatsappLink || null},
-        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, ${encryptField(totpSecret, orgId)}, true, ${ownerType}, ${!!companyName(b.companyName)}
+        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, true, ${ownerType}, ${!!companyName(b.companyName)}
       )
     `;
 
@@ -2184,6 +2170,7 @@ app.post('/api/signup', limit('signup', 40, 60), async (req, res) => {
       VALUES (${boatId}, ${orgId}, ${b.boatName}, true, 'active', ${boatKind})
     `;
     for(const join of joined) await join(passkeyHash);
+    await staffSignIn.confirmPin(keys[0], passkeyHash); // no second code when they buy a ticket
 
     if(priorDeletion.length > 0){
       await notifyAdmin('resignup_after_deletion', `${b.ownerName} (${b.mobile}) signed up again as ${company}. The company before, ${priorDeletion[0].boat_name}, was deleted on ${priorDeletion[0].deleted_at.toISOString().slice(0,10)}.`, { type:'organization', id: orgId });
@@ -2210,18 +2197,13 @@ app.post('/api/signup', limit('signup', 40, 60), async (req, res) => {
     }
 
     if(boatId) await booking.boatAdded(orgId, boatKind);
-    res.json({ ok:true, token: await auth.createSession({ role:'owner', organizationId: orgId }), organizationId: orgId, ownerType, boatKind: boatId ? boatKind : null, boatId, totpSecret });
+    res.json({ ok:true, token: await auth.createSession({ role:'owner', organizationId: orgId }), organizationId: orgId, ownerType, boatKind: boatId ? boatKind : null, boatId });
   }catch(e){
     console.error(e);
     res.status(500).json({ ok:false, error:'Could not create your account. Try again.' });
   }
 });
 
-// Owner login: identify by boat name (case-insensitive) + passkey.
-// "Forgot Password" for the #org Owner Login screen. Verifies the code
-// against that organization's own authenticator secret (set at signup),
-// then issues a token scoped to resetting THAT organization's login
-// passkey -- distinct from the older per-boat ownerPin reset flow.
 app.post('/api/speedboat-interest', limit('interest', 10, 60), async (req, res) => {
   try{
     const mobile = parseNumbers(req.body && req.body.mobile)[0];
@@ -2235,57 +2217,30 @@ app.post('/api/speedboat-interest', limit('interest', 10, 60), async (req, res) 
   }
 });
 
-app.post('/api/org-reset/totp-verify', limit('reset', 40, 60), async (req, res) => {
-  const mobile = String((req.body && req.body.mobile) || '').trim();
-  const code = (req.body && req.body.code || '').trim();
-  const generic = { ok: false, error: 'Incorrect mobile number or code.' };
-  if (!mobile || !code || !/^\d{6}$/.test(code)) return res.status(400).json(generic);
-  try {
-    const right = await startAttempt(req, res, `reset:${mobile}`);
-    if (!right) return;
-    const rows = await sql`SELECT id, totp_secret FROM organizations WHERE trim(mobile) = ${mobile}`;
-    const org = rows[0];
-    if (!org || !org.totp_secret) return res.status(400).json(generic);
-    const valid = authenticator.verify({ token: code, secret: decryptField(org.totp_secret, org.id) || '' });
-    if (!valid) return res.status(400).json(generic);
-    await right();
-
-    await sql`DELETE FROM pin_resets WHERE expires_at < now() - interval '1 day'`;
-
-    const token = crypto.randomBytes(24).toString('hex');
-    const expiresAt = new Date(Date.now() + RESET_TOKEN_TTL_MS).toISOString();
-    await sql`
-      INSERT INTO pin_resets (token, role, expires_at, organization_id)
-      VALUES (${auth.hashToken(token)}, 'org-owner', ${expiresAt}, ${org.id})
-    `;
-    res.json({ ok: true, token });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ ok: false, error: 'Something went wrong. Try again.' });
-  }
-});
-
-app.post('/api/org-reset/confirm', limit('reset-confirm', 40, 60), async (req, res) => {
-  const { token, newPasskey } = req.body || {};
-  if (!token || !newPasskey || String(newPasskey).length < 6) {
-    return res.status(400).json({ ok: false, error: 'Password must be at least 6 characters.' });
-  }
-  try {
-    const rows = await sql`SELECT * FROM pin_resets WHERE token = ${auth.hashToken(token)}`;
-    const record = rows[0];
-    if (!record || record.role !== 'org-owner' || record.used || new Date(record.expires_at) < new Date() || !record.organization_id) {
-      return res.status(400).json({ ok: false, error: 'That link is invalid or expired. Request a new one.' });
-    }
-    const passkeyHash = hashSecret(newPasskey);
-    await sql`UPDATE organizations SET passkey_hash = ${passkeyHash} WHERE id = ${record.organization_id}`;
-    await sql`UPDATE pin_resets SET used = true WHERE token = ${auth.hashToken(token)}`;
-    await auth.endOwnerSessions(record.organization_id);
-    res.json({ ok: true });
-  } catch (e) {
-    console.error(e);
-    res.status(500).json({ ok: false, error: 'Something went wrong. Try again.' });
-  }
-});
+// Forgot password: a code by text message to the owner's number, and with it a
+// new password. That signs the owner out everywhere else.
+async function ownerWith(req, res){
+  const v = req.body && req.body.mobile, [mobile, more] = access.mobileKeys(typeof v === 'string' ? v.slice(0, 40) : '');
+  if(more || !/^[79]\d{6}$/.test(mobile || '')){ no(res, 400, 'Check the mobile number.'); return null; }
+  const owner = (await staff.accounts(mobile)).find(x => x.kind === 'owner');
+  if(!owner){ no(res, 404, 'No owner has signed up with this number.'); return null; }
+  return { mobile, id: owner.organizationId };
+}
+app.post('/api/org-reset/start', limit('reset', 20, 60), answer(async (req, res) => {
+  const o = await ownerWith(req, res);
+  if(o) await customers.sendCode(res, o.mobile, 'reset');
+}));
+app.post('/api/org-reset/confirm', limit('reset-confirm', 40, 60), answer(async (req, res) => {
+  const { code, newPasskey } = req.body || {};
+  if(typeof newPasskey !== 'string' || newPasskey.length < 6) return no(res, 400, 'Password must be at least 6 characters.');
+  const o = await ownerWith(req, res);
+  if(!o || !(await customers.checkCode(res, o.mobile, code))) return;
+  const stored = hashSecret(newPasskey);
+  await sql`UPDATE organizations SET passkey_hash = ${stored} WHERE id = ${o.id}`;
+  await staffSignIn.confirmPin(o.mobile, stored);
+  await Promise.all([auth.endOwnerSessions(o.id), auth.endCustomerSessions(o.mobile), authenticators.forgetDevices(o.id)]);
+  res.json({ ok:true });
+}));
 
 // What the owner's "My boats" screen shows.
 async function ownerAccount(org){
@@ -2319,8 +2274,10 @@ app.post('/api/org-login', limit('org-login', 300, 60), async (req, res) => {
     if(org.status === 'suspended'){
       return res.status(403).json({ ok:false, error:'This account has been suspended. Contact support for help.', note: org.suspension_note || null, suspendedAt: org.suspended_at || null });
     }
+    const more = await authenticators.secondStep(req, res, org);
+    if(!more) return;
     const account = await ownerAccount(org);
-    res.json({ ...account, token: await auth.createSession({ role:'owner', organizationId: org.id }) });
+    res.json({ ...account, ...more, token: await auth.createSession({ role:'owner', organizationId: org.id }) });
   }catch(e){
     console.error(e);
     res.status(500).json({ ok:false, error:'Something went wrong. Try again.' });
@@ -2831,8 +2788,8 @@ app.get('/api/public/boats/:id/track', limit('track', 60, 10), publicRoute(async
 app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60), publicRoute(async (req, res) => {
   const boatId = req.params.id, b = req.body;
   if(!(await publicBoat(req, res))) return;
-  const request = { id: 'req-' + crypto.randomBytes(8).toString('hex'), name: field(b, 'name', 100), email: field(b, 'email', 200), mobile: goodMobile(b && b.mobile), requestedAt: new Date().toISOString() };
-  if(!request.name || !request.email || !request.mobile) return res.status(400).json({ ok:false, error:'Please fill in every box.' });
+  const request = { id: 'req-' + crypto.randomBytes(8).toString('hex'), name: field(b, 'name', 100), mobile: goodMobile(b && b.mobile), requestedAt: new Date().toISOString() };
+  if(!request.name || !request.mobile) return res.status(400).json({ ok:false, error:'Please fill in every box.' });
   const json = JSON.stringify([request]);
   const rows = await sql`
     INSERT INTO app_data AS d (boat_id, key, value, updated_at) VALUES (${boatId}, 'settings', jsonb_build_object('pendingStaff', ${json}::jsonb), clock_timestamp())
@@ -2849,7 +2806,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, money, notify, admin, switches]) part.addRoutes(app);
+for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, authenticators, money, notify, admin, switches]) part.addRoutes(app);
 security.last(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
@@ -2865,12 +2822,11 @@ async function createTables(){
 async function encryptOldSecrets(){
   if(!ENC_MASTER_KEY) return;
   const open = v => v && !v.startsWith('enc:');
-  for(const o of await sql`SELECT id, totp_secret, google_refresh_token FROM organizations`){
-    if(open(o.totp_secret)) await sql`UPDATE organizations SET totp_secret = ${encryptField(o.totp_secret, o.id)} WHERE id = ${o.id} AND totp_secret = ${o.totp_secret}`;
+  for(const o of await sql`SELECT id, google_refresh_token FROM organizations`){
     if(open(o.google_refresh_token)) await sql`UPDATE organizations SET google_refresh_token = ${encryptField(o.google_refresh_token, o.id)} WHERE id = ${o.id} AND google_refresh_token = ${o.google_refresh_token}`;
   }
 }
-createTables().then(auth.ensureSchema).then(switches.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(admin.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(switches.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(authenticators.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(admin.ensureSchema).then(
   () => app.listen(port, () => { console.log(`Cargo API listening on :${port}`); staffGaps.run(); }),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

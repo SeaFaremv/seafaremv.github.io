@@ -6,7 +6,7 @@
 <title>seePlan</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob: https://seafare.onrender.com; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<script src="/app/start.js?v=56"></script>
+<script src="/app/start.js?v=57"></script>
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -203,30 +203,6 @@
   header.app-head #header-settings-btn:focus{
     background:none;
   }
-  /* Small moon/sun theme toggle, sitting in the header right next to the
-     settings gear (see header-settings-btn) rather than buried inside the
-     Settings screen -- it's now reachable from anywhere, not just after
-     opening Settings. Deliberately no button chrome at all here (no fill,
-     no circle backdrop like the gear button has) -- just the bare icon
-     line floating over the header, per the "line without any background"
-     ask. The icon itself always shows the theme that's *currently
-     active* -- moon while dark mode is on, sun while it's off -- and
-     tapping it flips to the other. See renderHeaderThemeToggle() and the
-     flip-card transition in .header-theme-toggle.flip below. */
-  .header-theme-toggle{
-    background:none;border:none;padding:0;margin:0;flex-shrink:0;
-    width:22px;height:22px;
-    align-items:center;justify-content:center;
-    cursor:pointer;
-    perspective:120px;
-  }
-  .header-theme-toggle svg{
-    width:19px;height:19px;
-    display:block;
-    transition:transform 0.35s ease;
-    transform-style:preserve-3d;
-  }
-  .header-theme-toggle.flip svg{ transform:rotateY(180deg); }
   .brand{display:flex;align-items:center;gap:12px;position:relative;}
   .brand-mark{
     position:relative;
@@ -382,7 +358,6 @@
      itself. !important beats the plain inline display:flex/block those
      functions still set on them. */
   header.app-head #role-pill,
-  header.app-head #header-theme-toggle-btn{ display:none !important; }
   .role-pill{
     display:flex;align-items:center;gap:10px;background:rgba(255,255,255,0.08);
     padding-block:6px;padding-inline:14px 6px;border-radius:24px;
@@ -1130,7 +1105,6 @@
     header.app-head h1,
     header.app-head #clock,
     header.app-head .role-pill,
-    header.app-head #header-theme-toggle-btn,
     header.app-head #header-search-btn,
     header.app-head #header-settings-btn,
     header.app-head #pro-badge{
@@ -1469,6 +1443,8 @@ html[data-theme="dark"]{
   --red:#FF8A80; --green:#6FD594;
   --ok-bg:#153524; --ok-ink:#8BE0A9; --warn-bg:#3B2A10; --warn-ink:#FFCB80;
   --bad-bg:#401C1C; --bad-ink:#FFB0A9; --info-bg:#17304A; --info-ink:#A6D2FB;
+  --adm-bg:#08191C; --adm-panel:#14292E; --adm-panel-raised:#14292E; --adm-cyan:#5CE3D8; --adm-border:#2C4A50; --adm-border-strong:#5CE3D8;
+  --adm-text:#E8F1FA; --adm-text-soft:#A6BFC3; --adm-amber:#F3B35B; --adm-rose:#FF8A80; --adm-emerald:#6FD594;
 }
 body, body.admin-mode{ background:var(--page);background-image:none;animation:none;font-variant-numeric:tabular-nums;line-height:1.45; }
 button,input,select,textarea{ font-family:inherit; }
@@ -1532,6 +1508,7 @@ input[type=text],input[type=tel],input[type=password],input[type=email],input[ty
   width:100%;min-height:50px;padding:12px 14px;border:1.5px solid #8FA0B0;border-radius:12px;background:var(--card);color:var(--ink);
   font-size:max(16px,calc(15px * var(--en-scale)));margin-bottom:16px;
 }
+html[data-theme="dark"] .badge,html[data-theme="dark"] nav.tabs button.active .badge{ background:#C62828;color:#fff; }
 html[data-theme="dark"] input,html[data-theme="dark"] select,html[data-theme="dark"] textarea{ border-color:#60758A;color-scheme:dark; }
 input::placeholder,textarea::placeholder{ color:var(--ink-soft);opacity:.85; }
 input:focus,select:focus,textarea:focus{ outline:3px solid var(--brand-soft);outline-offset:0;border-color:var(--brand); }
@@ -1785,7 +1762,6 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
         <span class="rlabel" id="role-label"></span>
         <button id="switch-role-btn">Log out</button>
       </div>
-      <button type="button" id="header-theme-toggle-btn" class="header-theme-toggle" style="display:none;margin-inline-start:auto;" title="Dark Mode"></button>
     </div>
   </header>
 
@@ -1803,26 +1779,27 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=56">
-<link rel="stylesheet" href="/fleet/glass.css?v=56">
-<script src="/fleet/fleet.js?v=56"></script>
-<script src="/fleet/area.js?v=56"></script>
-<script src="/fleet/staff.js?v=56"></script>
-<script src="/fleet/crew.js?v=56"></script>
-<script src="/fleet/setup.js?v=56"></script>
-<script src="/fleet/gear.js?v=56"></script>
-<script src="/fleet/signin.js?v=56"></script>
-<script src="/fleet/number.js?v=56"></script>
-<script src="/fleet/company.js?v=56"></script>
-<script src="/fleet/booking.js?v=56"></script>
-<script src="/fleet/money.js?v=56"></script>
-<script src="/fleet/places.js?v=56"></script>
-<script src="/fleet/cargo-plan.js?v=56"></script>
-<script src="/fleet/public.js?v=56"></script>
-<script src="/fleet/notices.js?v=56"></script>
-<script src="/fleet/admin.js?v=56"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=57">
+<link rel="stylesheet" href="/fleet/glass.css?v=57">
+<script src="/fleet/fleet.js?v=57"></script>
+<script src="/fleet/area.js?v=57"></script>
+<script src="/fleet/staff.js?v=57"></script>
+<script src="/fleet/crew.js?v=57"></script>
+<script src="/fleet/setup.js?v=57"></script>
+<script src="/fleet/gear.js?v=57"></script>
+<script src="/fleet/signin.js?v=57"></script>
+<script src="/fleet/authenticator.js?v=57"></script>
+<script src="/fleet/number.js?v=57"></script>
+<script src="/fleet/company.js?v=57"></script>
+<script src="/fleet/booking.js?v=57"></script>
+<script src="/fleet/money.js?v=57"></script>
+<script src="/fleet/places.js?v=57"></script>
+<script src="/fleet/cargo-plan.js?v=57"></script>
+<script src="/fleet/public.js?v=57"></script>
+<script src="/fleet/notices.js?v=57"></script>
+<script src="/fleet/admin.js?v=57"></script>
 
-<script src="/app/app.js?v=56"></script>
-<script src="/fleet/motion.js?v=56"></script>
+<script src="/app/app.js?v=57"></script>
+<script src="/fleet/motion.js?v=57"></script>
 </body>
 </html>

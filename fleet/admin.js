@@ -13,7 +13,7 @@ const ADMIN_NOTES = {
   speedboat_interest: 'Speedboat interest', pro_request: 'Asks for Pro', pro_paid_via_swipe: 'Paid with Swipe', pro_paid_via_redotpay: 'Paid with crypto',
 };
 const adminNoteTitle = n => ADMIN_NOTES[n.type] || 'Something new';
-const adminLook = { filter: 'all', find: '', from: 'companies', boatFrom: 'company', range: '30', dates: [], lines: null, asked: '', secret: null };
+const adminLook = { filter: 'all', find: '', from: 'companies', boatFrom: 'company', range: '30', dates: [], lines: null, asked: '' };
 const adminSend = (method, path, body) => withRetries(signal => api(path, { method, signal, body: body || {} }), { retries: 0, timeoutMs: 60000 });
 
 const adPill = (kind, words) => fleetPill({ good: 'delivered', wait: 'pending', none: 'in_transit' }[kind], words);
@@ -99,7 +99,6 @@ function adCompany(d, id){
     ${PRO_ON ? sfGroup('Pro') + adPro(o) : ''}
     ${sfGroup(`Staff (${m.staff.length})`)}${sfList(m.staff.map(p => sfLine(p.name, [adJob(p), p.boat || 'No boat', p.mobile].filter(Boolean).join(', ')))) || sfEmpty('No staff yet.')}
     ${sfGroup('Trips, next 7 days')}${m.trips.map(x => adTrip(x, true)).join('') || sfEmpty('No trips planned.')}
-    ${sfGroup('Authenticator secret')}<div class="fl-card"><p class="fl-hint">For an owner who lost the authenticator app and forgot the PIN. Give it only to the owner.</p>${adminLook.secret && adminLook.secret.id === id ? `<p class="ad-secret">${esc(adminLook.secret.words || 'Not set')}</p>` : ''}${sfBtn(adminLook.secret && adminLook.secret.id === id ? 'Hide' : 'Show', arDo('secret', id))}</div>
     <div class="fl-stack">${sfBtn(off ? 'Open the company again' : 'Suspend the company', arDo(off ? 'orgOn' : 'orgOff', id))}${sfBtn('Delete the company', arDo('orgGone', id), 'btn-danger')}</div>`;
 }
 /* ---------------- The graph on Home ----------------
@@ -297,6 +296,7 @@ const adRuleLine = (page, now, hint) => { const off = AD_RULES[page][1].flatMap(
 const adSettings = d => `${adBack('more', 'More')}<h2>Settings</h2>
   ${sfGroup('The whole app')}${(now => sfList([adRuleLine('tickets', now, 'Booking, payment slips and limits'), adRuleLine('cargo', now, 'Sending, accepting and loading'), adRuleLine('accounts', now, 'Who can sign up')]))(adminArea.get('/api/admin/switches').switches)}
   ${sfGroup('Your account')}${sfList([sfLine('Username and password', d.settings.username, '', arDo('login')), sfLine('Your bank accounts', d.settings.bankAccountNumber || d.settings.mibAccountNumber ? 'For what companies pay you' : 'Not added', '', arDo('bank'))])}
+  ${sfGroup('This phone')}${sfList([sfLine('Text size and dark mode', '', '', arDo('prefs'))])}
   ${sfGroup('Tell me about')}<div class="fl-list">${AD_TELL.filter(x => PRO_ON || !x[2]).map(([key, words]) => `<label class="fl-line"><div><b>${words}</b></div><input type="checkbox" class="ad-check" data-tell="${key}" ${d.settings[key] ? 'checked' : ''}></label>`).join('')}</div>
   <p class="fl-hint ad-under">You are always told when a company wants to sell tickets.</p>`;
 
@@ -311,7 +311,8 @@ function adComing(id){
   return n ? `${countOf(n, '1 paid ticket is', '{n} paid tickets are')} for coming trips. Those passengers have to get their money back from the company.` : '';
 }
 const adminDo = {
-  company(id){ if(adminArea.view !== 'company') Object.assign(adminLook, { from: adminArea.view, fromArg: adminArea.arg, secret: null }); adminArea.go('company', id); },
+  prefs: () => openPreferencesPopup(),
+  company(id){ if(adminArea.view !== 'company') Object.assign(adminLook, { from: adminArea.view, fromArg: adminArea.arg }); adminArea.go('company', id); },
   boat(id){
     if(!(adminArea.view === 'company' && adminLook.from === 'boat')) Object.assign(adminLook, { boatFrom: adminArea.view, boatArg: adminArea.arg });
     adminArea.go('boat', id);
@@ -326,11 +327,6 @@ const adminDo = {
   filter(id){ adminLook.filter = id; adminArea.draw(); },
   allow: id => adDo('POST', `/api/admin/organizations/${id}/sales`, 'Allowed. The owner is told.', { allow: true }),
   async refuse(id){ if(await adminArea.ask('Keep customers from buying its tickets?', 'Its trips are not shown to customers. Tickets already sold stay.', 'Yes, stop it', 'No')) adDo('POST', `/api/admin/organizations/${id}/sales`, 'Saved. The owner is told.', { allow: false }); },
-  async secret(id){
-    if(adminLook.secret && adminLook.secret.id === id) adminLook.secret = null;
-    else try{ adminLook.secret = { id, words: (await withRetries(signal => api(`/api/admin/organizations/${id}/authenticator`, { signal }), { retries: 1 })).secret }; }catch(e){ console.error(e); alert('Could not load this. Try again.'); return; }
-    adminArea.draw();
-  },
   orgOff: id => adSure(`Suspend ${adOrg(id).boat_name}?`, (note, dueAmount) => adminSend('POST', `/api/admin/organizations/${id}/suspend`, { note, dueAmount }), { note: true, amount: true, more: `Nobody in the company can use the app and customers can\u2019t see its trips. After 15 days it is deleted by itself. ${adComing(id)}` }),
   orgOn: id => adSure(`Open ${adOrg(id).boat_name} again?`, () => adminSend('POST', `/api/admin/organizations/${id}/unsuspend`)),
   orgGone: id => adSure(`Delete ${adOrg(id).boat_name} for good?`, async () => { await adminSend('DELETE', `/api/admin/organizations/${id}`); adminArea.show('companies'); adminArea.clear(); }, { more: `All its boats, trips, tickets, cargo and staff are deleted. This can\u2019t be undone. ${adComing(id)}` }),
@@ -413,7 +409,7 @@ const adminArea = createArea({
   soft: path => path.startsWith('/api/admin/usage-lines'),
   screens: { '': adHome, companies: adCompanies, company: adCompany, boat: adBoatPage, usage: adUsage, trips: adTrips, tickets: adTickets, people: adPeople, more: adMore, notes: adNotes, blocked: adBlocked, requests: adRequests, proRequests: adProRequests, payments: adPayments, log: adLog, settings: adSettings, rules: adRules },
   on: adminDo,
-  reset: () => Object.assign(adminLook, { filter: 'all', find: '', from: 'companies', fromArg: null, boatFrom: 'company', boatArg: null, range: '30', dates: [], lines: null, asked: '', secret: null }),
+  reset: () => Object.assign(adminLook, { filter: 'all', find: '', from: 'companies', fromArg: null, boatFrom: 'company', boatArg: null, range: '30', dates: [], lines: null, asked: '' }),
 });
 const adminDraw = adminArea.draw;
 adminArea.draw = () => { // the tabs, and what a page needs beside its buttons

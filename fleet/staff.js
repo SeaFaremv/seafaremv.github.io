@@ -342,8 +342,7 @@ async function dutyOn(d, p, x, button, off){
   await deck.refresh();
   button.disabled = false;
   if(!deck.paths().every(y => deck.get(y))){ alert(t('Could not load. Check your connection and try again.')); return; }
-  const now = crewNow(), sea = now.sea[p.id];
-  if(!off && sea && !sea.later){ await askChoice(tf('{name} is at sea now', { name: p.name }), tf('They are on a trip with {boat}. Choose a trip that leaves later.', { boat: sea.boatName }), [], '', t('Close')); return; }
+  const now = crewNow();
   if(!(off ? now.here : now.people).some(q => q.id === p.id)){ alert(t('Someone else just changed this. Look at it again.')); staff.stale(); staff.draw(); return; }
   await (off ? deckDo.takeoff : deckDo.put)(p.id, button);
 }

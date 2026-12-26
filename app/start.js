@@ -38,3 +38,13 @@ function putHomeScreen(){
   document.head.append(name, link);
 }
 putHomeScreen();
+// Light or dark is a choice of this phone, for every page of the app. Light
+// until somebody chooses dark. Set here, before anything is drawn.
+const THEME_KEY = 'seafare_theme';
+function darkChosen(){ try{ return localStorage.getItem(THEME_KEY) === 'dark'; }catch(e){ return false; } }
+function putTheme(dark){
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', dark ? '#08191C' : '#2FD1C5');
+}
+putTheme(darkChosen());
+document.addEventListener('DOMContentLoaded', () => putTheme(darkChosen()));

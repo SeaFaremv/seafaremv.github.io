@@ -1,6 +1,6 @@
 // Text messages through MsgOwl (https://msgowl.com/docs). In the server's
 // settings: MSGOWL_ACCESS_KEY from the MsgOwl console and, if wanted,
-// MSGOWL_SENDER_ID, an approved sender name.
+// MSGOWL_SENDER_ID, an approved sender name to use until "seePlan" is one.
 //
 // MsgOwl has two ways to send: its one-time code service, and ordinary
 // messages, which need an approved sender name. A key can be allowed one and
@@ -14,11 +14,23 @@ async function ask(url, body){
   if(!res.ok) throw Object.assign(new Error(`${res.status} ${words.slice(0, 200)}`), { status: res.status });
   return words;
 }
+// The name a message comes from. The app's own as soon as MsgOwl has approved
+// it, which is looked up again every ten minutes; until then the one from the
+// settings, or any other approved one.
+const OWN = 'seePlan', LOOK_AGAIN = 10 * 60000;
+let own = null, looked = 0, others = [];
+async function lookUp(){
+  if(own || Date.now() - looked < LOOK_AGAIN) return own;
+  const names = JSON.parse(await ask('https://rest.msgowl.com/sms_headers'));
+  looked = Date.now();
+  others = (Array.isArray(names) ? names : []).filter(n => n && n.status === 'approved').map(n => String(n.name));
+  own = others.find(n => n.toLowerCase() === OWN.toLowerCase()) || null;
+  return own;
+}
 async function senderName(){
-  if(SENDER) return SENDER;
-  const names = JSON.parse(await ask('https://rest.msgowl.com/sms_headers')), ok = Array.isArray(names) && names.find(n => n.status === 'approved');
-  if(!ok) throw Object.assign(new Error('no approved sender name'), { status: 'no sender name' });
-  return ok.name;
+  try{ if(await lookUp()) return own; }catch(e){ if(!SENDER) throw e; looked = Date.now(); }
+  if(SENDER || others[0]) return SENDER || others[0];
+  throw Object.assign(new Error('no approved sender name'), { status: 'no sender name' });
 }
 const ways = {
   code: (to, code) => ask('https://otp.msgowl.com/send', { phone_number: to, code }),
@@ -33,7 +45,8 @@ let latest = null;
 async function sendCode(mobile, code){
   const no = [];
   const keep = (ok, why) => { latest = { ok, at: new Date().toISOString(), why: why || '' }; };
-  for(const way of SENDER ? ['message', 'code'] : ['code', 'message']){
+  const named = SENDER || await lookUp().catch(() => null);
+  for(const way of named ? ['message', 'code'] : ['code', 'message']){
     try{ await ways[way](`960${mobile}`, code); keep(true); return; }
     catch(e){
       no.push([way, e.status || 'no answer', e.message]);

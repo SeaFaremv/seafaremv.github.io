@@ -20,7 +20,6 @@ const DEEDS = [
   ['POST', /^\/organizations\/([^/]+)\/sales$/, b => b.allow === true ? 'Allowed ticket sales' : 'Stopped ticket sales'],
   ['POST', /^\/organizations\/([^/]+)\/pro\/grant$/, 'Gave Pro'],
   ['POST', /^\/organizations\/([^/]+)\/pro\/revoke$/, 'Took Pro away'],
-  ['GET', /^\/organizations\/([^/]+)\/authenticator$/, 'Looked at the authenticator secret'],
   ['POST', /^\/boats\/([^/]+)\/suspend$/, 'Suspended the boat'],
   ['POST', /^\/boats\/([^/]+)\/unsuspend$/, 'Opened the boat again'],
   ['DELETE', /^\/boats\/([^/]+)$/, 'Deleted the boat'],

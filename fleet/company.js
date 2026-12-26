@@ -41,7 +41,6 @@ function drawCompany(body){
       ${l.note ? `<p class="fl-hint">${t(l.note)}</p>` : ''}<div class="pin-error" id="company-error" role="alert"></div>
       <button type="submit" class="btn btn-primary" id="company-save" style="width:100%;">${t('Save')}</button></form>`;
   body.innerHTML = `
-    ${state.orgSignupTotpSecret ? `<div class="note" style="margin-bottom:14px;"><b>Save this authenticator secret now \u2014 it won't be shown again:</b><br><span class="mono" style="word-break:break-all;">${escapeHtml(state.orgSignupTotpSecret)}</span></div>` : ''}
     <p class="sub">${t('Tap a line to change it.')}</p>
     <div class="sf-list co-list">${lines.map(l => `<button type="button" class="sf-row" data-co="${l.id}" ${l.go ? '' : `aria-expanded="${l === open}"`}>
         <span class="grow">${l.icon ? appIcon(l.icon) : ''}${t(l.label)}${l.small ? `<small>${t(l.small)}</small>` : ''}</span><span class="end">${l === open ? '' : escapeHtml(l.shows) || t('Add')}</span>${uiIcon('chev', 'chev')}</button>

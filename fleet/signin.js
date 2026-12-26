@@ -90,3 +90,120 @@ function renderPhoneGate(body, gate){
   el('owner')?.addEventListener('click', () => g.other());
   el('back')?.addEventListener('click', () => show('mobile'));
 }
+
+// A minute between two codes: the button counts down.
+function countDown(button, seconds){
+  const until = Date.now() + (seconds || 0) * 1000;
+  const tick = () => {
+    const left = Math.ceil((until - Date.now()) / 1000);
+    if(left <= 0 || !button.isConnected) clearInterval(timer);
+    button.disabled = left > 0;
+    button.textContent = left > 0 ? tf('Send a new code in {time}', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` }) : t('Send a new code');
+  };
+  const timer = setInterval(tick, 500);
+  tick();
+  return timer;
+}
+// An owner who forgot the password: the number, then the code sent to it with a
+// new password.
+function renderOrgForgotPassword(sent){
+  const area = document.getElementById('gate-area'), el = id => document.getElementById('ofp-' + id), mobile = state.orgForgotMobile || '';
+  const back = () => { state.orgForgotMobile = ''; state.orgScreen = 'login'; renderOrgArea(); };
+  area.innerHTML = `<div class="gate-wrap"><form class="gate-form-box" id="ofp-form" novalidate style="text-align:start;">
+      <h2 style="margin:0 0 10px;">${t('Forgot password')}</h2>
+      ${sent ? `<p class="fl-hint" style="margin-top:0;">${esc(tf('We sent a code to {n}.', { n: mobile }))}</p>
+        <label for="ofp-code">${t('Code from the message')}</label><input type="text" id="ofp-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+        <label for="ofp-password">${t('New password')}</label><input type="password" id="ofp-password" autocomplete="new-password" placeholder="${t('At least 6 characters')}">`
+      : `<label for="ofp-mobile">${t('Your mobile number')}</label><input type="tel" id="ofp-mobile" autocomplete="tel" value="${esc(mobile)}">`}
+      <div class="pin-error" id="ofp-error" role="alert"></div>
+      <button type="submit" class="btn btn-primary btn-lg" id="ofp-go" style="width:100%;">${t(sent ? 'Save password' : 'Send a code')}</button>
+      ${sent ? '' : `<p class="fl-hint" style="margin:12px 0 0;">${t('We send it by text message to the number you signed up with.')}</p>`}
+      <div class="fl-stack" style="margin:12px 0 0;">${sent ? `<button type="button" class="btn-link" id="ofp-again"></button><button type="button" class="btn-link" id="ofp-other">${t('Use another number')}</button>` : ''}<button type="button" class="btn-link" id="ofp-back">${t('Back to Login')}</button></div></form></div>`;
+  area.querySelector('input').focus();
+  // Without retries: a code works only once.
+  const send = async (what, body, words) => {
+    const fail = x => { if(el('error')) el('error').textContent = t(x); };
+    fail('');
+    el('go').disabled = true;
+    try{
+      const res = await fetch(`${API_BASE}/api/org-reset/${what}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      const data = await res.json().catch(() => ({}));
+      if(res.ok && data.ok) return data;
+      fail(data.error || (res.status === 404 ? 'The app is being updated. Try again in a few minutes.' : 'Something went wrong. Try again.'));
+    }catch(e){ console.error('org-reset failed', e); fail('Something went wrong. Try again.'); }
+    finally{ if(el('go')) el('go').disabled = false; }
+    return null;
+  };
+  const start = async () => {
+    const r = await send('start', { mobile: state.orgForgotMobile });
+    if(!r || !el('form')) return;
+    renderOrgForgotPassword(r);
+    if(!r.early) showToast(t('Code sent'));
+  };
+  if(sent){
+    countDown(el('again'), sent.waitSeconds);
+    if(sent.early) el('error').textContent = t('We just sent you a code. Wait for it before asking for a new one.');
+  }
+  el('form').addEventListener('submit', async e => {
+    e.preventDefault();
+    if(el('go').disabled) return;
+    if(!sent){
+      state.orgForgotMobile = el('mobile').value.trim();
+      if(!isValidMaldivesMobile(state.orgForgotMobile.replace(/^\s*(\+|00)?960/, ''))){ el('error').textContent = t('Check the mobile number.'); return; }
+      return start();
+    }
+    const code = el('code').value.trim(), newPasskey = el('password').value;
+    if(!/^\d{6}$/.test(code)){ el('error').textContent = t('Enter the 6 numbers from the message.'); return; }
+    if(newPasskey.length < 6){ el('error').textContent = t('Password must be at least 6 characters.'); return; }
+    if(await send('confirm', { mobile, code, newPasskey })){ back(); showToast(t('Password saved. Log in with it.')); }
+  });
+  el('again')?.addEventListener('click', start);
+  el('other')?.addEventListener('click', () => { state.orgForgotMobile = ''; renderOrgForgotPassword(); });
+  el('back').addEventListener('click', back);
+}
+
+// The code of a company that signs up, over its form so that nothing typed is
+// lost. `ask(more)` sends the form again. Resolves to the answer that ended it,
+// or null when it was closed.
+function askSmsCode(mobile, first, ask){
+  return new Promise(resolve => {
+    lockBodyScroll();
+    const box = document.createElement('div'), el = id => box.querySelector('#smscode-' + id);
+    box.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
+    box.innerHTML = `<form class="panel" role="dialog" aria-modal="true" aria-label="${t('Code from the message')}" novalidate style="max-width:400px;width:100%;margin:0;">
+      <h3>${t('Confirm your number')}</h3><p class="sub">${esc(tf('We sent a code to {n}.', { n: mobile }))}</p>
+      <label for="smscode-code">${t('Code from the message')}</label><input type="text" id="smscode-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+      <div class="pin-error" id="smscode-error" role="alert"></div>
+      <button type="submit" class="btn btn-primary btn-lg" id="smscode-go" style="width:100%;">${t('Sign Up')}</button>
+      <div class="fl-stack" style="margin:12px 0 0;"><button type="button" class="btn-link" id="smscode-again"></button><button type="button" class="btn-link" id="smscode-back">${t('Use another number')}</button></div></form>`;
+    document.body.appendChild(box);
+    let busy = false, timer = null;
+    const wait = d => { el('error').textContent = d.early ? t('We just sent you a code. Wait for it before asking for a new one.') : ''; clearInterval(timer); timer = countDown(el('again'), d.waitSeconds); };
+    const done = answer => { clearInterval(timer); window.removeEventListener('hashchange', leave); box.remove(); unlockBodyScroll(); resolve(answer); };
+    const leave = () => done(null);
+    const send = async more => {
+      if(busy) return;
+      busy = true; el('go').disabled = true; el('error').textContent = '';
+      let answer = null;
+      try{ answer = await ask(more); }catch(e){ console.error('sign-up code', e); }
+      busy = false;
+      if(!box.isConnected) return;
+      el('go').disabled = false;
+      const d = answer && answer.data;
+      if(d && d.next === 'company'){ wait(d); if(!d.early) showToast(t('Code sent')); return; }
+      if(answer && (d.token || d.blocked || answer.res.status === 409)){ done(answer); return; } // the rest is said on the form
+      el('error').textContent = t((d && d.error) || 'Something went wrong. Try again.');
+    };
+    box.querySelector('form').addEventListener('submit', e => {
+      e.preventDefault();
+      const code = el('code').value.trim();
+      if(!/^\d{6}$/.test(code)){ el('error').textContent = t('Enter the 6 numbers from the message.'); return; }
+      send({ code });
+    });
+    el('again').addEventListener('click', () => send({ newCode: true }));
+    el('back').addEventListener('click', leave);
+    window.addEventListener('hashchange', leave);
+    wait(first);
+    el('code').focus();
+  });
+}

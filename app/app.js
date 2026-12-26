@@ -189,7 +189,7 @@ async function loadPublicBoat(){
     if(boat.kind === 'speedboat' && state.entryMode === 'customer'){ window.rememberBoat?.({ id, kind: boat.kind }); setTimeout(() => location.replace('#book/' + id), 0); }
     state.trips = boat.trip ? [boat.trip] : [];
     state.cargoOpen = { sends: boat.sends !== false, finds: boat.finds !== false }; // what the Super Admin has left on
-    Object.assign(state.settings, { tripDefaults: boat.contacts, language: boat.language, darkTheme: boat.darkTheme });
+    Object.assign(state.settings, { tripDefaults: boat.contacts, language: boat.language });
   }catch(e){
     console.error('loadPublicBoat failed', e);
     state.unknownBoat = e.status === 404 && e.message !== 'HTTP 404'; // our own answer, not a server without this address
@@ -323,63 +323,19 @@ function escapeHtml(s){ return String(s==null?'':s).replace(/[&<>"']/g, c => ({'
 // The app is in English only. Texts still pass through t(), so that another
 // language can be added in one place.
 function t(s){ return s; }
-// Dark theme is a Pro-only, per-boat display preference -- same persistence
-// as the other settings of the boat.
+// Light or dark: chosen on this phone, for the whole app (start.js).
 function applyTheme(){
-  document.documentElement.setAttribute('data-theme', state.darkTheme ? 'dark' : 'light');
-  renderHeaderThemeToggle();
+  state.darkTheme = darkChosen();
+  putTheme(state.darkTheme);
 }
 function setDarkTheme(on){
-  state.darkTheme = !!on;
+  try{ localStorage.setItem(THEME_KEY, on ? 'dark' : 'light'); }catch(e){}
   applyTheme();
-  if(authRole() === 'owner') withFreshSettings(s => { s.darkTheme = state.darkTheme; }).catch(e => console.error('Could not save theme preference', e));
-  else savePhonePref('dark', state.darkTheme);
+  if(state.darkTheme !== !!on) putTheme(state.darkTheme = !!on); // a phone that keeps nothing
 }
-// Bare line-icon moon/sun -- no fill, no circle/backdrop behind either one,
-// just the stroke, per how the header toggle button itself is styled
-// (see .header-theme-toggle). Icon shown is always the theme that's
-// *currently active* (moon while dark, sun while light); tapping it flips
-// to the other, see wireHeaderThemeToggle().
-const HEADER_THEME_MOON_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 14.2A8.5 8.5 0 019.8 3.5a8.5 8.5 0 1010.7 10.7z"/></svg>`;
-const HEADER_THEME_SUN_SVG = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.6M12 18.9v2.6M4.2 4.2l1.85 1.85M17.95 17.95l1.85 1.85M2.5 12h2.6M18.9 12h2.6M4.2 19.8l1.85-1.85M17.95 6.05l1.85-1.85"/></svg>`;
-// Sits in the header now (see header-theme-toggle-btn), not inside
-// Settings -- shown/hidden together with the settings gear button so it
-// only ever appears for roles that actually have a Settings tab, since
-// dark theme is a per-boat Owner/Manager preference. See renderTabs().
-function renderHeaderThemeToggle(){
-  const btn = document.getElementById('header-theme-toggle-btn');
-  if(!btn) return;
-  const pro = isProAccount();
-  btn.innerHTML = state.darkTheme ? HEADER_THEME_MOON_SVG : HEADER_THEME_SUN_SVG;
-  btn.style.opacity = pro ? '1' : '0.4';
-  btn.title = pro ? (state.darkTheme ? 'Dark Mode \u2014 tap for Light Mode' : 'Light Mode \u2014 tap for Dark Mode') : 'Dark Mode is a Pro feature';
-}
-let _headerThemeToggleWired = false;
-function wireHeaderThemeToggle(){
-  if(_headerThemeToggleWired) return;
-  _headerThemeToggleWired = true;
-  const btn = document.getElementById('header-theme-toggle-btn');
-  btn.addEventListener('click', () => {
-    if(!isProAccount()){
-      openProFeatureRequiredPopup(t('Dark mode and light mode switching is a Pro feature. Upgrade to Pro to change your theme.'));
-      return;
-    }
-    // Flip the icon face-down, swap it once it's edge-on (so the change
-    // itself is hidden inside the flip rather than popping instantly),
-    // then flip back up the rest of the way with the new icon showing.
-    btn.classList.add('flip');
-    setTimeout(() => {
-      setDarkTheme(!state.darkTheme);
-      btn.classList.remove('flip');
-    }, 175);
-  });
-}
+window.addEventListener('storage', e => { if(e.key === THEME_KEY) applyTheme(); }); // chosen in another tab
 // ---------------- Glass theme + font size (device-level Preferences) ----
-// Unlike darkTheme (Pro-only, per-boat, server-persisted -- see setDarkTheme
-// above), the glass look and the font-size step are plain local device
-// preferences: free for every role, including the customer portal and the
-// pre-login gate screens, so they're just read from/written to
-// localStorage rather than the boat's Settings record.
+// Kept on this phone, like the theme.
 const FONT_SCALE_KEY = 'seafare_font_scale';
 const FONT_SCALE_STEPS = [
   { key:'small',  label:'Small',       value:0.88 },
@@ -497,11 +453,7 @@ function openAppMenu(){
 }
 
 /* ---------------- Preferences popup (theme + font size) ---------------- */
-// A centered themed modal rather than an anchored dropdown, since it holds
-// several rows of controls -- opened from the app menu above, reachable
-// from every role. Dark/Light stays the existing Pro-gated, per-boat
-// setting (see setDarkTheme); Glass and Font Size are free, local, and
-// apply immediately app-wide, including on the gate/login screens.
+// Both are kept on this phone and work at once in the whole app.
 function closePreferencesPopup(){
   if(document.getElementById('preferences-popup-overlay')){ unlockBodyScroll(); }
   document.getElementById('preferences-popup-overlay')?.remove();
@@ -527,13 +479,12 @@ function openPreferencesPopup(){
   overlay.addEventListener('mousedown', (e) => { if(e.target === overlay) closePreferencesPopup(); });
 
   function draw(){
-    const pro = isProAccount();
     const fsKey = currentFontScaleKey();
     menu.innerHTML = `
       <div class="custom-select-title" style="padding:16px 18px 2px;font-size:calc(13px * var(--en-scale));">${t('Text size and dark mode')}</div>
       <div style="padding:10px 18px 6px;">
-        <div class="custom-select-title" style="padding:0 0 8px;opacity:${pro?1:0.5};">${pro ? 'Theme' : 'Theme \u2014 Pro feature'}</div>
-        <div style="display:flex;gap:8px;margin-bottom:18px;opacity:${pro?1:0.5};">
+        <div class="custom-select-title" style="padding:0 0 8px;">${t('Theme')}</div>
+        <div style="display:flex;gap:8px;margin-bottom:18px;">
           ${prefChipHtml('data-pref-dark', '0', t('Light'), !state.darkTheme)}
           ${prefChipHtml('data-pref-dark', '1', t('Dark'), !!state.darkTheme)}
         </div>
@@ -545,11 +496,6 @@ function openPreferencesPopup(){
       <button type="button" id="preferences-close-btn" style="margin:6px 18px 18px;width:calc(100% - 36px);background:var(--paper-dark);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px;cursor:pointer;font-family:'Figtree',sans-serif;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t('Close')}</button>
     `;
     menu.querySelectorAll('[data-pref-dark]').forEach(b => b.addEventListener('click', () => {
-      if(!isProAccount()){
-        closePreferencesPopup();
-        openProFeatureRequiredPopup(t('Dark mode and light mode switching is a Pro feature. Upgrade to Pro to change your theme.'));
-        return;
-      }
       setDarkTheme(b.getAttribute('data-pref-dark') === '1');
       draw();
     }));
@@ -911,13 +857,17 @@ const SESSION_KEYS = { owner: 'cfl_session_owner_v1', staff: 'cfl_session_staff_
 // consult this, they always check their own role's session only.
 const LAST_ACTIVE_ROLE_KEY = 'cfl_last_active_role_v1';
 // boatId null means signed in as an owner with no boat open (My boats).
-function saveSession(role, staffName, boatId, token){
+// `keep` false: only until the app is closed. Not given: as it was.
+function saveSession(role, staffName, boatId, token, keep){
   if(token) _tokens[role] = token;
   try{
-    localStorage.setItem(SESSION_KEYS[role], JSON.stringify({ role, staffName, boatId, token: _tokens[role] }));
+    const key = SESSION_KEYS[role], short = keep === undefined ? !isKept(role) : !keep;
+    (short ? localStorage : sessionStorage).removeItem(key);
+    (short ? sessionStorage : localStorage).setItem(key, JSON.stringify({ role, staffName, boatId, token: _tokens[role] }));
     localStorage.setItem(LAST_ACTIVE_ROLE_KEY, role);
-  }catch(e){ /* localStorage unavailable (private mode etc) -- session just won't persist */ }
+  }catch(e){ /* storage unavailable (private mode etc) -- session just won't persist */ }
 }
+function isKept(role){ try{ return sessionStorage.getItem(SESSION_KEYS[role]) === null; }catch(e){ return true; } }
 // forRole is required -- there is no "just give me whatever's saved"
 // lookup anymore, since that's exactly the cross-role bleed this was
 // changed to prevent. Pass the specific role the current hash implies.
@@ -926,7 +876,7 @@ function loadSession(forRole){
   return saved && saved.token ? saved : null;
 }
 function readSavedSession(role){
-  try{ return JSON.parse(localStorage.getItem(SESSION_KEYS[role])) || null; }catch(e){ return null; }
+  try{ return JSON.parse(sessionStorage.getItem(SESSION_KEYS[role]) || localStorage.getItem(SESSION_KEYS[role])) || null; }catch(e){ return null; }
 }
 // Picks a saved sign-in back up. A manager or staff session belongs to one
 // boat; an owner's works for any of their boats.
@@ -982,9 +932,6 @@ function signInError(data){
   if(data.waitSeconds) return tf('Too many wrong tries. Try again in {n} min.', { n: Math.ceil(data.waitSeconds / 60) });
   return t(data.error || 'Incorrect PIN. Try again.');
 }
-const PHONE_PREF_KEY = 'cfl_phone_prefs_v1';
-function phonePrefs(){ try{ return JSON.parse(localStorage.getItem(PHONE_PREF_KEY)) || {}; }catch(e){ return {}; } }
-function savePhonePref(name, value){ try{ localStorage.setItem(PHONE_PREF_KEY, JSON.stringify(Object.assign(phonePrefs(), { [name]: value }))); }catch(e){} }
 function loadLastActiveRole(){
   try{ return localStorage.getItem(LAST_ACTIVE_ROLE_KEY); }catch(e){ return null; }
 }
@@ -995,7 +942,7 @@ function loadLastActiveRole(){
 // session for a different boat untouched.
 function clearSession(forRole){
   const keys = forRole ? [SESSION_KEYS[forRole]] : Object.values(SESSION_KEYS);
-  keys.forEach(k => { if(k){ try{ localStorage.removeItem(k); }catch(e){} } });
+  keys.forEach(k => { if(k){ try{ localStorage.removeItem(k); sessionStorage.removeItem(k); }catch(e){} } });
   try{ localStorage.removeItem(LAST_ACTIVE_ROLE_KEY); }catch(e){}
 }
 
@@ -1412,7 +1359,7 @@ Thankyou \ud83d\ude0a${boatName ? `\n~${boatName}~` : ''}`;
 }
 
 let state = {
-  darkTheme: false,
+  darkTheme: darkChosen(),
   entryMode: 'customer', // 'customer' | 'internal' | 'admin'
   adminAuthed: false,
   adminUsername: '',
@@ -1425,10 +1372,9 @@ let state = {
   orgBoats: null,
   orgError: '',
   orgBusy: false,
-  orgSignupTotpSecret: null,
+  justSignedUp: false,
   signupExtras: null,
   orgForgotMobile: '',
-  orgResetToken: null,
   boatRequestOpen: false,
   boatRequestBusy: false,
   boatRequestScreenshot: null,
@@ -1513,8 +1459,6 @@ async function refreshData(){
   if(!authToken()){
     await loadPublicBoat();
     applyStaticTranslations();
-    state.darkTheme = !!state.settings.darkTheme;
-    applyTheme();
     return;
   }
   // Loaded together: on a slow connection the wait is then the slowest
@@ -1526,13 +1470,7 @@ async function refreshData(){
   state.rates = rates;
   state.trips = trips;
   state.settings = settings;
-  const mine = authRole() === 'owner' ? {} : phonePrefs();
   applyStaticTranslations();
-  // Dark theme only actually applies if the boat is still Pro right now --
-  // a lapsed Pro boat that had it on falls back to light rather than
-  // staying dark for free, same spirit as the GPS Pro gate.
-  state.darkTheme = !!(mine.dark !== undefined ? mine.dark : settings.darkTheme) && isProAccount();
-  applyTheme();
 }
 // Draws the open boat, loading it first if what's loaded belongs to another
 // boat or was loaded as somebody else.
@@ -1555,7 +1493,6 @@ function renderGate(){
   document.getElementById('tabs').style.display='none';
   document.getElementById('panel').style.display='none';
   document.getElementById('role-pill').style.display='none';
-  document.getElementById('header-theme-toggle-btn').style.display='none';
   document.getElementById('header-search-btn').style.display='none';
   document.getElementById('header-settings-btn').style.display='none';
   document.getElementById('gate-area').style.display='block';
@@ -1674,8 +1611,6 @@ function renderStaffGate(){
       <div class="gate-form-box">
         <label>${t("Your name")}</label>
         <input type="text" id="req-name" placeholder="${t("e.g. Ahmed")}">
-        <label>${t("Email address")}</label>
-        <input type="text" id="req-email" placeholder="${t("e.g. ahmed@example.com")}">
         <label>${t("Mobile number")}</label>
         <input type="tel" id="req-mobile" placeholder="${t("e.g. 771 2345")}">
         <button class="btn btn-primary" id="req-submit" style="width:100%;">${t("Request Access")}</button>
@@ -1685,14 +1620,13 @@ function renderStaffGate(){
     const checkReqMobile = wireMobileValidation('req-mobile');
     document.getElementById('req-submit').addEventListener('click', async () => {
       const name = document.getElementById('req-name').value.trim();
-      const email = document.getElementById('req-email').value.trim();
       const mobile = document.getElementById('req-mobile').value.trim();
-      if(!name || !email){ alert(t('Enter your name and email address.')); return; }
+      if(!name){ alert(t('Enter your name.')); return; }
       if(!checkReqMobile()) return;
       const btn = document.getElementById('req-submit');
       btn.disabled = true;
       try{
-        const res = await api(`/api/public/boats/${CURRENT_BOAT_ID}/staff-requests`, { method:'POST', body:{ name, email, mobile } });
+        const res = await api(`/api/public/boats/${CURRENT_BOAT_ID}/staff-requests`, { method:'POST', body:{ name, mobile } });
         if(!res.ok) throw requestError(res, await res.json().catch(() => null));
       }catch(e){
         console.error('staff request failed', e);
@@ -1755,8 +1689,6 @@ function renderManagerGate(){
 
 function resetDisplay(){
   applyStaticTranslations();
-  state.darkTheme = false;
-  applyTheme();
 }
 function logoutInternal(){
   const role = state.gateRole;
@@ -1821,7 +1753,6 @@ function renderTabs(){
   menuBtn.style.display = all.some(x => x.id === 'settings') ? 'none' : 'flex';
   menuBtn.onclick = () => openAppMenu();
   document.getElementById('header-search-btn').style.display = 'none';
-  renderHeaderThemeToggle();
   updateHeaderLine();
 }
 // An owner of both kinds taps Cargo while a speedboat is open.
@@ -5370,7 +5301,7 @@ function renderStaffManagement(){
           <div class="staff-row">
             <div class="staff-row-info">
               <span class="sname">${escapeHtml(r.name)}</span>
-              <span class="tag-meta">${escapeHtml(r.email)}${r.mobile ? ' \u00b7 '+telLink(r.mobile) : ''}</span>
+              <span class="tag-meta">${r.mobile ? telLink(r.mobile) : ''}</span>
             </div>
             <div class="staff-row-actions">
               <button class="btn btn-primary" data-approve="${idx}">${t("Approve")}</button>
@@ -5411,7 +5342,7 @@ function renderStaffManagement(){
           do { newPin = String(Math.floor(1000 + Math.random()*9000)); } while(usedPins.has(newPin));
           newUsername = await generateStaffUsername(target.name, target.mobile, users.map(u => u.username).filter(Boolean));
           const newId = 'staff-'+Date.now();
-          users.push({id:newId, name:target.name, email:target.email, mobile:target.mobile, pin:newPin, username:newUsername, status:'approved'});
+          users.push({id:newId, name:target.name, mobile:target.mobile, pin:newPin, username:newUsername, status:'approved'});
           justSetPins[newId] = newPin;
           approvedName = target.name;
         });
@@ -6951,7 +6882,7 @@ function renderMore(){
 function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
 function wireMoreRows(root, before){
   const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
-  const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, roster:() => openRoster('more'), weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, authenticator:() => openAuthenticator(), roster:() => openRoster('more'), weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
   wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x) && !window.gearLabel?.()) openBoatSetting(x); else navigateToSettingsSubtab(x); });
   wire('set', x => openBookingSetting(x));
   wire('act', x => acts[x]());
@@ -6984,6 +6915,7 @@ function settingsParts(){
     ['app', 'App', 'phone', [
       moreRow('bell','Notifications','data-act="notices"'),
       moreRow('text','Text size and dark mode','data-act="prefs"'),
+      owner && moreRow('phone','Authenticator app','data-act="authenticator"'),
       owner && !isProAccount() && moreRow('star','Upgrade to Pro','data-act="pro"'),
     ]],
   ].map(([id, name, icon, rows]) => ({ id, name, icon, rows: rows.filter(Boolean) })).filter(p => p.rows.length);
@@ -7209,8 +7141,10 @@ function renderCustomerHome(){
       <button type="button" class="sf-choice" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-tickets-btn"><span class="ic">${uiIcon('staff')}</span><span><b>${t('My tickets')}</b><small>${t('Sign in with your mobile number')}</small></span></button>
       <button type="button" class="btn-link" id="customer-fleet-btn" style="margin-top:14px;">${t('Boat owner or staff? Sign in here')}</button>
+      <button type="button" class="btn-link" id="customer-prefs-btn">${t('Text size and dark mode')}</button>
     </div>`;
   document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
+  document.getElementById('customer-prefs-btn').addEventListener('click', openPreferencesPopup);
   document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
   document.getElementById('landing-tickets-btn').addEventListener('click', () => { location.hash = 'my'; });
   // Loads afresh, so somebody still signed in comes back to their boat.
@@ -7332,7 +7266,6 @@ function hideNormalShell(){
   document.getElementById('tabs').style.display = 'none';
   document.getElementById('panel').style.display = 'none';
   document.getElementById('role-pill').style.display = 'none';
-  document.getElementById('header-theme-toggle-btn').style.display = 'none';
   document.getElementById('header-search-btn').style.display = 'none';
   document.getElementById('header-settings-btn').style.display = 'none';
   document.getElementById('gate-area').style.display = 'block';
@@ -7364,10 +7297,6 @@ function renderAdmin(){
   hideNormalShell();
   document.getElementById('gate-area').classList.add('admin-shell');
   document.body.classList.add('admin-mode');
-  if(state.darkTheme){
-    state.darkTheme = false;
-    applyTheme();
-  }
   if(!state.adminAuthed){ renderAdminLogin(); return; }
   drawAdmin(); // fleet/admin.js
 }
@@ -7778,8 +7707,7 @@ function renderOrgArea(){
   document.body.classList.toggle('plan-choice-screen', !!(state.orgAuthed && state.showPlanChoice));
   if(state.orgAuthed){
     if(state.showPlanChoice){ renderChoosePlanScreen(); return; }
-    // Right after signing up the boat list stays: it shows the secret once.
-    if(!state.orgSignupTotpSecret && !state.boatRequestOpen && openOwnerHome()) return;
+    if(!state.boatRequestOpen && openOwnerHome()) return;
     if(!(state.orgBoats || []).length) renderFirstBoat(); else renderOrgDashboard();
     return;
   }
@@ -7886,7 +7814,7 @@ function renderChoosePlanScreen(){
       </div>
     </div>
   `;
-  // The next screen opens with the one-time authenticator secret, so it has
+  // The next screen has
   // to start at the top rather than keep this screen's scroll position.
   const continueFree = () => {
     state.showPlanChoice = false;
@@ -7978,14 +7906,14 @@ function renderSignupForm(){
 }
 
 // Additional Setup Information -- optional signup fields (boat contact,
-// gmail, bank details, routes, tracking/viber links, social links) live
+// bank details, routes, tracking/viber links, social links) live
 // in their own popup rather than an inline expand/collapse section.
 // Values persist in state.signupExtras (not the DOM) across opening and
 // closing the popup, since the inputs themselves are torn down when it
 // closes; submitSignup() reads from state.signupExtras rather than the
 // DOM for these fields.
 function defaultSignupExtras(){
-  return { contactNumber:'', gmail:'', bankAccountName:'', bankAccountNumber:'', routes:'', trackingLink:'', viberLink:'', whatsappLink:'', socialLinks:'' };
+  return { contactNumber:'', bankAccountName:'', bankAccountNumber:'', routes:'', trackingLink:'', viberLink:'', whatsappLink:'', socialLinks:'' };
 }
 function renderSuExtrasSummary(){
   const el = document.getElementById('su-extras-summary');
@@ -8012,9 +7940,6 @@ function openSignupExtrasPopup(){
       <label>${t("Company number for customers (optional)")}</label>
       <input type="tel" id="su-contact" placeholder="${t("e.g. 7777777 / 9999999")}" autocomplete="off" value="${escapeHtml(x.contactNumber)}">
       <p class="sub" style="margin-top:-10px;">${t("Leave it blank to use your own mobile number. A boat can also have its own number later.")}</p>
-
-      <label style="margin-top:6px;">${t("Email address (optional, for future PIN reset)")}</label>
-      <input type="email" id="su-gmail" autocomplete="off" value="${escapeHtml(x.gmail)}">
 
       <label style="margin-top:6px;">Bank account name (optional)</label>
       <input type="text" id="su-bank-name" autocomplete="off" value="${escapeHtml(x.bankAccountName)}">
@@ -8044,7 +7969,7 @@ function openSignupExtrasPopup(){
 function saveAndCloseSignupExtrasPopup(){
   const val = (id) => (document.getElementById(id)?.value || '').trim();
   state.signupExtras = {
-    contactNumber: val('su-contact'), gmail: val('su-gmail'),
+    contactNumber: val('su-contact'),
     bankAccountName: val('su-bank-name'), bankAccountNumber: val('su-bank-number'),
     routes: val('su-routes'), trackingLink: val('su-tracking'), viberLink: val('su-viber'), whatsappLink: val('su-whatsapp'),
     socialLinks: val('su-social'),
@@ -8080,7 +8005,6 @@ async function submitSignup(){
     ownerName: val('su-owner-name'),
     contactNumber: extras.contactNumber,
     mobile: val('su-mobile'),
-    gmail: extras.gmail,
     bankAccountName: extras.bankAccountName,
     bankAccountNumber: extras.bankAccountNumber,
     routes: extras.routes.split('\n').map(s=>s.trim()).filter(Boolean),
@@ -8109,28 +8033,28 @@ async function submitSignup(){
     errorEl.textContent = 'Invalid mobile number \u2014 must start with 7 or 9 and have 7 digits.';
     return;
   }
-  if(body.gmail && !isValidEmail(body.gmail)){
-    errorEl.textContent = t('Invalid email address.');
-    return;
-  }
-
   errorEl.textContent = '';
   btn.disabled = true; btn.textContent = 'Creating\u2026';
   try{
-    const res = await fetch(`${API_BASE}/api/signup`, {
-      method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)
-    });
-    const data = await res.json().catch(() => ({}));
+    const ask = async more => {
+      const res = await fetch(`${API_BASE}/api/signup`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ ...body, ...more }) });
+      return { res, data: await res.json().catch(() => ({})) };
+    };
+    // First a code goes to the number (fleet/signin.js asks for it).
+    let answer = await ask();
+    if(answer.res.ok && answer.data.next === 'company') answer = await askSmsCode(body.mobile, answer.data, ask);
+    if(!answer){ btn.disabled = false; btn.textContent = t('Sign Up'); return; }
+    const { res, data } = answer;
     btn.disabled = false; btn.textContent = t('Sign Up');
     if(res.ok && data.token){
-      state.orgSignupTotpSecret = data.totpSecret;
+      state.justSignedUp = true;
       state.orgAuthed = true;
       state.signupOwns = null;
       saveSession('owner', null, null, data.token);
       history.replaceState(null, '', '#org'); // so a refresh comes back to their boats
       state.orgData = {
         id: data.organizationId, ownerType: data.ownerType, companyName: body.companyName, companyNamed: true, ownerName: body.ownerName,
-        contactNumber: body.contactNumber || body.mobile, gmail: body.gmail, mobile: body.mobile,
+        contactNumber: body.contactNumber || body.mobile, mobile: body.mobile,
         bankAccountName: body.bankAccountName, bankAccountNumber: body.bankAccountNumber,
         trackingLink: body.trackingLink, viberLink: body.viberLink, whatsappLink: body.whatsappLink,
         socialLinks: body.socialLinks, routes: body.routes,
@@ -8314,6 +8238,7 @@ function renderOrgLogin(){
         <input type="tel" id="ol-mobile" autocomplete="username">
         <label for="ol-passkey">${t('Password')}</label>
         <input type="password" id="ol-passkey" autocomplete="current-password">
+        <label class="fl-tick" for="ol-keep" style="margin-top:12px;"><input type="checkbox" id="ol-keep" checked><span>${t('Keep me logged in')}</span></label>
         <div class="pin-error" id="ol-error" role="alert">${escapeHtml(t(state.orgError || ''))}</div>
         <p class="fl-hint" id="ol-wait-note" style="display:none;">${t('This can take up to a minute if the server has been idle.')}</p>
         <button type="button" class="btn btn-primary btn-lg" id="ol-submit-btn">${t('Log In')}</button>
@@ -8357,18 +8282,27 @@ function renderOrgLogin(){
     const controller = new AbortController();
     const timeoutTimer = setTimeout(() => controller.abort(), 55000);
     try{
-      const res = await fetch(`${API_BASE}/api/org-login`, {
-        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mobile, passkey }),
-        signal: controller.signal
-      });
-      const data = await res.json().catch(() => ({}));
+      const keep = document.getElementById('ol-keep').checked;
+      const ask = async (more, signal) => {
+        const res = await fetch(`${API_BASE}/api/org-login`, {
+          method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mobile, passkey, keep, device: knownDevice(), ...more }), signal
+        });
+        return { res, data: await res.json().catch(() => ({})) };
+      };
+      let { res, data } = await ask({}, controller.signal);
       clearTimeout(waitNoteTimer); clearTimeout(timeoutTimer);
       waitNote.style.display = 'none';
       btn.disabled = false; btn.textContent = t('Log In');
+      if(data.next === 'authenticator'){
+        const second = await askAuthenticator(ask, d => d.token, 'Log In');
+        if(!second) return;
+        ({ res, data } = second);
+      }
       if(res.ok && data.token){
+        keepDevice(data.device);
         state.orgAuthed = true; state.orgError = '';
         state.orgData = data.organization; state.orgBoats = data.boats || []; state.orgBoats.forEach(b => window.rememberBoat?.({ ...b, ownerType: data.organization.ownerType }));
-        saveSession('owner', null, null, data.token);
+        saveSession('owner', null, null, data.token, keep);
         renderOrgArea();
       } else {
         if(res.status === 403){
@@ -8404,109 +8338,6 @@ function showSuspendedAccount(data){
   if(data.note) parts.push(`Reason given: "${data.note}"`);
   if(warning) parts.push(warning);
   showMessageBox('Account Suspended', parts.join('\n\n'));
-}
-
-function renderOrgForgotPassword(){
-  const area = document.getElementById('gate-area');
-  area.innerHTML = `
-    <div class="gate-wrap">
-      <div class="pin-box">
-        <div class="rname">Reset Password</div>
-        <p class="note" style="margin-top:0;text-align:left;">Enter your mobile number and the 6-digit code currently shown in your authenticator app.</p>
-        <label style="text-align:left;display:block;margin-bottom:4px;">${t("Your mobile number")}</label>
-        <input type="tel" id="ofp-mobile" style="text-align:left;letter-spacing:normal;font-family:inherit;font-size:calc(16px * var(--en-scale));" value="${escapeHtml(state.orgForgotMobile || '')}">
-        <label style="text-align:left;display:block;margin:10px 0 4px;">Authenticator code</label>
-        <input type="text" inputmode="numeric" maxlength="6" id="ofp-code" style="text-align:center;font-family:'Figtree',sans-serif;font-size:calc(18px * var(--en-scale));letter-spacing:4px;">
-        <div class="pin-error" id="ofp-error"></div>
-        <button class="btn btn-primary" id="ofp-submit-btn" style="width:100%;margin:10px 0;">${t("Verify Code")}</button>
-        <button class="btn btn-ghost" id="ofp-back-btn" style="width:100%;">${t("Back to Login")}</button>
-      </div>
-    </div>
-  `;
-  const mobileInput = document.getElementById('ofp-mobile');
-  (mobileInput.value ? document.getElementById('ofp-code') : mobileInput).focus();
-  autoBlurOnAutofill(mobileInput);
-  document.getElementById('ofp-submit-btn').addEventListener('click', async () => {
-    const errorEl = document.getElementById('ofp-error');
-    const btn = document.getElementById('ofp-submit-btn');
-    clearFieldErrors(['ofp-mobile','ofp-code']);
-    const mobile = mobileInput.value.trim();
-    const code = document.getElementById('ofp-code').value.trim();
-    if(!mobile) markFieldError('ofp-mobile', false);
-    if(!/^\d{6}$/.test(code)) markFieldError('ofp-code', true);
-    if(!mobile || !/^\d{6}$/.test(code)){ errorEl.textContent = 'Enter your mobile number and the 6-digit code.'; return; }
-    errorEl.textContent = '';
-    btn.disabled = true; btn.textContent = 'Verifying\u2026';
-    try{
-      const res = await fetch(`${API_BASE}/api/org-reset/totp-verify`, {
-        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ mobile, code })
-      });
-      const data = await res.json().catch(() => ({}));
-      btn.disabled = false; btn.textContent = t('Verify Code');
-      if(res.ok && data.ok && data.token){
-        state.orgResetToken = data.token;
-        state.orgForgotMobile = '';
-        renderOrgResetConfirm();
-      } else {
-        errorEl.textContent = (data && data.error) || 'That code is incorrect or expired.';
-        markFieldError('ofp-code', true);
-      }
-    }catch(e){
-      console.error('org-reset totp-verify failed', e);
-      btn.disabled = false; btn.textContent = t('Verify Code');
-      errorEl.textContent = 'Something went wrong. Try again.';
-    }
-  });
-  document.getElementById('ofp-back-btn').addEventListener('click', () => {
-    state.orgForgotMobile = '';
-    state.orgScreen = 'login';
-    renderOrgArea();
-  });
-}
-
-function renderOrgResetConfirm(){
-  const area = document.getElementById('gate-area');
-  area.innerHTML = `
-    <div class="gate-wrap">
-      <div class="pin-box">
-        <div class="rname">Set New Password</div>
-        <label style="text-align:left;display:block;margin-bottom:4px;">New password</label>
-        <input type="password" id="orc-password" style="text-align:left;letter-spacing:normal;font-family:inherit;font-size:calc(16px * var(--en-scale));" placeholder="${t("At least 6 characters")}">
-        <div class="pin-error" id="orc-error"></div>
-        <button class="btn btn-primary" id="orc-submit-btn" style="width:100%;margin:10px 0;">${t("Save Password")}</button>
-      </div>
-    </div>
-  `;
-  const input = document.getElementById('orc-password');
-  input.focus();
-  autoBlurOnAutofill(input);
-  document.getElementById('orc-submit-btn').addEventListener('click', async () => {
-    const errorEl = document.getElementById('orc-error');
-    const btn = document.getElementById('orc-submit-btn');
-    const newPasskey = input.value;
-    if(newPasskey.length < 6){ errorEl.textContent = 'Password must be at least 6 characters.'; markFieldError('orc-password', true); return; }
-    errorEl.textContent = '';
-    btn.disabled = true; btn.textContent = t('Saving\u2026');
-    try{
-      const res = await fetch(`${API_BASE}/api/org-reset/confirm`, {
-        method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ token: state.orgResetToken, newPasskey })
-      });
-      const data = await res.json().catch(() => ({}));
-      if(res.ok && data.ok){
-        state.orgResetToken = null;
-        state.orgScreen = 'login';
-        state.orgError = 'Password updated. Log in with your new password.';
-        renderOrgArea();
-      } else {
-        btn.disabled = false; btn.textContent = t('Save Password');
-        errorEl.textContent = (data && data.error) || 'That link is invalid or expired. Request a new one.';
-      }
-    }catch(e){
-      console.error('org-reset confirm failed', e);
-      btn.disabled = false; btn.textContent = t('Save Password');
-      errorEl.textContent = 'Something went wrong. Try again.';
-    }
-  });
 }
 
 // Light-blue tint/border pairs cycled across the "Your Boats" rows (see
@@ -8556,7 +8387,7 @@ function showMaxBoatsPopup(){
 // A company without a boat: right after signing up, or when the last one was
 // deleted. The first boat is free and added at once.
 function renderFirstBoat(){
-  const area = document.getElementById('gate-area'), org = state.orgData || {}, fresh = !!state.orgSignupTotpSecret;
+  const area = document.getElementById('gate-area'), org = state.orgData || {}, fresh = state.justSignedUp;
   const kind = org.ownerType === 'speedboat' ? 'speedboat' : 'cargo';
   area.innerHTML = `
     <div style="max-width:520px;margin:0 auto;padding:20px 16px 60px;">
@@ -8593,7 +8424,7 @@ function renderFirstBoat(){
       if(!(res.ok && data.ok) && !(loaded && state.orgBoats.length)){ error.textContent = t(data.error || 'Could not add your boat. Try again.'); button.disabled = false; return; }
       if(!loaded){ state.orgData = null; state.orgBoats = null; }
       if(data.boatId) CURRENT_BOAT_ID = data.boatId;
-      const go = () => { state.showPlanChoice = PRO_ON && fresh && loaded; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); };
+      const go = () => { state.justSignedUp = false; state.showPlanChoice = PRO_ON && fresh && loaded; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); };
       if(!own || !data.boatId){ go(); return; }
       // The boat is there; now its number, on the same page.
       const form = document.getElementById('first-boat-form'), body = document.createElement('div');
@@ -8608,7 +8439,7 @@ function renderFirstBoat(){
 }
 function logOutOfCompany(){
   signOut('owner');
-  state.orgSignupTotpSecret = null; state.boatRequestOpen = false; state.orgScreen = 'login'; state.showPlanChoice = false;
+  state.justSignedUp = false; state.boatRequestOpen = false; state.orgScreen = 'login'; state.showPlanChoice = false;
   resetDisplay();
   renderOrgArea();
 }
@@ -8616,7 +8447,6 @@ function renderOrgDashboard(){
   const area = document.getElementById('gate-area');
   const org = state.orgData || {};
   const boats = state.orgBoats || [];
-  const justSignedUp = !!state.orgSignupTotpSecret;
   area.innerHTML = `
     <div style="max-width:600px;margin:0 auto;padding:20px 16px 60px;">
       <div class="panel">
@@ -8628,14 +8458,6 @@ function renderOrgDashboard(){
           </h2>
           <button class="btn btn-ghost" id="org-logout-btn">${t("Log out")}</button>
         </div>
-
-        ${justSignedUp ? `
-          <div class="note" style="margin-bottom:16px;">
-            <strong>Save this authenticator secret now \u2014 it won't be shown again:</strong><br>
-            <span class="mono" style="word-break:break-all;">${escapeHtml(state.orgSignupTotpSecret)}</span><br>
-            Add it to an authenticator app (OneAuth, Google Authenticator, Authy) via "Enter setup key manually."
-          </div>
-        ` : ''}
 
         <div class="settings-block">
           <h3>Your Boats (${boats.length})</h3>
@@ -8865,10 +8687,6 @@ function handleHash(){
 
   if(h === 'admin' || h.startsWith('admin/')){
     state.entryMode = 'admin';
-    if(state.darkTheme){
-      state.darkTheme = false;
-      applyTheme();
-    }
     updateHeaderLine();
     renderAdmin();
     return;
