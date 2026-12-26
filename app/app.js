@@ -6318,18 +6318,22 @@ function renderTripCard(trip){
   const leftHere = trip.arrivedIsland ? mine.filter(s => isOnBoard(s) && s.island === trip.arrivedIsland).length : 0;
   const stopped = stage < 1 && window.fleetStop ? fleetStop() : '';
   let say = '', main = [], extra = [];
+  // While it is loading, cargo is added above everything else. An empty boat's first step is that.
+  const empty = !pending && !aboard, addBtn = mayDo('cargo') ? `<button class="btn ${empty && trip.active ? 'btn-primary' : 'btn-ghost'} btn-lg" data-add-cargo="${escapeHtml(trip.id)}">${uiIcon('cargo')}${t('Add cargo')}</button>` : '';
   if(stage === -1){
     say = t(sails ? 'Loading has not started. Tap Start loading to take cargo for this trip.' : 'Loading has not started. No cargo is taken for this trip yet.');
     if(sails) main.push(`<button class="btn btn-primary btn-lg" data-trip-load="${escapeHtml(trip.id)}">${uiIcon('cargo')}${t('Start loading')}</button>`);
     if(stopped) main.push(`<button class="btn btn-ghost btn-lg" data-trip-fault>${t('See the fault')}</button>`);
   } else if(!trip.active && lead){
+    if(stage === 0 && addBtn) main.push(addBtn);
     main.push(`<button class="btn btn-primary btn-lg" data-trip-active="${escapeHtml(trip.id)}">${t('Use this trip now')}</button>`);
   } else if(stage === 0){
     say = `${asked ? tf('{n} to accept', {n:asked}) + ', ' : ''}${tf('{a} to load, {b} loaded.', {a:pending, b:aboard})}`;
+    if(addBtn) main.push(addBtn);
     if(stopped) main.push(`<button class="btn btn-primary btn-lg" data-trip-fault>${t('See the fault')}</button>`);
     if(sails && stopped) main.push(`<button class="btn btn-ghost btn-lg" disabled>${uiIcon('trip')}${t('Boat is leaving')}</button>`);
     else if(sails){
-      main.push(`<button class="btn ${pending ? 'btn-ghost' : 'btn-primary'} btn-lg" data-trip-depart="${escapeHtml(trip.id)}">${uiIcon('trip')}${t('Boat is leaving')}</button>`);
+      main.push(`<button class="btn ${pending || (empty && addBtn) ? 'btn-ghost' : 'btn-primary'} btn-lg" data-trip-depart="${escapeHtml(trip.id)}">${uiIcon('trip')}${t('Boat is leaving')}</button>`);
     }
   } else if(stage === 1){
     say = tf('The boat is at sea. On board: {b}.', {b:aboard});
@@ -6482,7 +6486,7 @@ function renderDashboard(){
     body = `
       ${asked.length ? `<div class="list-head"><h3>${t('To accept')} (${asked.length})</h3></div>${asked.map(cargoCard).join('')}` : ''}
       <div class="list-head"><h3>${t('To load')} (${pending.length})</h3></div>
-      ${addCargoTrips().length ? `<button class="btn btn-ghost" data-add-cargo style="width:100%;margin-bottom:12px;">+ ${t('Add cargo')}</button>` : ''}
+      ${!trip.loadingAt && addCargoTrips().length ? `<button class="btn btn-ghost" data-add-cargo style="width:100%;margin-bottom:12px;">+ ${t('Add cargo')}</button>` : ''}
       ${pending.length ? pending.map(cargoCard).join('') : `<div class="empty">${mine.some(s => !s.asked) ? t('Everything is loaded.') : asked.length ? t('Once cargo is accepted, it can be loaded.') : t('No cargo yet. Customers can send it from your link, or you can add it here.')}</div>`}`;
   } else if(trip.arrivedIsland){
     const here = mine.filter(s => (isOnBoard(s) && s.island === trip.arrivedIsland)
@@ -6505,7 +6509,7 @@ function renderDashboard(){
   if(trip.plan && trip.active && !trip.googleSheetId && isTripLead() && !_sheetAsked.has(trip.id)){ _sheetAsked.add(trip.id); createGoogleSheetForTrip(trip); }
   wireCargoCards(panel);
   wireLeftover(panel);
-  panel.querySelector('[data-add-cargo]')?.addEventListener('click', openAddCargo);
+  panel.querySelector('[data-add-cargo]')?.addEventListener('click', e => openAddCargo(e.currentTarget.dataset.addCargo));
   panel.querySelectorAll('[data-go-island]').forEach(b => b.addEventListener('click', () => {
     state.cargoFilter = 'deliver'; state.cargoIsland = b.dataset.goIsland; location.hash = 'shipments';
   }));
@@ -6732,14 +6736,15 @@ function renderShipmentsTab(){
   document.getElementById('cargo-search').addEventListener('input', e => { state.cargoQuery = e.target.value; state.cargoLimit = 40; drawList(); });
   document.getElementById('cargo-island')?.addEventListener('change', e => { state.cargoIsland = e.target.value; state.cargoLimit = 40; drawList(); });
   panel.querySelectorAll('[data-cf]').forEach(b => b.addEventListener('click', () => { state.cargoFilter = b.dataset.cf; state.cargoLimit = 40; renderDashboard(); }));
-  panel.querySelector('[data-add-cargo]')?.addEventListener('click', openAddCargo);
+  panel.querySelector('[data-add-cargo]')?.addEventListener('click', () => openAddCargo());
   document.getElementById('shipments-cap-upgrade-btn')?.addEventListener('click', () => openProFeatureRequiredPopup(t('Logging more than 500 shipments is a Pro feature. Upgrade to Pro to remove this limit.')));
 }
 
 /* ---------------- Add cargo (staff side) ---------------- */
 // Only trips whose loading has started and that haven't left can take new cargo.
 function addCargoTrips(){ return (state.trips||[]).filter(x => x.loadingAt && !x.finished && !x.departed); }
-function openAddCargo(){ state.addCustomerOpen = true; renderDashboard(); document.getElementById('panel').scrollTop = 0; }
+let _addCargoTo = ''; // the trip whose button was tapped
+function openAddCargo(tripId){ _addCargoTo = tripId || ''; state.addCustomerOpen = true; renderDashboard(); document.getElementById('panel').scrollTop = 0; }
 function closeAddCargo(){
   state.addCustomerOpen = false;
   document.activeElement?.blur();
@@ -6757,7 +6762,7 @@ function renderAddCargo(panel){
     <h2>${t('Add cargo')}</h2>
     <p class="sub">${t('Type the sender mobile first. If they sent before, the receiver fills in by itself.')}</p>
     <div class="sf-card">
-      ${trips.length > 1 ? `<label for="ac-trip-select">${t('Trip')}</label><select id="ac-trip-select">${trips.map(x => `<option value="${escapeHtml(x.id)}">${escapeHtml(x.origin)} \u2192 ${escapeHtml((x.destinations||[]).join(', '))} (${fmtDMY(x.date)})</option>`).join('')}</select>` : ''}
+      ${trips.length > 1 ? `<label for="ac-trip-select">${t('Trip')}</label><select id="ac-trip-select">${trips.map(x => `<option value="${escapeHtml(x.id)}" ${x.id === _addCargoTo ? 'selected' : ''}>${escapeHtml(x.origin)} \u2192 ${escapeHtml((x.destinations||[]).join(', '))} (${fmtDMY(x.date)})</option>`).join('')}</select>` : ''}
       <label for="ac-mobile">${t('Sender mobile number')}</label><input type="tel" id="ac-mobile">
       <label for="ac-name">${t('Sender name')}</label><input type="text" id="ac-name">
       <label for="ac-island-select">${t('Destination island')}</label><select id="ac-island-select"></select>
