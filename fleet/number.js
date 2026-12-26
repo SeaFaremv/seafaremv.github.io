@@ -1,114 +1,117 @@
-// A boat's mobile number: the company's, or its own, which is saved once the
-// code sent to it is typed. A popup over whatever is open. Resolves to what was
-// saved ({ own, number }), or null when it was closed.
-function openBoatNumber(boatId, boatName, wanted){
-  return new Promise(resolve => {
-    const at = `/api/boats/${boatId}/number`, overlay = document.createElement('div');
-    let now = null, mobile = wanted || '', until = 0, timer = null, saved = null;
-    overlay.id = 'number-overlay';
-    overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2150;display:flex;align-items:center;justify-content:center;padding:20px;';
-    overlay.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-labelledby="number-title" style="max-width:400px;width:100%;max-height:88vh;overflow-y:auto;margin:0;">
-      <div class="set-head"><h3 id="number-title">${t('Mobile number')}</h3><button type="button" class="set-close" aria-label="${t('Close')}">\u2715</button></div><div id="number-body"></div></div>`;
-    lockBodyScroll();
-    document.body.appendChild(overlay);
-    const body = overlay.querySelector('#number-body'), el = id => overlay.querySelector('#number-' + id);
-    const close = () => { clearInterval(timer); overlay.remove(); unlockBodyScroll(); resolve(saved); };
-    overlay.querySelector('.set-close').addEventListener('click', close);
-    overlay.addEventListener('click', e => { if(e.target === overlay) close(); });
-    const say = words => { if(el('error')) el('error').textContent = t(words); };
-    // One request without automatic retries: a code works only once.
-    const send = async (method, path, more) => {
-      const buttons = [...overlay.querySelectorAll('#number-body button')].filter(b => !b.disabled);
-      buttons.forEach(b => { b.disabled = true; }); say('');
-      try{
-        const res = await api(at + path, { method, body: more || {} }), data = await res.json().catch(() => ({}));
-        if(res.ok && data.ok) return data;
-        say(data.error || 'Something went wrong. Try again.');
-      }catch(e){ console.error('boat number failed', e); say('Something went wrong. Try again.'); }
-      buttons.forEach(b => { b.disabled = false; });
-      return null;
+// A boat's mobile number. One box: write a new number, or open the list with
+// the arrow and take one the company has already. A new one is saved once the
+// code sent to it is typed. All on the page itself.
+
+const plainNumber = text => String(text || '').trim().replace(/^\s*(\+|00)?960/, '').replace(/\D/g, '');
+// Every number the company has, and whose it is.
+function companyNumbers(exceptBoatId){
+  const org = state.orgData || {}, list = new Map(), add = (text, who) => String(text || '').split(/[\/,;&|]/).map(plainNumber).filter(isValidMaldivesMobile).forEach(n => list.set(n, [...(list.get(n) || []), who]));
+  add(org.mobile, t('Owner\u2019s mobile'));
+  if(plainNumber(org.contactNumber) !== plainNumber(org.mobile)) add(org.contactNumber, t('Company number'));
+  (state.orgBoats || []).forEach(b => { if(b.id !== exceptBoatId) add(b.mobile, b.name); });
+  return [...list].map(([number, who]) => ({ number, who: who.join(', ') }));
+}
+function numberField(id, numbers){
+  return `<label for="${id}">${t('Mobile number of this boat')}</label>
+    <div class="num-pick"><input type="tel" id="${id}" autocomplete="off" placeholder="${t('Write a new number')}">
+      ${numbers.length ? `<button type="button" class="num-arrow" id="${id}-arrow" aria-label="${t('Choose a number')}" aria-expanded="false" aria-controls="${id}-list">${uiIcon('chev')}</button>` : ''}</div>
+    <div class="fl-list num-list" id="${id}-list" hidden>${numbers.map(n => `<button type="button" class="fl-line" data-number="${escapeHtml(n.number)}"><div><b>${escapeHtml(n.number)} <span>(${escapeHtml(n.who)})</span></b></div></button>`).join('')}</div>`;
+}
+function wireNumberField(id){
+  const box = document.getElementById(id), arrow = document.getElementById(`${id}-arrow`), list = document.getElementById(`${id}-list`);
+  const open = on => { list.hidden = !on; arrow.setAttribute('aria-expanded', on); };
+  if(!arrow) return;
+  arrow.addEventListener('click', () => open(list.hidden));
+  box.addEventListener('input', () => open(false));
+  list.querySelectorAll('[data-number]').forEach(b => b.addEventListener('click', () => { box.value = b.dataset.number; open(false); arrow.focus(); }));
+}
+// What is in the box: '' when empty, null when it can't be a mobile number.
+function numberIn(id){
+  const given = document.getElementById(id).value.trim(), n = plainNumber(given);
+  return !given ? '' : isValidMaldivesMobile(n) ? n : null;
+}
+
+// The box and then the code, drawn in `body`. `start` is a number typed
+// already. `skip` leaves the boat with the number it has.
+function boatNumberSteps(body, { boatId, start, skip, onDone }){
+  const at = `/api/boats/${boatId}/number`, el = id => body.querySelector('#number-' + id);
+  let mobile = start || '', until = 0, timer = null;
+  const say = words => { if(el('error')) el('error').textContent = t(words); };
+  const frame = (inside, button, more) => {
+    clearInterval(timer);
+    body.innerHTML = `<form id="number-form" novalidate>${inside}<div class="pin-error" id="number-error" role="alert"></div>
+      <button type="submit" class="btn btn-primary btn-lg" id="number-go" style="width:100%;">${t(button)}</button>
+      <div class="fl-stack" style="margin:12px 0 0;">${more || ''}${skip ? `<button type="button" class="btn-link" id="number-skip">${t('Not now, use the company number')}</button>` : ''}</div></form>`;
+    el('skip')?.addEventListener('click', () => { clearInterval(timer); skip(); });
+  };
+  // One request without automatic retries: a code works only once.
+  const send = async (path, more) => {
+    const buttons = [...body.querySelectorAll('button')].filter(b => !b.disabled);
+    buttons.forEach(b => { b.disabled = true; }); say('');
+    try{
+      const res = await api(at + path, { method: 'POST', body: more }), data = await res.json().catch(() => ({}));
+      if(res.ok && data.ok) return data;
+      say(data.error || 'Something went wrong. Try again.');
+    }catch(e){ console.error('boat number failed', e); say('Something went wrong. Try again.'); }
+    buttons.forEach(b => { b.disabled = false; });
+    return null;
+  };
+  const done = () => { clearInterval(timer); showToast(t('Saved')); onDone(); };
+  const ask = async again => {
+    const r = await send('/start', { mobile });
+    if(!r) return;
+    if(r.done){ done(); return; }
+    until = Date.now() + r.waitSeconds * 1000;
+    code();
+    if(r.early) say('We just sent you a code. Wait for it before asking for a new one.');
+    else if(again) showToast(t('Code sent'));
+  };
+  function choose(){
+    frame(`${numberField('number-mobile', companyNumbers(boatId))}<p class="fl-hint">${t('We send a code to a new number to confirm it.')}</p>`, 'Save');
+    wireNumberField('number-mobile');
+    el('mobile').value = mobile;
+    el('form').addEventListener('submit', e => {
+      e.preventDefault();
+      if(el('go').disabled) return;
+      const typed = numberIn('number-mobile');
+      if(!typed){ say(typed === '' ? 'Write a number, or choose one with the arrow.' : 'Check the mobile number.'); return; }
+      mobile = typed;
+      ask();
+    });
+  }
+  function code(){
+    frame(`<p class="sub">${escapeHtml(tf('We sent a code to {n}.', { n: mobile }))}</p>
+      <label for="number-code">${t('Code from the message')}</label><input type="text" id="number-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">`, 'Confirm',
+      `<button type="button" class="btn-link" id="number-again"></button><button type="button" class="btn-link" id="number-back">${t('Use another number')}</button>`);
+    el('code').focus();
+    // A minute between two codes: the button counts down.
+    const tick = () => {
+      const left = Math.ceil((until - Date.now()) / 1000), b = el('again');
+      if(!b || left <= 0) clearInterval(timer);
+      if(b){ b.disabled = left > 0; b.textContent = left > 0 ? tf('Send a new code in {time}', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` }) : t('Send a new code'); }
     };
-    const done = r => { saved = { own: r.own, number: r.number }; showToast(t('Saved')); close(); };
-    const start = async again => {
-      const r = await send('POST', '/start', { mobile });
-      if(!r) return false;
-      if(r.done){ done(r); return true; }
-      until = Date.now() + r.waitSeconds * 1000;
-      code();
-      if(r.early) say('We just sent you a code. Wait for it before asking for a new one.');
-      else if(again) showToast(t('Code sent'));
-      return true;
-    };
-    function choose(){
-      clearInterval(timer);
-      // The numbers this company uses already need no new code.
-      const others = now.others || [], picked = mobile ? 'own' : now.own ? others.includes(now.own) ? now.own : 'own' : 'company', own = picked === 'own';
-      const pick = (id, on, title, more) => `<label class="fl-tick"><input type="radio" name="number-which" id="number-${id}" ${on ? 'checked' : ''}><span>${escapeHtml(t(title))}<small>${escapeHtml(more)}</small></span></label>`;
-      body.innerHTML = `<form id="number-form" novalidate><p class="sub">${escapeHtml(boatName)}</p>
-        ${pick('company', picked === 'company', 'Same as the company', now.company)}${others.map((n, i) => pick('other' + i, picked === n, n, t('Already used by your company'))).join('')}${pick('own', own, 'A new number', t('We send a code to it first.'))}
-        <div id="number-box" ${own ? '' : 'hidden'}><label for="number-mobile">${t('Mobile number of this boat')}</label><input type="tel" id="number-mobile" autocomplete="off" value="${escapeHtml(mobile)}" placeholder="${t('e.g. 771 2345')}"></div>
-        <div class="pin-error" id="number-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg" id="number-go" style="width:100%;"></button></form>`;
-      const label = () => { const on = el('own').checked; el('box').hidden = !on; el('go').textContent = t(on ? 'Send the code' : 'Save'); };
-      body.querySelectorAll('[name=number-which]').forEach(x => x.addEventListener('change', label));
-      label();
-      el('form').addEventListener('submit', async e => {
-        e.preventDefault();
-        if(el('go').disabled) return;
-        const at = others.findIndex((n, i) => el('other' + i).checked);
-        if(at >= 0){ const r = await send('POST', '/start', { mobile: others[at] }); if(r) done(r); return; }
-        if(!el('own').checked){ const r = await send('PUT', '/company'); if(r) done(r); return; }
-        mobile = el('mobile').value.trim();
-        if(!isValidMaldivesMobile(mobile.replace(/^\s*(\+|00)?960/, ''))){ say('Check the mobile number.'); return; }
-        await start();
-      });
-    }
-    function code(){
-      clearInterval(timer);
-      body.innerHTML = `<form id="number-form" novalidate><p class="sub">${escapeHtml(tf('We sent a code to {n}.', { n: mobile }))}</p>
-        <label for="number-code">${t('Code from the message')}</label><input type="text" id="number-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
-        <div class="pin-error" id="number-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg" id="number-go" style="width:100%;">${t('Confirm')}</button>
-        <div class="fl-stack" style="margin:12px 0 0;"><button type="button" class="btn-link" id="number-again"></button><button type="button" class="btn-link" id="number-back">${t('Use another number')}</button></div></form>`;
-      el('code').focus();
-      // A minute between two codes: the button counts down.
-      const tick = () => {
-        const left = Math.ceil((until - Date.now()) / 1000), b = el('again');
-        if(!b || left <= 0) clearInterval(timer);
-        if(b){ b.disabled = left > 0; b.textContent = left > 0 ? tf('Send a new code in {time}', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` }) : t('Send a new code'); }
-      };
-      timer = setInterval(tick, 500); tick();
-      el('again').addEventListener('click', () => start(true));
-      el('back').addEventListener('click', choose);
-      el('form').addEventListener('submit', async e => {
-        e.preventDefault();
-        if(el('go').disabled) return;
-        const typed = el('code').value.trim();
-        if(!/^\d{6}$/.test(typed)){ say('Enter the 6 numbers from the message.'); return; }
-        const r = await send('POST', '/code', { mobile, code: typed });
-        if(r) done(r);
-      });
-    }
-    body.innerHTML = `<div class="empty">${t('Loading\u2026')}</div>`;
-    fleetGet(at).then(async data => {
-      if(!overlay.isConnected) return;
-      now = data;
-      choose();
-      if(wanted) await start(); // already typed when the boat was added
-    }).catch(e => { console.error('boat number failed', e); body.innerHTML = `<div class="empty">${t('Could not load. Check your connection and try again.')}</div>`; });
-  });
+    timer = setInterval(tick, 500); tick();
+    el('again').addEventListener('click', () => ask(true));
+    el('back').addEventListener('click', choose);
+    el('form').addEventListener('submit', async e => {
+      e.preventDefault();
+      if(el('go').disabled) return;
+      const typed = el('code').value.trim();
+      if(!/^\d{6}$/.test(typed)){ say('Enter the 6 numbers from the message.'); return; }
+      if(await send('/code', { mobile, code: typed })) done();
+    });
+  }
+  choose();
+  if(start) ask();
 }
-// The question on the forms that add a boat, and what was answered.
-function numberQuestion(id){
-  const org = state.orgData || {}, company = org.contactNumber || org.mobile || '';
-  return `<label for="${id}-which">${t('Mobile number of this boat')}</label><select id="${id}-which"><option value="company">${escapeHtml(tf('Same as the company, {n}', { n: company }))}</option><option value="own">${t('A different number')}</option></select>
-    <div id="${id}-box" hidden><input type="tel" id="${id}-own" aria-label="${t('Mobile number of this boat')}" autocomplete="off" placeholder="${t('e.g. 771 2345')}"><p class="fl-hint">${t('We send a code to this number to confirm it.')}</p></div>`;
-}
-function wireNumberQuestion(id){
-  const which = document.getElementById(`${id}-which`);
-  which?.addEventListener('change', () => { document.getElementById(`${id}-box`).hidden = which.value !== 'own'; });
-}
-// The number typed there, or '' for the company's. Null when it can't be right.
-function askedNumber(id){
-  if(document.getElementById(`${id}-which`).value !== 'own') return '';
-  const typed = document.getElementById(`${id}-own`).value.trim().replace(/^\s*(\+|00)?960/, '');
-  return isValidMaldivesMobile(typed) ? typed : null;
+// The page in a boat's settings.
+function renderBoatNumber(){
+  const body = document.getElementById('settings-body'), boatId = CURRENT_BOAT_ID;
+  if(!state.orgBoats){ body.innerHTML = `<div class="empty">${t('Loading\u2026')}</div>`; ownBoats().then(ok => { if(ok && body.isConnected) renderBoatNumber(); }); return; }
+  const now = (state.settings.tripDefaults || {}).boatContacts, whose = companyNumbers().find(n => n.number === now);
+  body.innerHTML = `${now ? `<div class="sf-list" style="margin-bottom:16px;"><div class="sf-row" style="cursor:default;"><span class="grow">${t('Number now')}</span><span class="end" id="number-now">${escapeHtml(now)}${whose ? ` (${escapeHtml(whose.who)})` : ''}</span></div></div>` : ''}<div id="number-body"></div>`;
+  boatNumberSteps(document.getElementById('number-body'), { boatId, onDone: async () => {
+    await Promise.all([refreshData(), loadOrg()]);
+    if(state.tab === 'settings' && state.settingsTab === 'number' && CURRENT_BOAT_ID === boatId) backToSettings();
+  } });
 }

@@ -283,13 +283,7 @@ const usableBoats = () => { const all = state.orgBoats || []; return all.filter(
 // These are kept for each boat. Opened from the settings, the owner says which.
 const BOAT_ONLY = { owner: '', trip: 'cargo', rates: 'cargo' };
 function asksBoat(page){ return state.role === 'owner' && page in BOAT_ONLY; }
-// The open boat's number. The server saves it, so what is on this phone is loaded again.
-async function changeBoatNumber(){
-  if(!(await openBoatNumber(CURRENT_BOAT_ID, settingsBoatName()))) return;
-  await Promise.all([refreshData(), loadOrg()]);
-  if(state.tab === 'settings') renderSettings();
-}
-function whichBoat(page){ return (asksBoat(page) || page === 'account') && (state.orgBoats || []).length > 1 ? `<p class="sub" style="margin-top:-10px;">${escapeHtml(settingsBoatName())}</p>` : ''; }
+function whichBoat(page){ return (asksBoat(page) || ['account', 'number'].includes(page)) && (state.orgBoats || []).length > 1 ? `<p class="sub" style="margin-top:-10px;">${escapeHtml(settingsBoatName())}</p>` : ''; }
 async function ownBoats(){
   if(state.orgBoats || await loadOrg()) return true;
   showToast(t('Could not load. Check your connection and try again.'), 3000);
@@ -342,7 +336,6 @@ function oneBoatSettings(panel){
   });
   panel.querySelectorAll('[data-one]').forEach(x => x.addEventListener('click', async () => {
     const go = x.dataset.one;
-    if(go === 'number'){ changeBoatNumber(); return; }
     if(go === 'seats'){ openBookingSetting('seats', CURRENT_BOAT_ID); return; }
     if(!['details', 'papers', 'fuel', 'faults'].includes(go)){ panel.scrollTop = 0; navigateToSettingsSubtab(go); return; }
     if(!fleetBoat() && !(await loadFleetBoat())){ alert(t('Could not load. Check your connection and try again.')); return; }
@@ -578,7 +571,7 @@ function renderFleetForm(panel){
     details: () => ['Boat details', field('registration', 'Registration number', det.registration, 'maxlength="40"') + num('length', 'Length, feet', det.length) + num('engines', 'Number of engines', det.engines || 1) + (b && b.kind === 'speedboat' ? num('passengers', 'Passengers the boat is registered for', det.passengers) : '')
       + `<h3 style="margin-top:8px;">${t('Regular service')}</h3>` + num('every', 'Service every how many engine hours', det.every) + num('serviceAt', 'Next service at, engine hours', det.serviceAt)
       + `<label for="fl-serviceOn">${t('Or by this date')}</label><input type="date" id="fl-serviceOn" value="${value(det.serviceOn)}">`, 'Save'],
-    boat: () => ['Add a boat', `<label for="fl-kind">${t('Kind of boat')}</label><select id="fl-kind"><option value="speedboat" ${isSpeedboat() ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${isSpeedboat() ? '' : 'selected'}>${t('Cargo boat')}</option></select>` + field('name', 'New boat name', '', 'maxlength="80"') + numberQuestion('fl-boat'), 'Add a boat'],
+    boat: () => ['Add a boat', `<label for="fl-kind">${t('Kind of boat')}</label><select id="fl-kind"><option value="speedboat" ${isSpeedboat() ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${isSpeedboat() ? '' : 'selected'}>${t('Cargo boat')}</option></select>` + field('name', 'New boat name', '', 'maxlength="80"') + numberField('fl-boat', companyNumbers()) + `<p class="fl-hint">${t('Leave it empty to use the company number. We send a code to a new number.')}</p>`, 'Add a boat'],
   };
   const [title, inside, save] = forms[kind]();
   const removable = entry && entry.canEdit;
@@ -599,7 +592,7 @@ function renderFleetForm(panel){
   };
   let photo; // undefined: not touched
   el('back').addEventListener('click', leave);
-  if(kind === 'boat') wireNumberQuestion('fl-boat');
+  if(kind === 'boat') wireNumberField('fl-boat');
   if(kind === 'fuel'){
     const each = () => { const l = Number(amount('litres')), p = Number(amount('total')); el('each').textContent = l > 0 && p > 0 ? tf('MVR {price} a litre', { price: fleetNumber(Math.round(p / l * 100) / 100) }) : ''; };
     ['litres', 'total'].forEach(id => el(id).addEventListener('input', each));
@@ -630,7 +623,7 @@ function renderFleetForm(panel){
       repair: () => ({ what: text('what'), workshop: text('workshop'), cost: amount('cost') || null, stops: ticked('stops', d.stops), service: ticked('service', d.service), faultId: entry ? d.faultId : faultId }),
       paper: () => ({ type: paperType, ends: text('ends'), name: text('name') }),
       details: () => ({ registration: text('registration'), length: amount('length'), engines: amount('engines'), every: amount('every'), serviceAt: amount('serviceAt'), serviceOn: text('serviceOn'), ...(el('passengers') && { passengers: amount('passengers') }) }),
-      boat: () => ({ requestedBoatName: text('name'), kind: text('kind'), own: askedNumber('fl-boat') }),
+      boat: () => ({ requestedBoatName: text('name'), kind: text('kind'), own: numberIn('fl-boat') }),
     }[kind]();
   };
   // The things worth saying at once, without asking the server -- which also
@@ -660,7 +653,11 @@ function renderFleetForm(panel){
       }
       else if(kind === 'boat'){
         const { own, ...boat } = v, added = await withRetries(signal => api('/api/boat-requests', { method: 'POST', signal, body: boat }), { retries: 0, timeoutMs: 60000 });
-        if(own && added.boatId) await openBoatNumber(added.boatId, boat.requestedBoatName, own);
+        if(own && added.boatId && fleet.form === form){ // the boat is there; now its number, on the same page
+          panel.innerHTML = `<h2>${escapeHtml(boat.requestedBoatName)}</h2><p class="sub">${t('The boat is added. Now confirm its number.')}</p><div class="sf-card" id="fl-form"></div>`;
+          boatNumberSteps(document.getElementById('fl-form'), { boatId: added.boatId, start: own, skip: leave, onDone: leave });
+          return;
+        }
       }
       else result = entry ? await changeEntry(entry, v, photo) : await saveEntry(kind, v, photo);
       if(fleet.form !== form) return; // left the form meanwhile

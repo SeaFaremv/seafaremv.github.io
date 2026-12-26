@@ -202,3 +202,13 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .set-rows{ background:var(--brand-soft);border-bottom:1px solid var(--line); }
 .set-rows:last-child{ border-bottom:0; }
 .set-rows .sf-row{ min-height:52px;padding-inline-start:30px;font-weight:400; }
+
+/* A box to write in, with an arrow that opens the numbers there are. */
+.num-pick{ position:relative; }
+.num-pick input{ padding-inline-end:54px; }
+.num-arrow{ position:absolute;top:0;inset-inline-end:0;width:48px;height:48px;display:flex;align-items:center;justify-content:center;background:none;border:0;color:var(--brand);cursor:pointer; }
+.num-arrow svg{ width:22px;height:22px;transform:rotate(90deg);transition:transform .2s; }
+.num-arrow[aria-expanded=true] svg{ transform:rotate(-90deg); }
+.num-list{ margin:-6px 0 14px; }
+.num-list .fl-line{ min-height:48px; }
+.num-list .fl-line b span{ font-weight:400;color:var(--ink-soft); }

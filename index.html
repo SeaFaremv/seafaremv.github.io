@@ -7707,7 +7707,7 @@ function renderTripSettings(){
 
   const byId = (id) => document.getElementById(id);
 
-  byId('edit-trip-contacts-btn')?.addEventListener('click', changeBoatNumber);
+  byId('edit-trip-contacts-btn')?.addEventListener('click', () => { document.getElementById('panel').scrollTop = 0; navigateToSettingsSubtab('number'); });
   byId('edit-trip-tracking-btn')?.addEventListener('click', () => { state.settingsEdit.tripTracking = true; renderTripSettings(); });
   byId('cancel-trip-tracking-btn')?.addEventListener('click', () => { state.settingsEdit.tripTracking = false; renderTripSettings(); });
   byId('save-trip-tracking-btn')?.addEventListener('click', async () => {
@@ -8886,17 +8886,17 @@ function backToSettings(){
 function renderSettings(){
   const panel = document.getElementById('panel');
   const isManager = state.role === 'manager';
-  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat'];
+  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat','number'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
   if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
-  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time' };
+  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time', number:'Mobile number' };
   const page = ['reports', 'customers'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
     <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(window.inBoatSettings?.() ? window.settingsBoatName() : t(page ? 'More' : 'Settings'))}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>${window.whichBoat?.(state.settingsTab) || ''}
     <div id="settings-body"></div>`;
   document.getElementById('settings-back-btn').addEventListener('click', () => { if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
-  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, boarding:() => boardingTime.draw() })[state.settingsTab]();
+  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, boarding:() => boardingTime.draw(), number:() => renderBoatNumber() })[state.settingsTab]();
 }
 // The owner's own details, for all their boats.
 function renderAccountDetails(){
@@ -11698,7 +11698,7 @@ function renderFirstBoat(){
           <label for="first-boat-kind">${t('Kind of boat')}</label><select id="first-boat-kind"><option value="speedboat" ${kind === 'speedboat' ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${kind === 'cargo' ? 'selected' : ''}>${t('Cargo boat')}</option></select>
           <label for="first-boat-name">${t('Boat name')}</label>
           <input type="text" id="first-boat-name" maxlength="80" autocomplete="off">
-          ${numberQuestion('first-boat')}
+          ${numberField('first-boat-number', companyNumbers())}<p class="fl-hint">${t('Leave it empty to use the company number. We send a code to a new number.')}</p>
           <div class="pin-error" id="first-boat-error" role="alert"></div>
           <button type="submit" class="btn btn-primary btn-lg" id="first-boat-submit-btn" style="width:100%;">${t('Add boat')}</button>
         </form>
@@ -11706,15 +11706,15 @@ function renderFirstBoat(){
       </div>
     </div>`;
   const val = id => document.getElementById(id).value.trim();
-  wireNumberQuestion('first-boat');
+  wireNumberField('first-boat-number');
   document.getElementById('org-logout-btn').addEventListener('click', logOutOfCompany);
   document.getElementById('first-boat-form').addEventListener('submit', async e => {
     e.preventDefault();
     const error = document.getElementById('first-boat-error'), button = document.getElementById('first-boat-submit-btn');
-    clearFieldErrors(['first-boat-name', 'first-boat-own']);
-    const boatName = val('first-boat-name'), own = askedNumber('first-boat');
+    clearFieldErrors(['first-boat-name', 'first-boat-number']);
+    const boatName = val('first-boat-name'), own = numberIn('first-boat-number');
     if(!boatName){ markFieldError('first-boat-name', false); error.textContent = t('Enter a name for your boat.'); return; }
-    if(own === null){ markFieldError('first-boat-own', false); error.textContent = t('Check the mobile number.'); return; }
+    if(own === null){ markFieldError('first-boat-number', false); error.textContent = t('Check the mobile number.'); return; }
     if(button.disabled) return;
     error.textContent = ''; button.disabled = true;
     try{
@@ -11724,10 +11724,13 @@ function renderFirstBoat(){
       if(!(res.ok && data.ok) && !(loaded && state.orgBoats.length)){ error.textContent = t(data.error || 'Could not add your boat. Try again.'); button.disabled = false; return; }
       if(!loaded){ state.orgData = null; state.orgBoats = null; }
       if(data.boatId) CURRENT_BOAT_ID = data.boatId;
-      if(own && data.boatId) await openBoatNumber(data.boatId, boatName, own);
-      state.showPlanChoice = fresh && loaded;
-      renderOrgArea();
-      area.scrollTop = 0; window.scrollTo(0, 0);
+      const go = () => { state.showPlanChoice = fresh && loaded; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); };
+      if(!own || !data.boatId){ go(); return; }
+      // The boat is there; now its number, on the same page.
+      const form = document.getElementById('first-boat-form'), body = document.createElement('div');
+      area.querySelector('.sub').textContent = t('The boat is added. Now confirm its number.');
+      form.replaceWith(body);
+      boatNumberSteps(body, { boatId: data.boatId, start: own, skip: go, onDone: go });
     }catch(err){
       console.error('first boat failed', err);
       button.disabled = false; error.textContent = t('Something went wrong. Try again.');

@@ -53,15 +53,6 @@ module.exports = function createBoatNumbers({ sql, auth, hashSecret, verifySecre
 
   function addRoutes(app){
     const { limit, requireBoat } = auth, at = '/api/boats/:boatId/number', owner = requireBoat('owner');
-    app.get(at, owner, answer(async (req, res) => {
-      const company = await companyOf(req.session.organizationId);
-      const [b] = await sql`SELECT b.mobile, d.value->'tripDefaults'->>'boatContacts' AS shown FROM boats b LEFT JOIN app_data d ON d.boat_id = b.id AND d.key = 'settings' WHERE b.id = ${req.boatId}`;
-      const others = (await known(req.session.organizationId)).filter(m => !access.mobileKeys(company).includes(m));
-      res.json({ ok:true, company, own: b.mobile, number: b.shown || company, others });
-    }));
-    // The same number as the company.
-    app.put(`${at}/company`, owner, answer(async (req, res) => save(res, req.boatId, null, await companyOf(req.session.organizationId))));
-
     app.post(`${at}/start`, limit('boat-number', 30, 60), owner, answer(async (req, res) => {
       const mobile = numberOf(req, res), { organizationId } = req.session;
       if(!mobile) return;

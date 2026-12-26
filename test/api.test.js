@@ -1440,9 +1440,8 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const again = b => q("UPDATE boat_codes SET sent_at = sent_at - interval '61 seconds' WHERE boat_id = $1", [b.boatId]);
     const contacts = async b => (await get(b.data + 'settings', b.token)).value.tripDefaults;
     await call('PUT', B1.data + 'settings', { token: B1.token, body: { value: { ...(await get(B1.data + 'settings', B1.token)).value, tripDefaults: { boatContacts: B1.mobile, viberLink: 'v' } }, version: (await get(B1.data + 'settings', B1.token)).version } });
-    assert.equal((await get(at(A1), B1.token)).status, 403);
+    assert.equal((await start(A1, '7511111', B1.token)).status, 403);
     assert.equal((await start(A1, '7511111', null)).status, 401);
-    assert.equal((await get(at(A1), A1.token)).company, A1.mobile);
     for(const bad of ['', '123', '3301234', '7511111 / 7511112', null]) assert.equal((await start(A1, bad)).status, 400);
     const n = texts().length, first = await start(A1, '+960 751 1111');
     assert.deepEqual([first.next, first.waitSeconds], ['code', 60]);
@@ -1460,7 +1459,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     // Any boat of the same company can use it, without a new code.
     await q('UPDATE organizations SET is_pro = true WHERE id = $1', [A1.organizationId]);
     const second = { ...A1, boatId: (await post('/api/boat-requests', { requestedBoatName: 'Second', kind: 'cargo' }, A1.token)).boatId };
-    assert.deepEqual((await get(at(second), A1.token)).others, ['7511111']);
+    assert.deepEqual((await get('/api/org/me', A1.token)).boats.map(b => b.mobile), ['7511111', null]);
     assert.equal((await start(second, '7511111')).done, true);
     assert.equal(texts().length, n + 1);
     // No other company can: not for a boat, not to sign up.
@@ -1468,10 +1467,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const up = x => post('/api/signup', { companyName: 'New ' + Math.random(), ownerName: 'X', passkey: '918273', ...x });
     for(const x of [{ mobile: '7511111' }, { mobile: '+9607511111' }, { mobile: '7511119', contactNumber: '7511111' }]) assert.equal((await up(x)).status, 409);
     // Back to the company's: the other boat keeps it, so it stays taken.
-    assert.equal((await call('PUT', at(A1) + '/company', { token: A1.token, body: {} })).own, null);
+    assert.equal((await start(A1, A1.mobile)).own, null);
     assert.equal((await contacts(A1)).boatContacts, A1.mobile);
     assert.equal((await start(B1, '7511111')).status, 409);
-    await call('PUT', at(second) + '/company', { token: A1.token, body: {} });
+    await start(second, A1.mobile);
     assert.equal((await start(B1, '7511111')).next, 'code');
     // Taken by someone else while the code was on its way.
     const late = texts().pop().code;
