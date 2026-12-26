@@ -1,4 +1,4 @@
--- SeaFare -- full database schema, matching the current multi-
+-- Seaply -- full database schema, matching the current multi-
 -- tenant server.js exactly (organizations -> boats -> app_data, plus PIN
 -- reset tokens and boat-add requests). Run this once against a brand new
 -- Neon database.
@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS admin_settings (
 -- as `reference` from POST /api/v1/payments, and again as `transaction_code`
 -- on the webhook payload) -- it's what correlates an incoming webhook back
 -- to the boat that requested the link, since the webhook itself has no idea
--- which SeaFare boat initiated the payment.
+-- which Seaply boat initiated the payment.
 -- ---------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS pro_payments (
   id            TEXT PRIMARY KEY,

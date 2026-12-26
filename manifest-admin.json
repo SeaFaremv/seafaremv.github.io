@@ -1,6 +1,6 @@
 {
-  "name": "SeaFare Super Admin",
-  "short_name": "SeaFare Admin",
+  "name": "Seaply Super Admin",
+  "short_name": "Seaply Admin",
   "start_url": "/admin/",
   "scope": "/",
   "display": "standalone",

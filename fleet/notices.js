@@ -97,7 +97,7 @@ async function askForPhone(){
   if(now === 'home') return askChoice(t('Get notifications on this iPhone'), t(HOME_STEPS), [], null, t('OK'));
   if(await askChoice(t('Turn on notifications'), t(phoneReason()), [{ label: t('Turn on'), value: true, main: true }], null, t('Not now'))) turnOnPhone();
 }
-const HOME_STEPS = 'Tap the Share button of the browser, then Add to Home Screen. Open SeaFare from there and sign in.';
+const HOME_STEPS = 'Tap the Share button of the browser, then Add to Home Screen. Open Seaply from there and sign in.';
 function phoneReason(){
   if(onCustomerSide()) return 'Know at once when your ticket is issued or your trip changes. Tap Allow when the phone asks.';
   return state.role === 'staff' ? 'Know at once when you are assigned to a boat or a trip. Tap Allow when the phone asks.' : 'Know at once when boarding is completed and a boat departs. Tap Allow when the phone asks.';
@@ -171,7 +171,7 @@ function openNotices(){
 function drawPhone(){
   const el = document.getElementById('notices-phone');
   if(!el) return;
-  const now = phoneState(), says = { home: `To get notifications on this iPhone: tap${HOME_STEPS.slice(3)}`, blocked: 'Notifications are blocked on this phone. Allow them for SeaFare in the settings of the phone or browser.', no: 'This browser can\u2019t show notifications. You still see them here.' }[now];
+  const now = phoneState(), says = { home: `To get notifications on this iPhone: tap${HOME_STEPS.slice(3)}`, blocked: 'Notifications are blocked on this phone. Allow them for Seaply in the settings of the phone or browser.', no: 'This browser can\u2019t show notifications. You still see them here.' }[now];
   el.innerHTML = says ? `<p class="sub notice-tip">${t(says)}</p>`
     : `<div class="sf-list"><button type="button" role="switch" class="fl-line sf-switch" data-phone aria-checked="${now === 'on'}"><div><b>${t('On this phone')}</b><small>${t('Also when the app is closed')}</small></div><i></i></button></div>`;
 }

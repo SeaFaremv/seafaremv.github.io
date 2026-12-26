@@ -525,8 +525,8 @@ function parcelForm(x, mayPay){
 
 /* ---------------- Set-up: seats, routes, times, selling to the public ---------------- */
 const SELLS = {
-  no: ['Passengers can\u2019t book by themselves yet.', 'Add a speedboat first.'], waiting: ['Waiting for SeaFare to allow public booking.', 'We look at every new speedboat owner before passengers can book by themselves. You can already sell tickets here.'],
-  yes: ['Passengers can book by themselves.', 'Send this link, or put it on your page. They see your trips, pick seats and send the payment slip.'], refused: ['Passengers can\u2019t book by themselves.', 'SeaFare has not allowed public booking for your boats. You can still sell tickets here.'],
+  no: ['Passengers can\u2019t book by themselves yet.', 'Add a speedboat first.'], waiting: ['Waiting for Seaply to allow public booking.', 'We look at every new speedboat owner before passengers can book by themselves. You can already sell tickets here.'],
+  yes: ['Passengers can book by themselves.', 'Send this link, or put it on your page. They see your trips, pick seats and send the payment slip.'], refused: ['Passengers can\u2019t book by themselves.', 'Seaply has not allowed public booking for your boats. You can still sell tickets here.'],
 };
 function setupScreen(data){
   if(data.boats.length === 1){ setTimeout(() => openSeatEditor(data.boats[0].id), 0); return ''; }

@@ -1,7 +1,7 @@
 {
   "name": "cargo-ferry-log-api",
   "version": "1.0.0",
-  "description": "Small API layer connecting the SeaFare app to Neon Postgres.",
+  "description": "Small API layer connecting the Seaply app to Neon Postgres.",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

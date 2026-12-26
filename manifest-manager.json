@@ -1,6 +1,6 @@
 {
-  "name": "SeaFare Manager",
-  "short_name": "SeaFare Manager",
+  "name": "Seaply Manager",
+  "short_name": "Seaply Manager",
   "start_url": "/fleet/",
   "scope": "/",
   "display": "standalone",

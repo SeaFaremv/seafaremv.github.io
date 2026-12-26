@@ -1,6 +1,6 @@
 {
-  "name": "SeaFare",
-  "short_name": "SeaFare",
+  "name": "Seaply",
+  "short_name": "Seaply",
   "start_url": "/fleet/",
   "scope": "/",
   "display": "standalone",

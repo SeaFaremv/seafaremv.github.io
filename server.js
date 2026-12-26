@@ -1,5 +1,5 @@
 /**
- * Reference API layer for the SeaFare app, backed by Neon Postgres.
+ * Reference API layer for the Seaply app, backed by Neon Postgres.
  *
  * Contract expected by the front-end (index.html):
  *   GET  /api/data/:boatId/:key   -> { value: <json or null>, version }
@@ -406,7 +406,7 @@ app.post('/api/logout', async (req, res) => {
 // client and it points at this server, so /api/webhooks/swipe relays any
 // event that belongs to Maldexpress (transaction_code prefixed
 // "maldexpress_") on to this URL untouched. Leave unset to disable the
-// relay entirely -- every event then falls through to SeaFare's own logic.
+// relay entirely -- every event then falls through to Seaply's own logic.
 const SWIPE_CLIENT_ID = process.env.SWIPE_CLIENT_ID;
 const SWIPE_CLIENT_SECRET = process.env.SWIPE_CLIENT_SECRET;
 const SWIPE_WEBHOOK_SECRET = process.env.SWIPE_WEBHOOK_SECRET;
@@ -553,7 +553,7 @@ async function grantProForSwipePayment(record){
 // Creates a Swipe payment link for this boat's Pro upgrade/renewal. The
 // `reference` Swipe returns (its transaction code) is stored alongside the
 // boat ID so the webhook -- which only knows that reference, not anything
-// about SeaFare -- can find its way back to the right boat.
+// about Seaply -- can find its way back to the right boat.
 // A page opened before plans were turned off may still offer to pay.
 const whenSold = (req, res, next) => PRO_ON ? next() : res.status(410).json({ ok:false, error:'You have the full app already. There is nothing to pay.' });
 app.post('/api/pro/payment-link', requireBoat('owner'), whenSold, async (req, res) => {
@@ -564,7 +564,7 @@ app.post('/api/pro/payment-link', requireBoat('owner'), whenSold, async (req, re
       amount: SWIPE_PRO_AMOUNT,
       currency: 'MVR',
       type: 'LINK',
-      description: `SeaFare Pro upgrade -- boat ${boatId}`,
+      description: `Seaply Pro upgrade -- boat ${boatId}`,
     });
 
     await sql`
@@ -624,7 +624,7 @@ app.post('/api/blocked-numbers/due-payment-link', async (req, res) => {
 
     const payment = await swipeApiRequest('POST', '/api/v1/payments', {
       amount, currency, type: 'LINK',
-      description: `SeaFare outstanding balance -- organization ${organizationId}`,
+      description: `Seaply outstanding balance -- organization ${organizationId}`,
     });
 
     await sql`
@@ -736,9 +736,9 @@ app.post('/api/webhooks/swipe', async (req, res) => {
     // forward the original request verbatim (same raw body, same
     // webhook-id/webhook-timestamp/webhook-signature headers) to
     // Maldexpress's own endpoint and mirror that call's outcome back to
-    // Swipe, so a failure there still gets retried by Swipe. SeaFare does no
+    // Swipe, so a failure there still gets retried by Swipe. Seaply does no
     // further processing for these events. Unregistered events fall
-    // straight through to SeaFare's own logic below, unchanged. If
+    // straight through to Seaply's own logic below, unchanged. If
     // MALDEXPRESS_SWIPE_WEBHOOK_URL is unset the relay is inert.
     const swipeTxId = (req.body && req.body.data && (req.body.data.transaction_id || req.body.data.id)) || '';
     let isMaldexpressRef = false;
@@ -997,12 +997,12 @@ app.post('/api/pro/redotpay-payment-link', requireBoat('owner'), whenSold, async
       orderAmount: REDOTPAY_PRO_AMOUNT,
       orderCurrency: REDOTPAY_PRO_CURRENCY,
       env: 'WEB',
-      orderDesc: `SeaFare Pro upgrade -- boat ${boatId}`,
+      orderDesc: `Seaply Pro upgrade -- boat ${boatId}`,
       goods: [{
         goodsType: '02',
         goodsCategory: 'Z000',
         goodsCode: 'SEAFARE-PRO-30D',
-        goodsName: 'SeaFare Pro (30 days)',
+        goodsName: 'Seaply Pro (30 days)',
         goodsCount: 1,
         goodsAmount: REDOTPAY_PRO_AMOUNT,
         goodsCoin: REDOTPAY_PRO_CURRENCY,
@@ -2130,7 +2130,7 @@ app.post('/api/signup/send-code', async (req, res) => {
     await smsClient.messages.create({
       to: `+960${digitsOnly}`, // Maldivian numbers -- matches isValidMaldivesMobile on the front-end
       from: TWILIO_PHONE_NUMBER,
-      body: `Your SeaFare verification code is ${code}. It expires in 10 minutes.`,
+      body: `Your Seaply verification code is ${code}. It expires in 10 minutes.`,
     });
 
     res.json({ ok:true, expiresInSeconds: SIGNUP_OTP_TTL_MS / 1000 });
@@ -2208,9 +2208,9 @@ app.post('/api/signup/send-email-code', async (req, res) => {
     await mailer.sendMail({
       from: GMAIL_USER,
       to: email,
-      subject: 'Your SeaFare verification code',
-      text: `Your SeaFare verification code is ${code}. It expires in 10 minutes.`,
-      html: `<p>Your SeaFare verification code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`,
+      subject: 'Your Seaply verification code',
+      text: `Your Seaply verification code is ${code}. It expires in 10 minutes.`,
+      html: `<p>Your Seaply verification code is <strong>${code}</strong>.</p><p>It expires in 10 minutes.</p>`,
     });
 
     res.json({ ok:true, expiresInSeconds: SIGNUP_OTP_TTL_MS / 1000 });
@@ -2291,7 +2291,7 @@ async function sendAdminPush(type, message){
   try{
     const subs = await sql`SELECT endpoint, subscription FROM admin_push_subscriptions`;
     const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: 'Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: 'Paid via Swipe', pro_paid_via_redotpay: 'Paid via Crypto (RedotPay)' };
-    await Promise.all(subs.map(s => notify.push(s.subscription, { title: `SeaFare Super Admin \u2014 ${typeLabels[type] || type}`, body: message, url: '/admin/', tag: 'seafare-admin-push' }, () => sql`DELETE FROM admin_push_subscriptions WHERE endpoint = ${s.endpoint}`)));
+    await Promise.all(subs.map(s => notify.push(s.subscription, { title: `Seaply Super Admin \u2014 ${typeLabels[type] || type}`, body: message, url: '/admin/', tag: 'seafare-admin-push' }, () => sql`DELETE FROM admin_push_subscriptions WHERE endpoint = ${s.endpoint}`)));
   }catch(e){ console.error('sendAdminPush failed', e); }
 }
 

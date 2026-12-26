@@ -1,6 +1,6 @@
 {
-  "name": "SeaFare Owner",
-  "short_name": "SeaFare Owner",
+  "name": "Seaply Owner",
+  "short_name": "Seaply Owner",
   "start_url": "/fleet/",
   "scope": "/",
   "display": "standalone",

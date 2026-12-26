@@ -1,6 +1,6 @@
 {
-  "name": "SeaFare Customer",
-  "short_name": "SeaFare Customer",
+  "name": "Seaply Customer",
+  "short_name": "Seaply Customer",
   "start_url": "/customer/",
   "scope": "/",
   "display": "standalone",

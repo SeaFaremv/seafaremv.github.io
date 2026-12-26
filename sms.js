@@ -22,7 +22,7 @@ async function senderName(){
 }
 const ways = {
   code: (to, code) => ask('https://otp.msgowl.com/send', { phone_number: to, code }),
-  message: async (to, code) => ask('https://rest.msgowl.com/messages', { recipients: to, sender_id: await senderName(), body: `${code} is your SeaFare code. It works for 10 minutes. Don't give it to anyone.` }),
+  message: async (to, code) => ask('https://rest.msgowl.com/messages', { recipients: to, sender_id: await senderName(), body: `${code} is your Seaply code. It works for 10 minutes. Don't give it to anyone.` }),
 };
 
 // A Maldives number of seven digits, and a code of six. When it can't be sent
