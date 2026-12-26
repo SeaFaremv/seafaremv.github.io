@@ -1485,6 +1485,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const put1 = (boat, trip, body) => call('PUT', `/api/cargo/${boat}/trips/${trip}/crew`, { token: G.token, body });
     assert.deepEqual([await sails(G.boatId, 'gap-trip'), await sails('gap-two', 'gap-other')], [['gap-captain-1'], ['gap-sailor-1']]);
     const { crew: card } = (await get('/api/fleet', G.token)).boats.find(b => b.id === G.boatId);
+    // Whoever is on another island than where a trip starts.
+    const later = async (from, to) => { const v = (await get('/api/data/gap-two/trips', G.token)); assert.equal((await put('/api/data/gap-two/trips', [...v.value.filter(x => x.id === 'gap-other'), trip({ id: 'gap-later', active: false, origin: from, destinations: [to], date: new Date(Date.parse(date) + 864e5).toISOString().slice(0, 10), departureTime: '08:00' })], G.token, v.version)).status, 200); return get('/api/cargo/gap-two/trips/gap-later/crew', G.token); };
+    let there = await later('Male', 'Hulhumale'); assert.deepEqual([there.where, there.from], [{ 'gap-captain-1': 'Hulhumale', 'gap-sailor-1': 'Hulhumale' }, 'Male']);
+    there = await later('Hulhumale', 'Male'); assert.deepEqual(there.where, {});
     assert.deepEqual(card.find(p => p.name === 'gap-sailor-1').lent, { boatName: 'Second', from: date, to: date });
     const shown = await get(`/api/cargo/${G.boatId}/trips/gap-trip/crew`, G.token);
     assert.deepEqual([shown.on.includes('gap-sailor-1'), shown.off, shown.goes['gap-sailor-1'].map(x => x.boatName)], [false, ['gap-sailor-1'], ['Second']]);

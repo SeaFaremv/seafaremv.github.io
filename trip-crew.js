@@ -7,7 +7,8 @@
 // `at` in it says when each of those from another boat was put on; they are off
 // their own boat meanwhile (crew-elsewhere.js).
 // The view `sailings` shows the trips of both kinds alike.
-const { elsewhereAt, goesBack } = require('./crew-elsewhere');
+const { elsewhereAt, goesBack, leavesAt } = require('./crew-elsewhere');
+const { sameStop } = require('./booking-rules');
 const { no } = require('./api-tools');
 
 const CREW = ['captain', 'crew', 'engineer'], NOBODY = { id: '', deck: false, away: [] }, NONE = { add: [], off: [] };
@@ -99,9 +100,23 @@ module.exports = function createTripCrew({ sql, elsewhere, onTrip, standInFor, n
     const later = await sql`SELECT * FROM sailings WHERE boat_id = ${t.boat_id} AND status = 'open' AND id <> ${t.id} AND (day, leaves) > (${t.day}, ${t.leaves}) ORDER BY day, leaves LIMIT 200`;
     return row(later.find(x => goesBack({ kind: t.kind, stops: t.run.stops }, x))) || null;
   }
+  // { person id: island } of those who will be on another island than where this
+  // trip starts: their last trip before it ends there. Trips of their own boat
+  // they would be taken off for this one don't count.
+  async function otherIsland(t){
+    if(!t.day || !t.run.stops[0]) return {};
+    const first = new Date(Date.parse(t.day) - 14 * 864e5).toISOString().slice(0, 10), at = {}, now = Date.now();
+    const before = await sql`SELECT * FROM sailings WHERE organization_id = ${t.organization_id} AND status <> 'cancelled' AND day >= ${first} AND day <> '' AND (day, leaves) < (${t.day}, ${t.leaves || '99'}) AND NOT (id = ${t.id} AND boat_id = ${t.boat_id}) ORDER BY day, leaves`;
+    if(!before.length) return {};
+    (await onTrip(t.organization_id, before)).forEach((people, i) => {
+      const x = before[i], coming = x.boat_id !== t.boat_id && x.day === t.day && x.status === 'open' && !(leavesAt(x) <= now);
+      for(const p of people) if(CREW.includes(p.job) && !(coming && !p.standIn)) at[p.id] = x.stops[x.stops.length - 1];
+    });
+    return Object.fromEntries(Object.entries(at).filter(([, place]) => place && !sameStop(place, t.run.stops[0])));
+  }
   async function show(t, res){
-    const [{ aboard, goes }, back] = await Promise.all([thatDay(t), ['open', 'sea'].includes(t.status) ? tripBack(t) : null]), then = back && await thatDay(back);
-    res.json({ ok:true, on: aboard.map(p => p.id), off: [...(t.crew ? t.crew.off : []), ...aboard.gone.map(p => p.id)], goes,
+    const [{ aboard, goes }, back, where] = await Promise.all([thatDay(t), ['open', 'sea'].includes(t.status) ? tripBack(t) : null, otherIsland(t)]), then = back && await thatDay(back);
+    res.json({ ok:true, on: aboard.map(p => p.id), off: [...(t.crew ? t.crew.off : []), ...aboard.gone.map(p => p.id)], goes, where, from: t.run.stops[0] || '',
       back: back && { id: back.id, stops: back.run.stops, day: back.day, leaves: back.leaves, on: then.aboard.map(p => p.id), goes: then.goes } });
   }
   // Both trips or neither, and only when nobody changed them in between.
