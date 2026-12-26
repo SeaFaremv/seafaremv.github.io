@@ -1019,6 +1019,35 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       // A switch for all trips leaves the one trip with its stand-in.
       assert.equal((await call('PUT', `${staff}/people/only-cap-a/swap`, { token: S1.token, body: { with: 'only-cap-b', from: second } })).status, 200);
       assert.deepEqual([await caps(t1), await caps(t2)], ['c', 'b']);
+      // The same change on the next trip back, and on no trip after that.
+      {
+        const crewOf = trip => get(`${base}/trips/${trip.id}/crew`, S1.token), x = t2, back = (await crewOf(x)).back, raw = async id => (await q('SELECT crew FROM speed_trips WHERE id = $1', [id]))[0].crew;
+        const all = (await q("SELECT id, day, leaves, run FROM speed_trips WHERE boat_id = $1 AND status = 'open' ORDER BY day, leaves", [S1.boatId])), me = all.find(y => y.id === x.id), end = l => l[l.length - 1];
+        const ways = all.filter(y => y.day + y.leaves > me.day + me.leaves && y.run.stops[0] === end(me.run.stops) && end(y.run.stops) === me.run.stops[0]);
+        assert.ok(ways.length > 1);
+        assert.deepEqual([back.id, back.on.includes('only-cap-b')], [ways[0].id, true]);
+        const later = ways[1];
+        assert.equal((await put(x, { out: 'only-cap-b', in: 'only-cap-c', back: later.id })).status, 409); // not the next one back
+        assert.equal(await caps(x), 'b');
+        assert.deepEqual((await Promise.all([1, 2].map(() => put(x, { out: 'only-cap-b', in: 'only-cap-c', back: back.id })))).map(r => r.status), [200, 200]);
+        assert.deepEqual([await caps(x), await caps(back), await caps(later)], ['c', 'c', 'b']);
+        // This trip only: the trip back keeps its own.
+        await put(x, { out: 'only-cap-c', in: 'only-cap-a' });
+        assert.deepEqual([await caps(x), await caps(back)], ['a', 'c']);
+        // Another captain is there by now: a new one takes that place too.
+        await put(x, { out: 'only-cap-a', in: 'only-cap-b', back: back.id });
+        assert.deepEqual([await caps(x), await caps(back), await raw(x.id), await raw(back.id)], ['b', 'b', { add: [], off: [] }, { add: [], off: [] }]);
+        // Taken off both, then put back on both.
+        await put(x, { out: 'only-cap-b', in: null, back: back.id });
+        assert.deepEqual([await caps(x), await caps(back), await caps(later)], ['', '', 'b']);
+        await put(x, { out: null, in: 'only-cap-b', back: back.id });
+        assert.deepEqual([await caps(x), await caps(back)], ['b', 'b']);
+        // Two different changes at once: both trips follow the same one.
+        const two = await Promise.all(['only-cap-a', 'only-cap-c'].map(who => put(x, { out: 'only-cap-b', in: who, back: back.id })));
+        assert.deepEqual(two.map(r => r.status).sort(), [200, 409]);
+        assert.equal(await caps(x), await caps(back));
+        await q('UPDATE speed_trips SET crew = NULL WHERE id = ANY($1)', [[x.id, back.id]]);
+      }
       // Taken off their boat: off its trips, and off the ones they were only helping on.
       const place = (id, from, to) => call('PUT', `${staff}/people/${id}/boat`, { token: S1.token, body: { from, boatId: to } });
       await put(t2, { out: null, in: 'only-cap-a' });

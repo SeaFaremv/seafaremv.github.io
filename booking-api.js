@@ -448,32 +448,56 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       others.forEach((x, i) => rest[i].forEach(p => { (goes[p.id] = goes[p.id] || []).push({ leaves: x.leaves, boatName: x.boat_name }); }));
       return { aboard, goes };
     }
+    // The boat's next trip the other way: from where this one ends to where it starts.
+    async function tripBack(t){
+      const later = await sql`SELECT id, run FROM speed_trips WHERE boat_id = ${t.boat_id} AND status = 'open' AND id <> ${t.id} AND (day, leaves) > (${t.day}, ${t.leaves}) ORDER BY day, leaves LIMIT 200`;
+      const ends = x => [x.run.stops[0], x.run.stops[x.run.stops.length - 1]].map(rules.plain), [from, to] = ends(t);
+      const found = later.find(x => { const [a, b] = ends(x); return a === to && b === from; });
+      return found ? tripRow(found.id) : null;
+    }
     app.get(`${base}/trips/:tripId/crew`, requireBoat(...LEADS), answer(async (req, res) => {
       const t = await myTrip(req, req.params.tripId);
       if(!t) return no(res, 404, GONE);
-      const { aboard, goes } = await thatDay(t);
-      res.json({ ok:true, on: aboard.map(p => p.id), off: t.crew ? t.crew.off : [], goes });
+      const [{ aboard, goes }, back] = await Promise.all([thatDay(t), ['open', 'sea'].includes(t.status) ? tripBack(t) : null]), then = back && await thatDay(back);
+      res.json({ ok:true, on: aboard.map(p => p.id), off: t.crew ? t.crew.off : [], goes,
+        back: back && { id: back.id, stops: back.run.stops, day: back.day, leaves: back.leaves, on: then.aboard.map(p => p.id), goes: then.goes } });
     }));
     // For this trip only: `out` stays ashore, `in` sails. Nobody changes boat.
+    // With `back` (the id of the trip back) that trip gets the same change, both
+    // or neither; the trips after it keep the usual people.
     app.put(`${base}/trips/:tripId/crew`, requireBoat(...LEADS), answer(async (req, res) => {
       const s = req.session, b = req.body || {}, out = b.out ? String(b.out) : null, inn = b.in ? String(b.in) : null, t = await myTrip(req, req.params.tripId);
       if(!t) return no(res, 404, GONE);
       if((!out && !inn) || out === inn) return no(res, 400, 'Something went wrong. Try again.');
       if(!['open', 'sea'].includes(t.status)) return no(res, 409, 'This trip has ended.');
-      const { aboard, goes } = await thatDay(t), on = id => aboard.find(p => p.id === id), p = out && on(out);
+      const back = b.back ? await tripBack(t) : null;
+      if(b.back && (!back || back.id !== b.back)) return no(res, 409, SEEN);
+      const { aboard, goes } = await thatDay(t), then = back && await thatDay(back), on = id => aboard.find(p => p.id === id), p = out && on(out);
       const q = inn && await standInFor(s, t.boat_id, inn);
       if(inn && !q) return no(res, 404, 'This person is no longer on the list.');
-      if((!out || !p) && (!inn || on(inn))) return res.json({ ok:true }); // sent again after the answer was lost
-      if((out && !p) || (inn && on(inn))) return no(res, 409, SEEN);
+      const already = (!out || !p) && (!inn || on(inn)); // sent again after the answer was lost
+      if(already && !back) return res.json({ ok:true });
+      if(!already && ((out && !p) || (inn && on(inn)))) return no(res, 409, SEEN);
       if(p && !CREW.includes(p.job)) return no(res, 400, 'Something went wrong. Try again.');
-      if(q && !isOwner(s) && q.boatId !== t.boat_id && goes[q.id]) return no(res, 409, 'This person sails another boat that day. Ask the owner.');
-      const now = t.crew || { add: [], off: [] }, without = (list, ...ids) => list.filter(x => !ids.includes(x));
-      const next = { add: without(now.add, out, inn), off: without(now.off, out, inn) };
-      if(p && !p.standIn) next.off.push(out);
-      if(q && q.boatId !== t.boat_id) next.add.push(inn);
-      const saved = await sql`UPDATE speed_trips SET crew = ${JSON.stringify(next)}::jsonb WHERE id = ${t.id} AND status IN ('open', 'sea') AND crew IS NOT DISTINCT FROM ${t.crew ? JSON.stringify(t.crew) : null}::jsonb RETURNING id`;
+      if(q && !isOwner(s) && q.boatId !== t.boat_id && (goes[q.id] || (then && then.goes[q.id]))) return no(res, 409, 'This person sails another boat that day. Ask the owner.');
+      const NONE = { add: [], off: [] };
+      const change = (trip, leaving) => {
+        const now = trip.crew || NONE, ids = leaving.map(x => x.id), rest = list => list.filter(x => ![...ids, out, inn].includes(x));
+        return { id: trip.id, was: now, next: {
+          add: [...rest(now.add), ...(q && q.boatId !== t.boat_id ? [inn] : [])],
+          off: [...rest(now.off), ...leaving.filter(x => !x.standIn).map(x => x.id)] } };
+      };
+      // On the trip back a new captain replaces whoever is captain there.
+      const leavesBack = back ? then.aboard.filter(x => x.id !== inn && (x.id === out || (q && q.job === 'captain' && x.job === 'captain'))) : [];
+      const changes = [...(already ? [] : [change(t, p ? [p] : [])]), ...(leavesBack.length || (back && inn && !then.aboard.some(x => x.id === inn)) ? [change(back, leavesBack)] : [])];
+      if(!changes.length) return res.json({ ok:true });
+      const saved = await sql`
+        WITH want AS (SELECT * FROM jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) AS w(id text, was jsonb, next jsonb)),
+          now AS (SELECT x.id FROM speed_trips x JOIN want w ON w.id = x.id WHERE x.status IN ('open', 'sea') AND COALESCE(x.crew, ${JSON.stringify(NONE)}::jsonb) = w.was ORDER BY x.id FOR UPDATE OF x),
+          good AS (SELECT count(*) = ${changes.length}::int AS ok FROM now)
+        UPDATE speed_trips x SET crew = w.next FROM want w, good WHERE good.ok AND x.id = w.id RETURNING x.id`;
       // The same change, sent twice at once, is not somebody else's.
-      if(!saved.length && !(await sql`SELECT 1 FROM speed_trips WHERE id = ${t.id} AND crew = ${JSON.stringify(next)}::jsonb`).length) return no(res, 409, SEEN);
+      if(!saved.length && (await sql`SELECT x.id FROM speed_trips x JOIN jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) AS w(id text, next jsonb) ON w.id = x.id WHERE x.crew = w.next`).length !== changes.length) return no(res, 409, SEEN);
       res.json({ ok:true });
     }));
     app.put(`${base}/trips/:tripId/time`, requireBoat(...LEADS), answer(async (req, res) => {
