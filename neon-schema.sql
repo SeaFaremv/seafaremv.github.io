@@ -538,3 +538,15 @@ CREATE TABLE IF NOT EXISTS costs (
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS costs_organization_idx ON costs (organization_id, day);
+
+-- A boat's own mobile number, confirmed with a code. Empty: the company's.
+ALTER TABLE boats ADD COLUMN IF NOT EXISTS mobile TEXT;
+CREATE TABLE IF NOT EXISTS boat_codes (
+  boat_id     TEXT PRIMARY KEY REFERENCES boats(id) ON DELETE CASCADE,
+  mobile      TEXT NOT NULL,
+  code_hash   TEXT NOT NULL,
+  tries       INTEGER NOT NULL DEFAULT 0,
+  sends       INTEGER NOT NULL DEFAULT 1,
+  first_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);

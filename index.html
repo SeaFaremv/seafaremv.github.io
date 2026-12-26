@@ -1837,6 +1837,7 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
 <script src="/fleet/staff.js?v=23"></script>
 <script src="/fleet/crew.js?v=23"></script>
 <script src="/fleet/signin.js?v=23"></script>
+<script src="/fleet/number.js?v=23"></script>
 <script src="/fleet/booking.js?v=23"></script>
 <script src="/fleet/money.js?v=23"></script>
 <script src="/fleet/public.js?v=23"></script>
@@ -3361,7 +3362,7 @@ let state = {
   expandedShipmentIds: new Set(),
   customerDirectoryIsland: '',
   shareDraft: {},
-  settingsEdit: { ownerPin:false, ownerEmail:false, ownerPhone:false, bank:false, tripContacts:false, tripTracking:false, tripViber:false },
+  settingsEdit: { ownerPin:false, ownerEmail:false, ownerPhone:false, bank:false, tripTracking:false, tripViber:false },
   pinRevealed: false,
   trackQuery: '',
 };
@@ -7582,23 +7583,16 @@ function renderTripSettings(){
   const edit = state.settingsEdit;
 
   const tripD = state.settings.tripDefaults || {};
-  const contactsSet = !!tripD.boatContacts;
   const trackingSet = !!tripD.trackingLink;
   const viberSet = !!tripD.viberLink;
 
   body.classList.toggle('only-contacts', !!window.isSpeedboat?.());
-  const contactsField = (edit.tripContacts || !contactsSet) ? `
-      <label>${t("Boat contact numbers")}</label>
-      <input type="text" id="trip-contacts-input" placeholder="${t("e.g. 7777777 / 9999999")}" value="${escapeHtml(tripD.boatContacts||'')}">
-      <div style="display:flex;gap:8px;margin-bottom:14px;">
-        <button class="btn btn-primary" id="save-trip-contacts-btn" style="flex:1;">Save Contact Numbers</button>
-        ${contactsSet ? `<button class="btn btn-ghost" id="cancel-trip-contacts-btn">${t("Cancel")}</button>` : ''}
-      </div>
-    ` : `
-      <label>${t("Boat contact numbers")}</label>
+  // The number is changed with a code (fleet/number.js), by the owner only.
+  const contactsField = `
+      <label>${t("Mobile number of this boat")}</label>
       <div class="view-field" style="margin-bottom:14px;">
         <span class="vf-value">${escapeHtml(tripD.boatContacts) || '\u2014'}</span>
-        <button class="vf-edit" id="edit-trip-contacts-btn">${t("Edit")}</button>
+        ${state.role === 'owner' ? `<button class="vf-edit" id="edit-trip-contacts-btn">${t("Change")}</button>` : ''}
       </div>
     `;
 
@@ -7713,15 +7707,7 @@ function renderTripSettings(){
 
   const byId = (id) => document.getElementById(id);
 
-  byId('edit-trip-contacts-btn')?.addEventListener('click', () => { state.settingsEdit.tripContacts = true; renderTripSettings(); });
-  byId('cancel-trip-contacts-btn')?.addEventListener('click', () => { state.settingsEdit.tripContacts = false; renderTripSettings(); });
-  byId('save-trip-contacts-btn')?.addEventListener('click', async () => {
-    const boatContacts = byId('trip-contacts-input').value.trim();
-    await withFreshSettings(fresh => { fresh.tripDefaults = Object.assign({}, fresh.tripDefaults, { boatContacts }); });
-    state.settingsEdit.tripContacts = false;
-    renderTripSettings();
-  });
-
+  byId('edit-trip-contacts-btn')?.addEventListener('click', changeBoatNumber);
   byId('edit-trip-tracking-btn')?.addEventListener('click', () => { state.settingsEdit.tripTracking = true; renderTripSettings(); });
   byId('cancel-trip-tracking-btn')?.addEventListener('click', () => { state.settingsEdit.tripTracking = false; renderTripSettings(); });
   byId('save-trip-tracking-btn')?.addEventListener('click', async () => {
@@ -8841,7 +8827,7 @@ function settingsParts(){
     ['fleet', 'Fleet', speed ? 'speed' : 'fleet', [
       owner && moreRow(speed ? 'speed' : 'fleet','Boats','data-sub="boats"'),
       owner && trips && moreRow('seat','Boarding time','data-sub="boarding"'),
-      !owner && speed && moreRow('route','Contacts and tracking','data-sub="trip"'),
+      !owner && speed && moreRow('route','Tracking and links','data-sub="trip"'),
     ]],
     ['booking', 'Booking', 'seat', trips ? [
       owner && moreRow('seat','Seats','data-set="setup"'),
@@ -8850,7 +8836,7 @@ function settingsParts(){
       owner && moreRow('qr','Booking by passengers','data-set="sales"'),
     ] : []],
     ['cargo', 'Cargo', 'cargo', speed && !both ? [] : [
-      moreRow('route','Contacts, tracking and routes','data-sub="trip"'),
+      moreRow('route','Tracking, links and routes','data-sub="trip"'),
       owner && moreRow('tag','Item prices','data-sub="rates"'),
     ]],
     ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
@@ -8903,7 +8889,7 @@ function renderSettings(){
   const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
   if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
-  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Contacts and tracking' : 'Contacts, tracking and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time' };
+  const titles = { owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time' };
   const page = ['reports', 'customers'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
     <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(window.inBoatSettings?.() ? window.settingsBoatName() : t(page ? 'More' : 'Settings'))}</button>
@@ -8927,7 +8913,7 @@ function renderAccountDetails(){
         ${row('Boats', String((state.orgBoats || []).length))}
         ${row('Owner', escapeHtml(org.ownerName))}
         ${row('Owner mobile', org.mobile ? telLink(org.mobile) : '')}
-        ${row('Boat contact', org.contactNumber ? telLink(org.contactNumber) : '')}
+        ${row('Company number', org.contactNumber ? telLink(org.contactNumber) : '')}
         ${row('Gmail', escapeHtml(org.gmail))}
         ${row('Bank', escapeHtml([org.bankAccountName, org.bankAccountNumber].filter(Boolean).join(' \u00b7 ')))}
         ${row('Tracking link', renderTruncatableLink('acct-tracking-link', org.trackingLink))}
@@ -10914,9 +10900,9 @@ function openSignupExtrasPopup(){
       </div>
       <p class="sub" style="margin-bottom:10px;">${t("All optional \u2014 you can add or change any of this later from Settings.")}</p>
 
-      <label>${t("Boat contact number(s) (optional \u2014 can be added later in Settings)")}</label>
+      <label>${t("Company number for customers (optional)")}</label>
       <input type="tel" id="su-contact" placeholder="${t("e.g. 7777777 / 9999999")}" autocomplete="off" value="${escapeHtml(x.contactNumber)}">
-      <p class="sub" style="margin-top:-10px;">${t("Leave blank to use your mobile number as the boat's contact number for now \u2014 you can change it anytime in Settings.")}</p>
+      <p class="sub" style="margin-top:-10px;">${t("Leave it blank to use your own mobile number. A boat can also have its own number later.")}</p>
 
       <label style="margin-top:6px;">${t("Email address (optional, for future PIN reset)")}</label>
       <input type="email" id="su-gmail" autocomplete="off" value="${escapeHtml(x.gmail)}">
@@ -11712,8 +11698,7 @@ function renderFirstBoat(){
           <label for="first-boat-kind">${t('Kind of boat')}</label><select id="first-boat-kind"><option value="speedboat" ${kind === 'speedboat' ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${kind === 'cargo' ? 'selected' : ''}>${t('Cargo boat')}</option></select>
           <label for="first-boat-name">${t('Boat name')}</label>
           <input type="text" id="first-boat-name" maxlength="80" autocomplete="off">
-          <label for="first-boat-contact">${t('Contact number for this boat')}</label>
-          <input type="tel" id="first-boat-contact" autocomplete="off" value="${escapeHtml(org.contactNumber || org.mobile || '')}">
+          ${numberQuestion('first-boat')}
           <div class="pin-error" id="first-boat-error" role="alert"></div>
           <button type="submit" class="btn btn-primary btn-lg" id="first-boat-submit-btn" style="width:100%;">${t('Add boat')}</button>
         </form>
@@ -11721,23 +11706,25 @@ function renderFirstBoat(){
       </div>
     </div>`;
   const val = id => document.getElementById(id).value.trim();
+  wireNumberQuestion('first-boat');
   document.getElementById('org-logout-btn').addEventListener('click', logOutOfCompany);
   document.getElementById('first-boat-form').addEventListener('submit', async e => {
     e.preventDefault();
     const error = document.getElementById('first-boat-error'), button = document.getElementById('first-boat-submit-btn');
-    clearFieldErrors(['first-boat-name', 'first-boat-contact']);
-    const boatName = val('first-boat-name'), contactNumber = val('first-boat-contact');
+    clearFieldErrors(['first-boat-name', 'first-boat-own']);
+    const boatName = val('first-boat-name'), own = askedNumber('first-boat');
     if(!boatName){ markFieldError('first-boat-name', false); error.textContent = t('Enter a name for your boat.'); return; }
-    if(!contactNumber){ markFieldError('first-boat-contact', false); error.textContent = t('Enter a contact number for this boat.'); return; }
+    if(own === null){ markFieldError('first-boat-own', false); error.textContent = t('Check the mobile number.'); return; }
     if(button.disabled) return;
     error.textContent = ''; button.disabled = true;
     try{
-      const res = await api('/api/boats/first-free', { method: 'POST', body: { boatName, contactNumber, kind: val('first-boat-kind') } }), data = await res.json().catch(() => ({}));
+      const res = await api('/api/boats/first-free', { method: 'POST', body: { boatName, kind: val('first-boat-kind') } }), data = await res.json().catch(() => ({}));
       // A lost answer to an earlier tap: the boat is there already.
       const loaded = await loadOrg();
       if(!(res.ok && data.ok) && !(loaded && state.orgBoats.length)){ error.textContent = t(data.error || 'Could not add your boat. Try again.'); button.disabled = false; return; }
       if(!loaded){ state.orgData = null; state.orgBoats = null; }
       if(data.boatId) CURRENT_BOAT_ID = data.boatId;
+      if(own && data.boatId) await openBoatNumber(data.boatId, boatName, own);
       state.showPlanChoice = fresh && loaded;
       renderOrgArea();
       area.scrollTop = 0; window.scrollTo(0, 0);
@@ -11816,8 +11803,6 @@ function renderOrgDashboard(){
                 <label for="req-boat-kind">${t('Kind of boat')}</label><select id="req-boat-kind"><option value="speedboat" ${org.ownerType === 'speedboat' ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${org.ownerType === 'speedboat' ? '' : 'selected'}>${t('Cargo boat')}</option></select>
                 <label>${t("New boat name")}</label>
                 <input type="text" id="req-boat-name">
-                <label>${t("Boat contact number(s) *")}</label>
-                <input type="tel" id="req-boat-contact" placeholder="${t("e.g. 7777777 / 9999999")}">
                 <div class="pin-error" id="req-boat-error">${escapeHtml(state.orgError || '')}</div>
                 <button class="btn btn-primary" id="req-boat-submit-btn" style="width:100%;margin-top:8px;">${t("Add Boat")}</button>
               </div>
@@ -11828,7 +11813,7 @@ function renderOrgDashboard(){
         <div class="settings-block">
           <h3>${t("Account Details")}</h3>
           <div class="tag-meta">Owner: ${escapeHtml(org.ownerName||'\u2014')}</div>
-          <div class="tag-meta">Boat Contact: ${org.contactNumber ? telLink(org.contactNumber) : '\u2014'}</div>
+          <div class="tag-meta">Company number: ${org.contactNumber ? telLink(org.contactNumber) : '\u2014'}</div>
           <div class="tag-meta">Owner Mobile: ${org.mobile ? telLink(org.mobile) : '\u2014'}</div>
           <div class="tag-meta">Gmail: ${escapeHtml(org.gmail||'\u2014')}</div>
           <div class="tag-meta">Bank: ${escapeHtml(org.bankAccountName||'\u2014')} ${org.bankAccountNumber ? '\u00b7 '+escapeHtml(org.bankAccountNumber) : ''}</div>
@@ -11908,12 +11893,10 @@ function renderOrgDashboard(){
     clearFieldErrors(['req-boat-name']);
     const name = document.getElementById('req-boat-name').value.trim();
     const kind = document.getElementById('req-boat-kind').value;
-    const contactNumber = document.getElementById('req-boat-contact').value.trim();
     // The screenshot field doesn't exist at all for a Pro org (see the
     // markup above) -- optional chaining so this doesn't throw there.
     const file = document.getElementById('req-boat-screenshot')?.files[0];
     if(!name){ markFieldError('req-boat-name', false); errorEl.textContent = 'Enter a name for the new boat.'; return; }
-    if(!contactNumber){ errorEl.textContent = 'Enter a contact number for this boat.'; return; }
     // Re-checked here as a safety net in case the boat count changed
     // since the toggle button's own check above (stale render, another
     // tab open, etc) -- this is the check that actually blocks the
@@ -11959,7 +11942,7 @@ function renderOrgDashboard(){
     try{
       let screenshot = null;
       if(file) screenshot = await compressImageToDataUrl(file, 800, 0.55);
-      const res = await api('/api/boat-requests', { method:'POST', body: { requestedBoatName: name, contactNumber, kind, paymentScreenshot: screenshot } });
+      const res = await api('/api/boat-requests', { method:'POST', body: { requestedBoatName: name, kind, paymentScreenshot: screenshot } });
       const data = await res.json().catch(() => ({}));
       if(res.ok && data.ok){
         state.boatRequestOpen = false;

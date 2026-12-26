@@ -283,6 +283,12 @@ const usableBoats = () => { const all = state.orgBoats || []; return all.filter(
 // These are kept for each boat. Opened from the settings, the owner says which.
 const BOAT_ONLY = { owner: '', trip: 'cargo', rates: 'cargo' };
 function asksBoat(page){ return state.role === 'owner' && page in BOAT_ONLY; }
+// The open boat's number. The server saves it, so what is on this phone is loaded again.
+async function changeBoatNumber(){
+  if(!(await openBoatNumber(CURRENT_BOAT_ID, settingsBoatName()))) return;
+  await Promise.all([refreshData(), loadOrg()]);
+  if(state.tab === 'settings') renderSettings();
+}
 function whichBoat(page){ return (asksBoat(page) || page === 'account') && (state.orgBoats || []).length > 1 ? `<p class="sub" style="margin-top:-10px;">${escapeHtml(settingsBoatName())}</p>` : ''; }
 async function ownBoats(){
   if(state.orgBoats || await loadOrg()) return true;
@@ -320,11 +326,12 @@ function oneBoatSettings(panel){
     <h2>${escapeHtml(settingsBoatName())}</h2><p class="sub">${escapeHtml([t(speed ? 'Speedboat' : 'Cargo boat'), b && b.details.registration].filter(Boolean).join(', '))}</p>
     <div class="fl-list">
       ${speed ? line('seats', 'seat', 'Boat seats', 'Rows, columns and removed seats') : ''}
+      ${line('number', 'phone', 'Mobile number', state.settings.tripDefaults?.boatContacts || 'Same as the company')}
       ${line('details', speed ? 'speed' : 'fleet', 'Boat details', 'Registration, length, engines and service')}
       ${line('papers', 'check', 'Papers', 'Insurance, licences and the dates they end')}
       ${line('fuel', 'report', 'Fuel and engine hours', 'Log fuel and read the hour meter')}
       ${line('faults', 'gear', 'Faults and repairs', 'Report a fault, add a repair or service')}
-      ${line('trip', 'pin', speed ? 'Contacts and tracking' : 'Contacts, tracking and routes', 'Phone numbers, tracking link and Viber group')}
+      ${line('trip', 'pin', speed ? 'Tracking and links' : 'Tracking, links and routes', 'Tracking link and Viber group')}
       ${speed ? '' : line('rates', 'tag', 'Item prices', 'What each kind of cargo costs')}
       ${line('owner', 'card', 'Payment Details', 'The bank account customers pay to')}
       ${line('account', 'people', 'Boat account', 'Your sign-in link, delete this boat')}
@@ -335,6 +342,7 @@ function oneBoatSettings(panel){
   });
   panel.querySelectorAll('[data-one]').forEach(x => x.addEventListener('click', async () => {
     const go = x.dataset.one;
+    if(go === 'number'){ changeBoatNumber(); return; }
     if(go === 'seats'){ openBookingSetting('seats', CURRENT_BOAT_ID); return; }
     if(!['details', 'papers', 'fuel', 'faults'].includes(go)){ panel.scrollTop = 0; navigateToSettingsSubtab(go); return; }
     if(!fleetBoat() && !(await loadFleetBoat())){ alert(t('Could not load. Check your connection and try again.')); return; }
@@ -570,7 +578,7 @@ function renderFleetForm(panel){
     details: () => ['Boat details', field('registration', 'Registration number', det.registration, 'maxlength="40"') + num('length', 'Length, feet', det.length) + num('engines', 'Number of engines', det.engines || 1) + (b && b.kind === 'speedboat' ? num('passengers', 'Passengers the boat is registered for', det.passengers) : '')
       + `<h3 style="margin-top:8px;">${t('Regular service')}</h3>` + num('every', 'Service every how many engine hours', det.every) + num('serviceAt', 'Next service at, engine hours', det.serviceAt)
       + `<label for="fl-serviceOn">${t('Or by this date')}</label><input type="date" id="fl-serviceOn" value="${value(det.serviceOn)}">`, 'Save'],
-    boat: () => ['Add a boat', `<label for="fl-kind">${t('Kind of boat')}</label><select id="fl-kind"><option value="speedboat" ${isSpeedboat() ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${isSpeedboat() ? '' : 'selected'}>${t('Cargo boat')}</option></select>` + field('name', 'New boat name', '', 'maxlength="80"') + field('contact', 'Boat contact number(s) *', '', 'inputmode="tel"'), 'Add a boat'],
+    boat: () => ['Add a boat', `<label for="fl-kind">${t('Kind of boat')}</label><select id="fl-kind"><option value="speedboat" ${isSpeedboat() ? 'selected' : ''}>${t('Speedboat')}</option><option value="cargo" ${isSpeedboat() ? '' : 'selected'}>${t('Cargo boat')}</option></select>` + field('name', 'New boat name', '', 'maxlength="80"') + numberQuestion('fl-boat'), 'Add a boat'],
   };
   const [title, inside, save] = forms[kind]();
   const removable = entry && entry.canEdit;
@@ -591,6 +599,7 @@ function renderFleetForm(panel){
   };
   let photo; // undefined: not touched
   el('back').addEventListener('click', leave);
+  if(kind === 'boat') wireNumberQuestion('fl-boat');
   if(kind === 'fuel'){
     const each = () => { const l = Number(amount('litres')), p = Number(amount('total')); el('each').textContent = l > 0 && p > 0 ? tf('MVR {price} a litre', { price: fleetNumber(Math.round(p / l * 100) / 100) }) : ''; };
     ['litres', 'total'].forEach(id => el(id).addEventListener('input', each));
@@ -621,7 +630,7 @@ function renderFleetForm(panel){
       repair: () => ({ what: text('what'), workshop: text('workshop'), cost: amount('cost') || null, stops: ticked('stops', d.stops), service: ticked('service', d.service), faultId: entry ? d.faultId : faultId }),
       paper: () => ({ type: paperType, ends: text('ends'), name: text('name') }),
       details: () => ({ registration: text('registration'), length: amount('length'), engines: amount('engines'), every: amount('every'), serviceAt: amount('serviceAt'), serviceOn: text('serviceOn'), ...(el('passengers') && { passengers: amount('passengers') }) }),
-      boat: () => ({ requestedBoatName: text('name'), contactNumber: text('contact'), kind: text('kind') }),
+      boat: () => ({ requestedBoatName: text('name'), kind: text('kind'), own: askedNumber('fl-boat') }),
     }[kind]();
   };
   // The things worth saying at once, without asking the server -- which also
@@ -633,7 +642,7 @@ function renderFleetForm(panel){
     if(kind === 'fault') return v.what ? '' : 'Say what is wrong.';
     if(kind === 'repair') return v.what ? '' : 'Say what work is being done.';
     if(kind === 'paper') return v.name === '' && paperType === 'other' ? 'Enter the name of the paper.' : v.ends ? '' : 'Enter the date it ends.';
-    if(kind === 'boat') return !v.requestedBoatName ? 'Enter a name for your boat.' : !v.contactNumber ? 'Enter a contact number for this boat.'
+    if(kind === 'boat') return !v.requestedBoatName ? 'Enter a name for your boat.' : v.own === null ? 'Check the mobile number.'
       : (state.orgBoats || []).some(x => x.name.trim().toLowerCase() === v.requestedBoatName.toLowerCase()) ? 'You already have a boat with this name \u2014 use a different name.' : '';
     return '';
   };
@@ -649,7 +658,10 @@ function renderFleetForm(panel){
         await withRetries(signal => api(`/api/fleet/${CURRENT_BOAT_ID}/details`, { method: 'PUT', signal, body: v }), { retries: 1 });
         await loadFleetBoat(); // the next form asks for the hours of each engine
       }
-      else if(kind === 'boat') await withRetries(signal => api('/api/boat-requests', { method: 'POST', signal, body: v }), { retries: 0, timeoutMs: 60000 });
+      else if(kind === 'boat'){
+        const { own, ...boat } = v, added = await withRetries(signal => api('/api/boat-requests', { method: 'POST', signal, body: boat }), { retries: 0, timeoutMs: 60000 });
+        if(own && added.boatId) await openBoatNumber(added.boatId, boat.requestedBoatName, own);
+      }
       else result = entry ? await changeEntry(entry, v, photo) : await saveEntry(kind, v, photo);
       if(fleet.form !== form) return; // left the form meanwhile
       if(!result){ button.disabled = false; return; }
