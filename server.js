@@ -37,6 +37,7 @@ const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
 const allowOf = (session, boatId) => staff.allowOf(session, boatId);
 const notify = require('./notify-api')({ sql, auth, everyone: (...x) => staff.everyone(...x), encryptField, decryptField });
 const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
+const staffGaps = require('./staff-gaps')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
 const tripCrew = require('./trip-crew')({ sql, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
 const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
@@ -117,6 +118,7 @@ authenticator.options = { window: 1 }; // allow 1 step (\u00b130s) of clock drif
 // Restrict this to your actual GitHub Pages origin in production,
 // e.g. cors({ origin: 'https://seafaremv.github.io' })
 app.use(cors());
+app.use(staffGaps.watch);
 
 // Never let browsers or intermediate CDNs cache these responses -- this data
 // changes constantly (new check-ins, staff PIN changes, etc), and a cached
@@ -3113,6 +3115,6 @@ async function createTables(){
   console.log('Empty database: tables created.');
 }
 createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
-  () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
+  () => app.listen(port, () => { console.log(`Cargo API listening on :${port}`); staffGaps.run(); }),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

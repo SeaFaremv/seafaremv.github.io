@@ -1468,6 +1468,20 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.deepEqual(await titles(F.staff), [`New trip on ${name}`]);
   });
 
+  await t.test('a trip whose crew was put on another boat needs somebody else', async () => {
+    const G = await signUp(), wait = () => new Promise(r => setTimeout(r, 2200)), at = new Date(Date.now() + 5 * 3600000 + 25 * 60000).toISOString(), date = at.slice(0, 10), org = (await q('SELECT organization_id AS id FROM boats WHERE id = $1', [G.boatId]))[0].id;
+    await q("INSERT INTO boats (id,organization_id,name,is_primary) VALUES ('gap-two',$1,'Second',false)", [org]);
+    for(const [id, job] of [['gap-captain-1', 'captain'], ['gap-sailor-1', 'crew']]) assert.equal((await post(`/api/staff/${G.boatId}/people`, { id, name: id, job, boatId: G.boatId }, G.token)).status, 200);
+    const save = async (boat, id) => assert.equal((await put(`/api/data/${boat}/trips`, [trip({ id, date, departureTime: at.slice(11, 16) })], G.token)).status, 200);
+    await save(G.boatId, 'gap-trip'); await save('gap-two', 'gap-other'); await wait();
+    const asks = async () => (await get('/api/notices', G.token)).list.filter(x => /assign staff/i.test(x.title));
+    assert.equal((await asks()).length, 0);
+    assert.equal((await call('PUT', '/api/cargo/gap-two/trips/gap-other/crew', { token: G.token, body: { in: 'gap-sailor-1' } })).status, 200); await wait();
+    const [ask, ...rest] = await asks();
+    assert.match(ask.title, /leaves in 2\d minutes: assign staff$/); assert.match(ask.body, /^gap-sailor-1 \(crew\) is on Second/); assert.equal(ask.url, `/fleet/#go/${G.boatId}/gap-trip`);
+    assert.equal(rest.length, 0);
+  });
+
   await t.test('weekly trips of a cargo boat', async t => {
     const C = await crew(await signUp()), base = `/api/cargo/${C.boatId}`, today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10), day = n => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10), dow = n => new Date(day(n)).getUTCDay();
     const see = async (token = C.token) => { const r = await get(base, token); assert.equal(r.status, 200, r.error); return r; }, docs = async (token = C.token) => (await get(C.data + 'trips', token)).value || [];

@@ -125,3 +125,4 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
 
   return { dayWord, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, crewChanged, assigned, leaveAsked, leaveDecided, cargo };
 };
+module.exports.dayWord = dayWord;
