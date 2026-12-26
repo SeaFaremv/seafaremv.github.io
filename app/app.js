@@ -6940,7 +6940,7 @@ function renderMore(){
     <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}${owner ? moreRow('check','Setup','data-sub="setup" hidden','<span id="setup-left"></span>') : ''}</div>
     <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>
     <p class="made-by">seePlan<br>by <a href="https://viyafaari.app" target="_blank" rel="noopener">viyafaari.app</a></p>`;
-  panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
+  panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { window.areaOf?.(b.dataset.go)?.show(''); location.hash = b.dataset.go; }));
   panel.querySelectorAll('[data-record]').forEach(b => b.addEventListener('click', () => openRecord(b.dataset.record)));
   wireMoreRows(panel);
   window.forgetGear?.();
