@@ -14,7 +14,7 @@ const EASY = /^(\d)\1+$|^(123456|654321|012345|123123)$/;
 // number. Names the stored hash, so a changed PIN has to be confirmed again.
 const pinMark = stored => crypto.createHash('sha256').update(stored).digest('hex');
 
-module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecret, verifySecret }){
+module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecret, verifySecret, forgetPhones }){
   async function ensureSchema(){
     await sql`
       CREATE TABLE IF NOT EXISTS staff_codes (
@@ -91,6 +91,7 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
       // A new PIN signs their other phones out; so does another boat.
       for(const b of new Set([p.loginBoat, boatId])) if(b) await auth.endPeopleSessions(b, 'staff', [key]);
       await auth.endSharedStaffSessions(boatId);
+      if(change) await forgetPhones(p.id);
     }
     const token = await auth.createSession({ role: 'staff', organizationId: w.organizationId, boatId, userKey: key });
     res.json({ ok:true, token, name: p.name, boatId });

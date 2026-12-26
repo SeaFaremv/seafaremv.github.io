@@ -1,48 +1,33 @@
-// SeaFare Super Admin push notification service worker.
+// Notifications on the phone, also when the app is closed. It does nothing
+// else: no offline copies, no requests. Served from the site's root, because a
+// service worker only works for the pages below it.
 //
-// This only ever handles push notifications for the Super Admin dashboard
-// -- it doesn't do anything else (no offline caching, no asset
-// interception). It has to be served from the site's root (same level as
-// index.html) because a service worker can only control pages within its
-// own scope, and registration happens as navigator.serviceWorker.register
-// ('/sw.js') from index.html.
+// A message is { title, body, url, tag } (see notify-api.js on the server).
 
-self.addEventListener('push', (event) => {
-  let data = { title: 'SeaFare Super Admin', body: 'You have a new notification.' };
-  try {
-    if (event.data) data = Object.assign(data, event.data.json());
-  } catch (e) {
-    // Payload wasn't JSON for some reason -- fall back to the default text
-    // above rather than failing to show anything at all.
-  }
-
-  event.waitUntil(
-    self.registration.showNotification(data.title, {
-      body: data.body,
-      icon: '/icon-192.png',
-      badge: '/icon-192.png',
-      tag: 'seafare-admin-push', // replaces any still-showing push notification instead of stacking endlessly
-      data: { url: '/admin/' },
-    })
-  );
+self.addEventListener('push', event => {
+  let data = {};
+  try{ data = event.data ? event.data.json() : {}; }catch(e){ /* not ours: the words below */ }
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(data.title || 'SeaFare', {
+      body: data.body || 'You have a new notification.',
+      icon: '/icon-192.png', badge: '/icon-192.png', tag: data.tag || 'seafare',
+      data: { url: data.url || '/' },
+    }),
+    // An open page looks at its list again.
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => list.forEach(c => c.postMessage({ seafare: 'notice' }))),
+  ]));
 });
 
-// Tapping the notification focuses an already-open SeaFare tab if there is
-// one, or opens a new one straight to the admin dashboard if not.
-self.addEventListener('notificationclick', (event) => {
+// Tapping it opens what it is about, in the app that is already open if it is
+// the same side (/fleet/, /customer/ or /admin/).
+self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const targetUrl = (event.notification.data && event.notification.data.url) || '/admin/';
-
-  event.waitUntil(
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
-      for (const client of clientList) {
-        if ('focus' in client) {
-          client.focus();
-          if ('navigate' in client) client.navigate(targetUrl);
-          return;
-        }
-      }
-      if (self.clients.openWindow) return self.clients.openWindow(targetUrl);
-    })
-  );
+  const url = new URL((event.notification.data && event.notification.data.url) || '/', self.location.origin), side = u => new URL(u).pathname.split('/')[1];
+  if(url.origin !== self.location.origin) return;
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async list => {
+    const page = list.find(c => side(c.url) === side(url.href));
+    if(!page) return self.clients.openWindow(url.href);
+    await page.focus();
+    page.postMessage({ seafare: 'open', url: url.pathname + url.hash });
+  }));
 });

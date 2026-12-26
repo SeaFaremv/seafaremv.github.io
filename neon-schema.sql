@@ -551,3 +551,35 @@ CREATE TABLE IF NOT EXISTS boat_codes (
   first_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   sent_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- What people were told, how far they have read, and the phones it is sent to
+-- (see notify-api.js). who: owner:<id>, person:<id>, customer:<mobile> or ticket:<code>.
+CREATE TABLE IF NOT EXISTS notices (
+  id          BIGSERIAL PRIMARY KEY,
+  who         TEXT NOT NULL,
+  ref         TEXT,
+  title       TEXT NOT NULL,
+  body        TEXT NOT NULL,
+  url         TEXT NOT NULL,
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (who, ref)
+);
+CREATE INDEX IF NOT EXISTS notices_who_idx ON notices (who, id);
+CREATE TABLE IF NOT EXISTS notices_seen (
+  who      TEXT PRIMARY KEY,
+  last_id  BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_devices (
+  endpoint      TEXT NOT NULL,
+  who           TEXT NOT NULL,
+  token_hash    TEXT,
+  subscription  JSONB NOT NULL,
+  created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (endpoint, who)
+);
+CREATE INDEX IF NOT EXISTS push_devices_who_idx ON push_devices (who);
+CREATE TABLE IF NOT EXISTS push_keys (
+  id           INTEGER PRIMARY KEY CHECK (id = 1),
+  public_key   TEXT NOT NULL,
+  private_key  TEXT NOT NULL
+);

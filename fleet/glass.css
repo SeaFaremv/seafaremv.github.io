@@ -36,7 +36,7 @@ html[data-theme="dark"] select{ background-image:url("data:image/svg+xml,%3Csvg 
 /* Buttons */
 .btn-primary,.btn-amber,.admin-shell .btn-primary,.admin-popup-panel .btn-primary,.admin-shell .btn-amber,.admin-popup-panel .btn-amber,.sf-choice.main,.brand-mark,.filter-chip.active,.pref-chip.on{ background:linear-gradient(180deg,rgba(255,255,255,.42),rgba(255,255,255,0) 58%),var(--fill);box-shadow:inset 0 1px 0 rgba(255,255,255,.7),var(--glow); }
 .btn-primary:hover,.btn-amber:hover{ background:linear-gradient(180deg,rgba(255,255,255,.3),rgba(255,255,255,0) 58%),var(--fill-press); }
-.btn-ghost,.load-add,.filter-chip:not(.active),.pref-chip:not(.on),.stepper button,.sf-stepper button,.seat-step button{ background:var(--glass);border-color:var(--glass-edge);box-shadow:var(--shine); }
+.btn-ghost,.btn-app,.load-add,.filter-chip:not(.active),.pref-chip:not(.on),.stepper button,.sf-stepper button,.seat-step button{ background:var(--glass);border-color:var(--glass-edge);box-shadow:var(--shine); }
 .btn-ghost:hover{ border-color:var(--brand); }
 .btn:disabled{ box-shadow:none; }
 .btn,.sf-choice,.filter-chip,.pref-chip,.load-add,.sf-stepper button,.dest-chips button,.seat:not(.taken){ transition:transform .18s cubic-bezier(.2,.8,.3,1),background-color .18s,opacity .18s; }

@@ -11,7 +11,7 @@ const rules = require('./staff-rules');
 const { maldivesDay, day: dateOf } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, createNames } = require('./api-tools');
 
-module.exports = function createStaff({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat }){
+module.exports = function createStaff({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat, notices, forgetPhones }){
   const { requireBoat } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -316,6 +316,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(place === undefined) return no(res, 400, 'Choose the boat.');
       if(await taken(orgOf(s), data.mobile, b.id)) return no(res, 409, TAKEN);
       await sql`INSERT INTO staff_people (id, organization_id, boat_id, name, mobile, job) VALUES (${b.id}, ${orgOf(s)}, ${place}, ${data.name}, ${data.mobile}, ${data.job}) ON CONFLICT (id) DO NOTHING`;
+      if(place) notices.assigned(b.id, null, place, s);
       res.json({ ok:true });
     }));
     app.put('/api/staff/:boatId/people/:personId', requireBoat(...LEADS), answer(async (req, res) => {
@@ -337,6 +338,8 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       await sql`UPDATE staff_people SET name = ${data.name}, mobile = ${data.mobile}, job = ${data.job}, boat_id = ${place} WHERE id = ${p.id}`;
       if(place !== p.boatId) await leftBoat(orgOf(s), p.id, p.boatId, place);
       if(off) await dropSignIn(p, { name: data.name, mobile: data.mobile }, newNumber);
+      if(newNumber) await forgetPhones(p.id);
+      notices.assigned(p.id, p.boatId, place, s);
       res.json({ ok:true });
     }));
     app.put('/api/staff/:boatId/people/:personId/allow', requireBoat(...LEADS), answer(async (req, res) => {
@@ -361,6 +364,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
         if(!all.some(u => access.userKey(u) === p.loginKey)) return no(res, 404, NOT_HERE);
         await logins.setPin(p.loginBoat, 'managerUsers', p.loginKey, hashSecret(pin));
         await auth.endPeopleSessions(p.loginBoat, 'manager', [p.loginKey]);
+        await forgetPhones(p.id);
         return res.json({ ok:true, pin, boatId: p.loginBoat });
       }
       const here = p.loginKey ? await logins.all(p.loginBoat) : [], user = here.find(u => access.userKey(u) === p.loginKey), boat = p.boatId || (user && p.loginBoat);
@@ -381,6 +385,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       ]);
       for(const b of new Set([p.loginBoat, boat])) if(b) await auth.endPeopleSessions(b, 'staff', [key]);
       await auth.endSharedStaffSessions(boat);
+      await forgetPhones(p.id);
       res.json({ ok:true, pin, boatId: boat });
     }));
     // The people of one boat, and who else could be put on it.
@@ -408,6 +413,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(from !== to) await leftBoat(orgOf(s), p.id, from, to);
       if(to) await moveSignIn(p, to);
       else if(p.loginKey) await dropSignIn(p);
+      notices.assigned(p.id, p.boatId, to, s);
       res.json({ ok:true });
     }));
     // Somebody else (`with`) takes this person's place on the boat. This person
@@ -441,6 +447,8 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       if(from) await leftBoat(orgOf(s), q.id, from, boatId);
       if(from) await moveSignIn(p, from, null, false, true); else if(p.loginKey) await dropSignIn(p);
       await moveSignIn(q, boatId, null, false, true);
+      notices.assigned(p.id, boatId, from, s);
+      notices.assigned(q.id, from, boatId, s);
       res.json({ ok:true });
     }));
     // Takes the person off the list and ends their sign-in. Pay already made
@@ -453,6 +461,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
         await auth.endPeopleSessions(p.loginBoat, p.loginRole, [p.loginKey]);
       }
       await sql`UPDATE staff_people SET left_at = now(), waiting = NULL WHERE id = ${p.id}`;
+      await forgetPhones(p.id);
       res.json({ ok:true });
     }));
     app.put('/api/staff/:boatId/people/:personId/pay', requireBoat('owner'), answer(async (req, res) => {
@@ -500,6 +509,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       await sql`
         INSERT INTO staff_leave (id, person_id, kind, from_day, to_day, note, status, decided_by)
         VALUES (${b.id}, ${p.id}, ${data.kind}, ${data.from}, ${data.to}, ${data.note}, ${other ? 'approved' : 'waiting'}, ${other ? await nameOf(s, boatId) : null}) ON CONFLICT (id) DO NOTHING`;
+      if(!other) notices.leaveAsked(p, boatId, { ...data, id: b.id });
       res.json({ ok:true });
     }));
     const leaveOf = async id => (await sql`SELECT * FROM staff_leave WHERE id = ${id}`)[0];
@@ -509,6 +519,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       const yes = !!req.body && req.body.approve === true, over = yes && l.status !== 'approved' && await noLeave(orgOf(s), l.person_id, showLeave(l), false);
       if(over) return no(res, 409, over);
       await sql`UPDATE staff_leave SET status = ${yes ? 'approved' : 'refused'}, decided_by = ${await nameOf(s, boatId)} WHERE id = ${l.id}`;
+      if(l.status !== (yes ? 'approved' : 'refused')) notices.leaveDecided(l.person_id, showLeave(l), yes, s);
       res.json({ ok:true });
     }));
     app.delete('/api/staff/:boatId/leave/:leaveId', requireBoat(...EVERYONE), answer(async (req, res) => {

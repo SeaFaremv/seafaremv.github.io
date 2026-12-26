@@ -33,5 +33,11 @@ global.fetch = async (url, o) => {
   require('fs').appendFileSync(process.env.SMS_FILE, JSON.stringify({ url, key: o.headers.Authorization, ...JSON.parse(o.body) }) + '\n');
   return new Response('{"id":1}', { status: 201 });
 };
+// Phone notifications are written to PUSH_FILE; a phone with "gone" in its
+// address no longer listens.
+require('web-push').sendNotification = async (sub, payload) => {
+  if(/gone/.test(sub.endpoint)) throw Object.assign(new Error('gone'), { statusCode: 410 });
+  if(process.env.PUSH_FILE) require('fs').appendFileSync(process.env.PUSH_FILE, JSON.stringify({ to: sub.endpoint, ...JSON.parse(payload) }) + '\n');
+};
 const load = Module._load;
 Module._load = function(name, ...rest){ return name === '@neondatabase/serverless' ? { neon } : load.call(this, name, ...rest); };

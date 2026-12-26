@@ -27,7 +27,6 @@ const twilio = require('twilio');
 const { authenticator } = require('otplib');
 const { google } = require('googleapis');
 const { neon } = require('@neondatabase/serverless');
-const webpush = require('web-push');
 
 const access = require('./access');
 
@@ -36,17 +35,20 @@ const auth = require('./auth')(sql);
 const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
 // What the owner lets this person do (staff-rules.js); the parts below ask each other.
 const allowOf = (session, boatId) => staff.allowOf(session, boatId);
+const notify = require('./notify-api')({ sql, auth, everyone: (...x) => staff.everyone(...x), encryptField, decryptField });
+const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
+const forgetPhones = personId => notify.forget(notify.personOf(personId));
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
-const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x) });
+const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
 const logins = require('./staff-logins')(sql);
-const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: booking.tripsDone, placesChanged: booking.placesChanged, leftBoat: booking.leftBoat });
+const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: booking.tripsDone, placesChanged: booking.placesChanged, leftBoat: booking.leftBoat, notices, forgetPhones });
 const money = require('./money-api')({ sql, auth });
-const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret });
+const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret, forgetPhones });
 const boatNumbers = require('./boat-number-api')({ sql, auth, hashSecret, verifySecret, usedElsewhere: async (mobile, organizationId) => !!(await findActiveNumberConflict([mobile], organizationId)) });
 const customers = require('./customer-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret });
 const { createNeeds, NOT_ALLOWED } = require('./api-tools');
 const needs = createNeeds(allowOf);
-const { departing } = require('./fleet-rules');
+const { departing, tripNews } = require('./fleet-rules');
 const app = express();
 app.set('trust proxy', 1); // one proxy (the host's) sits in front of this server
 
@@ -276,16 +278,14 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
       const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'rates'`;
       storedValue = access.mergeRates(currentRows.length ? currentRows[0].value : null, storedValue);
     }
-    if (key === 'trips' && storedValue.some(x => x && x.departed)) {
+    let news = [];
+    if (key === 'trips') {
+      const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'trips'`, current = currentRows.length ? currentRows[0].value : null;
+      news = tripNews(current, storedValue);
       // A boat with a "should not sail" fault or in repair can't leave,
       // whichever phone asks. A trip already at sea carries on.
-      const stop = await fleet.stoppedBy(boatId);
-      if (stop) {
-        const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'trips'`;
-        if (departing(currentRows.length ? currentRows[0].value : null, storedValue)) {
-          return res.status(423).json({ ok: false, stopped: stop.what, error: 'This boat can\u2019t sail.' });
-        }
-      }
+      const stop = departing(current, storedValue) && await fleet.stoppedBy(boatId);
+      if (stop) return res.status(423).json({ ok: false, stopped: stop.what, error: 'This boat can\u2019t sail.' });
     }
     if (key === 'shipments') {
       storedValue = storedValue.map(s => (s && s.photo) ? { ...s, photo: encryptField(s.photo, boatId) } : s);
@@ -296,11 +296,15 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
     }
     const saved = await saveDoc(boatId, key, storedValue, version, saveId);
     if (saved === null) return outOfDate();
+    notices.cargo(req.session.target.boat_org, boatId, news, req.session);
     // Anyone removed from the boat, or given a new PIN, is signed out now.
     if (key === 'settings') {
       for (const [who, list] of Object.entries(access.PEOPLE_KEYS)) {
         const gone = access.changedUsers(previous && previous[list], storedValue[list]);
-        if (gone.length) await auth.endPeopleSessions(boatId, who, gone);
+        if (gone.length) {
+          await auth.endPeopleSessions(boatId, who, gone);
+          await notify.forgetUsers(boatId, who, gone);
+        }
       }
       if ((storedValue.staffUsers || []).length) await auth.endSharedStaffSessions(boatId);
     }
@@ -2219,19 +2223,7 @@ app.post('/api/signup/verify-email-code', async (req, res) => {
 //
 // --- Web Push (real notifications reaching the Super Admin even with the
 // tab closed) --------------------------------------------------------------
-// VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are the keypair generated for this
-// project -- the public half is already embedded in index.html
-// (ADMIN_PUSH_VAPID_PUBLIC_KEY); the private half must only ever live here,
-// as a server env var, never shipped to the browser. VAPID_SUBJECT is a
-// contact URL or mailto: some push services require in the request.
-const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY;
-const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY;
-const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:admin@example.com';
-const webPushConfigured = !!(VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY);
-if(webPushConfigured){
-  webpush.setVapidDetails(VAPID_SUBJECT, VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
-}
-
+// The keys are read, or made once, in notify-api.js.
 app.post('/api/admin/push-subscribe', requireAdmin, async (req, res) => {
   try{
     const { subscription } = req.body || {};
@@ -2263,22 +2255,11 @@ app.post('/api/admin/push-unsubscribe', requireAdmin, async (req, res) => {
 // stops being retried forever; any other failure for one device just gets
 // logged, not thrown, so it never blocks the others or the caller.
 async function sendAdminPush(type, message){
-  if(!webPushConfigured) return;
+  if(!notify.ready()) return;
   try{
     const subs = await sql`SELECT endpoint, subscription FROM admin_push_subscriptions`;
     const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: 'Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: 'Paid via Swipe', pro_paid_via_redotpay: 'Paid via Crypto (RedotPay)' };
-    const payload = JSON.stringify({ title: `SeaFare Super Admin \u2014 ${typeLabels[type] || type}`, body: message });
-    await Promise.all(subs.map(async (s) => {
-      try{
-        await webpush.sendNotification(s.subscription, payload);
-      }catch(e){
-        if(e.statusCode === 410 || e.statusCode === 404){
-          await sql`DELETE FROM admin_push_subscriptions WHERE endpoint = ${s.endpoint}`;
-        } else {
-          console.error('sendAdminPush failed for one subscription', e.statusCode || e);
-        }
-      }
-    }));
+    await Promise.all(subs.map(s => notify.push(s.subscription, { title: `SeaFare Super Admin \u2014 ${typeLabels[type] || type}`, body: message, url: '/admin/', tag: 'seafare-admin-push' }, () => sql`DELETE FROM admin_push_subscriptions WHERE endpoint = ${s.endpoint}`)));
   }catch(e){ console.error('sendAdminPush failed', e); }
 }
 
@@ -3090,7 +3071,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-for(const part of [fleet, staff, staffSignIn, boatNumbers, booking, customers, money]) part.addRoutes(app);
+for(const part of [fleet, staff, staffSignIn, boatNumbers, booking, customers, money, notify]) part.addRoutes(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
 async function createTables(){
@@ -3101,7 +3082,7 @@ async function createTables(){
   await sql.transaction(steps.map(s => sql(s))); // all of them or none
   console.log('Empty database: tables created.');
 }
-createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(booking.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(booking.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
   () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

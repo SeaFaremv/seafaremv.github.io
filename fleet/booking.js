@@ -407,7 +407,7 @@ function ticketScreen(data, arg){
 // Sends the customer the link, straight to the number in the booking.
 function sendCard(b){
   return `<div class="fl-card send-card"><b class="week-name">${t(b.paidAt ? 'Send the ticket' : 'Send the payment link')}</b><p class="sub" style="margin:2px 0 12px;">${esc(tf(b.paidAt ? 'To {n}. The link shows the ticket with its QR code.' : 'To {n}. The customer opens it, pays and sends the slip. You then approve it here.', { n: b.mobile }))}</p>
-    <div class="fl-pair" style="margin-bottom:10px;">${sfBtn('WhatsApp', arDo('whatsapp'), 'btn-whatsapp')}${sfBtn('Viber', arDo('viber'), 'btn-viber')}</div>${sfBtn(t('Another way'), `${arDo('share')} style="width:100%;"`)}</div>`;
+    <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('viber')}>${appIcon('viber')}Viber</button></div>${sfBtn(t('Another way'), `${arDo('share')} style="width:100%;"`)}</div>`;
 }
 function refundForm(b){
   return {

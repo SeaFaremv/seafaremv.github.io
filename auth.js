@@ -119,7 +119,9 @@ module.exports = function createAuth(sql){
 
   async function endSession(req){
     const token = tokenOf(req);
-    if(token) await sql`DELETE FROM sessions WHERE token_hash = ${hashToken(token)}`;
+    if(!token) return;
+    await sql`DELETE FROM push_devices WHERE token_hash = ${hashToken(token)}`; // no more messages on this phone (notify-api.js)
+    await sql`DELETE FROM sessions WHERE token_hash = ${hashToken(token)}`;
   }
   const endOwnerSessions = organizationId => sql`DELETE FROM sessions WHERE role = 'owner' AND organization_id = ${organizationId}`;
   const endPeopleSessions = (boatId, role, userKeys) => sql`DELETE FROM sessions WHERE boat_id = ${boatId} AND role = ${role} AND user_key = ANY(${userKeys}::text[])`;
@@ -183,6 +185,6 @@ module.exports = function createAuth(sql){
 
   return {
     ensureSchema, createSession, requireBoat, requireOwner, requireAdmin, endSession, endOwnerSessions,
-    endPeopleSessions, endSharedStaffSessions, endOtherAdminSessions, customerOf, endCustomerSessions, startAttempt, limit,
+    endPeopleSessions, endSharedStaffSessions, endOtherAdminSessions, customerOf, sessionOf: readSession, endCustomerSessions, startAttempt, limit,
   };
 };

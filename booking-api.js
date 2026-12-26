@@ -15,7 +15,7 @@ const newCode = () => Array.from(crypto.randomBytes(10), n => LETTERS[n % 32]).j
 const cleanCode = v => String(v || '').toUpperCase().replace(/^SEAFARE:/, '').replace(/[^A-Z0-9]/g, '').slice(0, 10);
 const DAYS_AHEAD = 30;
 
-module.exports = function createBooking({ sql, auth, encryptField, decryptField, stoppedBy, notifyAdmin, allowOf, onTrip, standInFor }){
+module.exports = function createBooking({ sql, auth, encryptField, decryptField, stoppedBy, notifyAdmin, allowOf, onTrip, standInFor, notices }){
   const { requireBoat, limit, requireAdmin } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -298,6 +298,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     }
     const done = await sell(t, b.id, data, { isPublic, ...more });
     if(done.error) return res.status(409).json({ ok:false, taken: done.error === TAKEN, error: done.error });
+    if(isPublic) notices.fromCustomer(b.id, 'new');
+    else notices.booking(b.id, more.method || data.total + data.totalUsd === 0 ? 'issued' : 'booked');
     res.json({ ok:true, code: done.code });
   }
 
@@ -421,6 +423,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       await sql`
         INSERT INTO speed_trips (id, organization_id, boat_id, route_id, back, run, day, leaves)
         VALUES (${b.id}, ${orgOf(req.session)}, ${use.boat.id}, ${use.route.id}, ${data.back}, ${JSON.stringify(rules.direction(use.route.data, data.back))}::jsonb, ${data.day}, ${data.leaves}) ON CONFLICT (id) DO NOTHING`;
+      const made = await tripRow(b.id);
+      if(made && made.organization_id === orgOf(req.session)) notices.newTrip(made, req.session);
       res.json({ ok:true });
     }));
     app.get(`${base}/trips/:tripId`, requireBoat(...EVERYONE), answer(async (req, res) => {
@@ -498,6 +502,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         UPDATE speed_trips x SET crew = w.next FROM want w, good WHERE good.ok AND x.id = w.id RETURNING x.id`;
       // The same change, sent twice at once, is not somebody else's.
       if(!saved.length && (await sql`SELECT x.id FROM speed_trips x JOIN jsonb_to_recordset(${JSON.stringify(changes)}::jsonb) AS w(id text, next jsonb) ON w.id = x.id WHERE x.crew = w.next`).length !== changes.length) return no(res, 409, SEEN);
+      if(saved.length) notices.crewChanged(changes.map(c => ({ ...c, trip: c.id === t.id ? t : back })), s);
       res.json({ ok:true });
     }));
     app.put(`${base}/trips/:tripId/time`, requireBoat(...LEADS), answer(async (req, res) => {
@@ -506,7 +511,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(!leaves) return no(res, 400, 'Enter the time it leaves.');
       if(t.status !== 'open') return no(res, 409, 'This trip has already left.');
       if((await sql`SELECT id FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${t.day} AND leaves = ${leaves} AND status <> 'cancelled' AND id <> ${t.id}`).length) return no(res, 400, BUSY);
-      await sql`UPDATE speed_trips SET leaves = ${leaves} WHERE id = ${t.id} AND status = 'open'`;
+      const set = await sql`UPDATE speed_trips SET leaves = ${leaves} WHERE id = ${t.id} AND status = 'open' AND leaves = ${t.leaves} RETURNING id`;
+      if(set.length && leaves !== t.leaves) notices.changed(t, await notices.bookedOn(t), req.session, leaves);
       res.json({ ok:true });
     }));
     // The boat left a stop or arrived at the next one. `step` is what the phone saw.
@@ -526,17 +532,20 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         UPDATE speed_trips SET step = ${next.step}, status = ${next.status}, left_at = COALESCE(left_at, now()), done_at = CASE WHEN ${next.status} = 'done' THEN now() END
         WHERE id = ${t.id} AND step = ${t.step} AND status = ${t.status} RETURNING id`;
       if(!moved.length) return no(res, 409, 'Someone else just changed this. Look at it again.');
+      notices.moved(t, next);
       res.json({ ok:true });
     }));
     app.post(`${base}/trips/:tripId/cancel`, requireBoat(...LEADS), answer(async (req, res) => {
       const t = await myTrip(req, req.params.tripId);
       if(!t) return no(res, 404, GONE);
       if(t.status !== 'open') return no(res, 409, 'This trip has already left.');
-      await sql.transaction([
-        sql`UPDATE speed_trips SET status = 'cancelled' WHERE id = ${t.id} AND status = 'open'`,
+      const booked = await notices.bookedOn(t);
+      const [ended] = await sql.transaction([
+        sql`UPDATE speed_trips SET status = 'cancelled' WHERE id = ${t.id} AND status = 'open' RETURNING id`,
         sql`UPDATE speed_bookings SET status = 'cancelled', ended = 'trip', refund = CASE WHEN paid_at IS NULL THEN 0 ELSE total END, refund_usd = CASE WHEN paid_at IS NULL THEN 0 ELSE total_usd END WHERE trip_id = ${t.id} AND status <> 'cancelled' AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
         sql`DELETE FROM speed_seats WHERE trip_id = ${t.id} AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
       ]);
+      if(ended.length) notices.changed(t, booked, req.session);
       res.json({ ok:true });
     }));
 
@@ -556,6 +565,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         UPDATE speed_bookings SET paid_at = now(), method = ${method}, paid_by = ${await nameOf(req.session, req.boatId)}, status = 'booked', keep_until = NULL
         WHERE id = ${b.id} AND status <> 'cancelled' AND paid_at IS NULL RETURNING id`;
       if(!done.length) return no(res, 409, 'This booking is cancelled.');
+      notices.booking(b.id, 'issued');
       res.json({ ok:true });
     }));
     app.get(`${base}/bookings/:bookingId/slip`, ...sellers, answer(async (req, res) => {
@@ -570,6 +580,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const keep = b.status === 'held' ? rules.holdUntil(stepOf(t), t.hold_hours, Date.now()) : null;
       const done = await sql`UPDATE speed_bookings SET slip = NULL, slip_refused = true, keep_until = ${keep}::timestamptz WHERE id = ${b.id} AND slip IS NOT NULL AND paid_at IS NULL AND status <> 'cancelled' RETURNING id`;
       if(!done.length) return no(res, 409, 'Someone else just changed this. Look at it again.');
+      notices.booking(b.id, 'refused');
       res.json({ ok:true });
     }));
     app.post(`${base}/bookings/:bookingId/cancel`, ...sellers, answer(async (req, res) => {
@@ -578,6 +589,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(b.paid_at && !isLead(req.session)) return no(res, 403, 'Only the owner or a manager can cancel a paid ticket.');
       if(back.some(x => !(x.n >= 0) || x.n > x.most)) return no(res, 400, 'Check the amount to give back.');
       if(!(await cancelBooking(b, 'staff', ...back.map(x => Math.round(x.n * 100) / 100)))) return no(res, 409, 'Someone else just changed this. Look at it again.');
+      if(b.status !== 'cancelled') notices.booking(b.id, 'cancelled');
       res.json({ ok:true });
     }));
     app.post(`${base}/bookings/:bookingId/refunded`, requireBoat(...LEADS), answer(async (req, res) => {
@@ -612,6 +624,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
           sql`UPDATE speed_bookings SET trip_id = ${t.id}, from_stop = ${from}, to_stop = ${to} WHERE id = ${b.id}`,
         ]);
       }catch(e){ const why = refusal(e); if(!why) throw e; return res.status(409).json({ ok:false, taken: why === TAKEN, error: why }); }
+      notices.booking(b.id, 'changed');
       res.json({ ok:true });
     }));
     app.post(`${base}/bookings/:bookingId/board`, requireBoat(...EVERYONE), needs('board'), answer(async (req, res) => {
@@ -626,6 +639,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         return res.status(409).json({ ok:false, boards: at, error: at.day > today() ? 'This trip is on a later day.' : `Boarding starts at ${at.time}.` });
       }
       await sql`UPDATE speed_passengers SET boarded_at = CASE WHEN ${v.on !== false}::boolean THEN COALESCE(boarded_at, now()) END WHERE booking_id = ${b.id} AND (${ids === null}::boolean OR id = ANY(${ids || []}::text[]))`;
+      if(v.on !== false) notices.boarded(t);
       res.json({ ok:true });
     }));
     // A scanned or typed ticket code.
@@ -751,6 +765,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       // Once a slip is there the seats are kept until somebody has looked at it.
       const kept = await sql`UPDATE speed_bookings SET slip = ${encryptField(photo, b.id)}, slip_refused = false, keep_until = NULL WHERE id = ${b.id} AND status <> 'cancelled' AND paid_at IS NULL AND (keep_until IS NULL OR keep_until > now()) RETURNING id`;
       if(!kept.length) return no(res, 409, b.paid_at ? 'This ticket is already paid.' : 'These seats are no longer kept for you. Book again.');
+      notices.fromCustomer(b.id, 'slip');
       res.json({ ok:true });
     }));
     app.post(`${open}/tickets/:code/cancel`, limit('cancel', 20, 60), answer(async (req, res) => {

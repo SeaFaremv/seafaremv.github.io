@@ -145,6 +145,19 @@ function departing(stored, next){
   const gone = new Set((Array.isArray(stored) ? stored : []).filter(t => t && t.departed).map(t => t.id));
   return (Array.isArray(next) ? next : []).some(t => t && t.departed && !t.finished && !gone.has(t.id));
 }
+// What changed on a cargo boat's trips, to tell people: [{ trip, what, place }].
+function tripNews(stored, next){
+  const list = v => (Array.isArray(v) ? v : []).filter(t => t && t.id), before = list(stored);
+  return list(next).flatMap(trip => {
+    const was = before.find(t => t.id === trip.id);
+    if(!was) return trip.departed || trip.finished ? [] : [{ trip, what: 'new' }];
+    return [
+      trip.departed && !was.departed && !was.finished && { trip, what: 'departed' },
+      trip.departed && trip.arrivedIsland && trip.arrivedIsland !== was.arrivedIsland && { trip, what: 'arrived', place: String(trip.arrivedIsland) },
+      trip.finished && !was.finished && { trip, what: 'finished' },
+    ].filter(Boolean);
+  });
+}
 function tripStatus(trips){
   const open = (Array.isArray(trips) ? trips : []).filter(t => t && !t.finished);
   const trip = open.find(t => t.active) || open[0];
@@ -155,7 +168,7 @@ function tripStatus(trips){
 }
 
 module.exports = {
-  text, number, day, daysBetween, PAPER_WARN_DAYS,
+  tripNews, text, number, day, daysBetween, PAPER_WARN_DAYS,
   KINDS, maldivesDay, cleanEntry, cleanDetails, checkHours, checkFuel, nextService, afterService, afterNewMeter,
   needsAttention, stoppedBy, departing, tripStatus,
 };

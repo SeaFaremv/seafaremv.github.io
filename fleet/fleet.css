@@ -158,8 +158,8 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .sf-switch[aria-checked=true] > i{ background:var(--fill); }
 .sf-switch[aria-checked=true] > i::after{ inset-inline-start:21px; }
 .sf-switch:disabled{ opacity:.5; }
-.btn.btn-whatsapp{ background:#0B7A3B;border-color:#0B7A3B;color:#fff; }
-.btn.btn-viber{ background:#6650D8;border-color:#6650D8;color:#fff; }
+.btn.btn-app{ display:inline-flex;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--line);color:var(--ink); }
+.app-icon{ width:22px;height:22px;flex:none;vertical-align:-5px;margin-inline-end:8px; }
 .pay-total{ text-align:center; }
 .pay-total span{ display:block;color:var(--ink-soft);font-size:calc(14px * var(--en-scale)); }
 .pay-total b{ display:block;font-size:calc(26px * var(--en-scale));font-weight:500;margin:4px 0;overflow-wrap:anywhere; }
@@ -212,3 +212,23 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .num-list{ margin:-6px 0 14px; }
 .num-list .fl-line{ min-height:48px; }
 .num-list .fl-line b span{ font-weight:400;color:var(--ink-soft); }
+
+/* Notifications: the bell, its list and the banner while the app is open. */
+#header-bell{ position:relative;width:44px;height:44px;display:flex;align-items:center;justify-content:center;border:0;border-radius:50%;background:none;color:var(--ink);cursor:pointer;padding:0; }
+#header-bell[hidden]{ display:none; }
+#header-bell svg{ width:22px;height:22px; }
+#header-bell .badge{ position:absolute;top:3px;inset-inline-end:1px;min-width:18px;height:18px;padding:0 5px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:11px;line-height:1; }
+#notices-phone{ margin-bottom:14px; }
+.notice-tip{ margin:0; }
+.fl-line.notice{ align-items:flex-start; }
+.fl-line.notice b{ font-weight:400;overflow-wrap:anywhere; }
+.fl-line.notice.new b{ font-weight:600; }
+.fl-line.notice.new{ background:var(--brand-soft); }
+.fl-line.notice .chev{ align-self:center; }
+#notice-banners{ position:fixed;top:calc(10px + env(safe-area-inset-top));left:12px;right:12px;z-index:3000;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none; }
+.notice-banner{ pointer-events:auto;width:100%;max-width:440px;display:flex;gap:12px;align-items:flex-start;text-align:start;padding:13px 15px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);font:inherit;box-shadow:0 8px 28px rgba(0,0,0,.22);cursor:pointer;animation:notice-in .25s ease-out; }
+.notice-banner svg{ flex:none;width:22px;height:22px;color:var(--brand); }
+.notice-banner b{ display:block;font-weight:500; }
+.notice-banner small{ display:block;color:var(--ink-soft);font-size:calc(13px * var(--en-scale));margin-top:2px; }
+@keyframes notice-in{ from{ transform:translateY(-14px);opacity:0; } }
+@media (prefers-reduced-motion:reduce){ .notice-banner{ animation:none; } }

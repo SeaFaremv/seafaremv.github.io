@@ -25,11 +25,14 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   const smsFile = path.join(require('os').tmpdir(), `seafare-sms-${process.pid}.txt`);
   fs.writeFileSync(smsFile, '');
   const texts = () => fs.readFileSync(smsFile, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x));
-  t.after(() => fs.rmSync(smsFile, { force: true }));
+  const pushFile = smsFile + '.push';
+  fs.writeFileSync(pushFile, '');
+  const pushed = name => fs.readFileSync(pushFile, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x)).filter(x => x.to.endsWith('/' + name));
+  t.after(() => { fs.rmSync(smsFile, { force: true }); fs.rmSync(pushFile, { force: true }); });
   const port = 3900 + Math.floor(Math.random() * 90);
   const base = `http://127.0.0.1:${port}`;
   const env = { ...process.env, DATABASE_URL: url, PORT: port, RENDER_GIT_COMMIT: 'abcdef1234567890', MSGOWL_ACCESS_KEY: 'owl-key', SMS_FILE: smsFile, ADMIN_USERNAME: 'boss', ADMIN_PASSWORD: 'secret1', APP_DATA_ENCRYPTION_KEY: 'test-key',
-    GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', GOOGLE_REDIRECT_URI: 'http://127.0.0.1/cb' };
+    PUSH_FILE: pushFile, GOOGLE_CLIENT_ID: 'x', GOOGLE_CLIENT_SECRET: 'x', GOOGLE_REDIRECT_URI: 'http://127.0.0.1/cb' };
   const start = async () => {
     const child = spawn(process.execPath, ['-r', './test/neon-local.js', 'server.js'], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let err = '';
@@ -1306,6 +1309,137 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const trip = m.trips.find(x => x.id === 'trip-now-xx');
       assert.deepEqual([trip.income, trip.costs, trip.left], [150, 25, 125]);
     });
+  });
+
+  await t.test('everybody is told what concerns them, in the app and on their phone', async () => {
+    const F = await crew(await signUp({ ownerType: 'speedboat' })), base = `/api/speed/${F.boatId}`, staff = `/api/staff/${F.boatId}/people`, day = n => new Date(Date.now() + 5 * 3600000 + n * 86400000).toISOString().slice(0, 10);
+    const ok = async (...x) => { const r = await call(...x); assert.equal(r.status, 200, `${x[1]} ${r.error}`); return r; }, own = (method, p, body) => ok(method, base + p, { token: F.token, body });
+    const settle = () => new Promise(r => setTimeout(r, 250));
+    const list = async token => { await settle(); return (await get('/api/notices', token)).list.map(x => x.title); };
+    const phoneOf = (name, more = {}) => ({ subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/' + name, keys: { p256dh: 'BPublicKeyOfThisPhone', auth: 'secretOfPhone' }, ...more } });
+    const connect = (name, token) => post('/api/push/device', phoneOf(name), token);
+    // The key is made once and stays; the private half never leaves.
+    const { key } = await get('/api/push/key');
+    assert.match(key, /^[\w-]{87}$/);
+    const [kept] = await q('SELECT * FROM push_keys');
+    assert.equal(kept.public_key, key); assert.match(kept.private_key, /^enc:/);
+    // Only for people signed in, and only to real push services.
+    assert.deepEqual([(await get('/api/notices')).status, (await connect('x')).status, (await get('/api/notices', admin)).none], [401, 401, true]);
+    for(const endpoint of ['http://fcm.googleapis.com/x', 'https://127.0.0.1/x', 'https://evil.example/fcm.googleapis.com', 'https://fcm.googleapis.com:8443/x', 'https://notfcm.googleapis.com.evil.example/', 7]) assert.equal((await post('/api/push/device', phoneOf('', { endpoint }), F.token)).status, 400, endpoint);
+    assert.equal((await post('/api/push/device', phoneOf('nokeys', { keys: {} }), F.token)).status, 400);
+    // The people: a captain with a number, office staff, a manager, the crew.
+    await ok('POST', staff, { token: F.token, body: { id: 'tell-captain', name: 'Cap', mobile: '7604411', job: 'captain', boatId: F.boatId } });
+    await post('/api/staff-signin/start', { mobile: '7604411' });
+    const capIn = async () => (await post('/api/staff-signin/pin', { mobile: '7604411', pin: '482915' })).token;
+    let cap = (await post('/api/staff-signin/code', { mobile: '7604411', code: texts().pop().code, pin: '482915' })).token;
+    assert.deepEqual(await list(cap), [`You are assigned to ${(await q('SELECT name FROM boats WHERE id = $1', [F.boatId]))[0].name}`]);
+    const bee = (await post('/api/staff-login/' + F.boatId, { pin: '2222' })).token, all = (await get(`/api/staff/${F.boatId}`, F.token)).people, office = all.find(x => x.name === 'Bee');
+    await ok('PUT', `${staff}/${office.id}`, { token: F.token, body: { name: 'Bee', job: 'office', boatId: F.boatId } });
+    for(const [name, token] of [['owner', F.token], ['manager', F.manager], ['office', bee], ['cap', cap], ['crew', F.staff], ['owner-gone', F.token]]) assert.equal((await connect(name, token)).status, 200);
+    // A trip today, added by the owner: the crew hears about it.
+    await own('PUT', '/seats', { port: { rows: 2, cols: 2 }, star: { rows: 2, cols: 2 }, off: [], passengers: 8 });
+    await own('PUT', '/routes/tell-route', { stops: ['Male', 'Maafushi', 'Gulhi'], fares: { '0-1': { local: 100, usd: 20 }, '1-2': { local: 50, usd: 8 }, '0-2': { local: 130, usd: 25 } }, childPct: 50 });
+    await setSettings(F, x => { x.bankAccountName = 'K'; x.bankAccountNumber = '7730000111'; });
+    const tripIs = (id, d, leaves) => own('POST', '/trips', { id, boatId: F.boatId, routeId: 'tell-route', day: d, leaves });
+    await tripIs('tell-trip-1', day(0), '23:59');
+    assert.deepEqual([(await list(cap))[0], (await list(F.staff))[0], (await list(F.token)).length], ['New trip: Male to Gulhi', 'New trip: Male to Gulhi', 0]);
+    // The customer: seats booked, slip refused, ticket issued.
+    let n = 0;
+    const booking = (seats, more = {}) => ({ id: `tell-book-${++n}`, from: 0, to: 2, name: 'Sana', mobile: '7604422', people: seats.map(x => ({ name: 'P' + x, seat: String(x) })), ...more });
+    const one = booking([1, 2]), { code } = await own('POST', '/trips/tell-trip-1/bookings', one);
+    await own('POST', '/trips/tell-trip-1/bookings', one); // sent again: told once
+    await post('/api/customer/start', { mobile: '7604422' });
+    const sana = (await post('/api/customer/code', { mobile: '7604422', code: texts().pop().code, pin: '482916', name: 'Sana' })).token;
+    assert.equal((await connect('sana', sana)).status, 200);
+    assert.deepEqual(await list(sana), ['Seats booked for you']);
+    const slip = () => ok('POST', `/api/public/speed/tickets/${code}/slip`, { token: sana, body: { photo: 'data:image/png;base64,AAAA' } });
+    await slip();
+    for(const token of [F.token, F.manager, bee]) assert.equal((await list(token))[0], 'Payment slip to check');
+    assert.equal((await list(F.staff))[0], 'New trip: Male to Gulhi'); // not the crew
+    await own('POST', `/bookings/${one.id}/refuse`); await settle(); await slip();
+    await own('POST', `/bookings/${one.id}/pay`, { method: 'transfer' }); await own('POST', `/bookings/${one.id}/pay`, { method: 'transfer' });
+    assert.deepEqual(await list(sana), ['Ticket issued', 'Payment slip not accepted', 'Seats booked for you']);
+    const last = pushed('sana').pop();
+    assert.deepEqual([last.title, last.url, /2 seats/.test(last.body)], ['Ticket issued', `/customer/#t/${code}`, true]);
+    assert.equal(pushed('sana').length, 2); // the phone was connected after the first
+    // Read, and what comes later is new.
+    let mine = await get('/api/notices', sana);
+    assert.equal(mine.unseen, 3);
+    await ok('POST', '/api/notices/seen', { token: sana, body: { id: mine.list[1].id } });
+    mine = await get('/api/notices', sana); assert.deepEqual([mine.unseen, mine.list.map(x => x.isNew)], [1, [true, false, false]]);
+    await ok('POST', '/api/notices/seen', { token: sana, body: { id: 9e9 } });
+    assert.equal((await get('/api/notices', sana)).unseen, 0);
+    // Boarding is completed with the last passenger, once.
+    const two = booking([3], { mobile: '7604433', method: 'cash' }); await own('POST', '/trips/tell-trip-1/bookings', two);
+    await q("UPDATE speed_trips SET leaves = $1 WHERE id = 'tell-trip-1'", [new Date(Date.now() + 5 * 3600000).toISOString().slice(11, 16)]);
+    const board = (id, on = true) => own('POST', `/bookings/${id}/board`, { on }), leads = [F.token, F.manager, bee], name = (await q('SELECT name FROM boats WHERE id = $1', [F.boatId]))[0].name;
+    await board(one.id);
+    assert.equal((await list(F.token)).some(x => /boarding completed/.test(x)), false);
+    await board(two.id); await settle(); await board(two.id, false); await board(two.id);
+    for(const token of leads) assert.equal((await list(token)).filter(x => x === `${name}: boarding completed`).length, 1);
+    assert.match(pushed('owner').pop().body, /^All 3 passengers are on board at Male\./);
+    // Departed and arrived.
+    for(const step of [0, 1]) { await own('POST', '/trips/tell-trip-1/next', { step }); await settle(); }
+    for(const token of leads) assert.deepEqual((await list(token)).slice(0, 2), [`${name} arrived at Maafushi`, `${name} departed from Male`]);
+    for(const who of ['owner', 'manager', 'office']) assert.match(pushed(who).find(x => /departed/.test(x.title)).body, /3 of 3 passengers on board\.$/, who);
+    assert.equal(pushed('crew').some(x => /departed|boarding/.test(x.title)), false);
+    assert.equal((await q("SELECT count(*)::int n FROM push_devices WHERE endpoint LIKE '%owner-gone'"))[0].n, 0); // a phone that is gone is dropped
+    // For one trip only.
+    await tripIs('tell-trip-2', day(3), '10:00');
+    const late = booking([1], { method: 'cash' }); await own('POST', '/trips/tell-trip-2/bookings', late);
+    await own('PUT', '/trips/tell-trip-2/crew', { out: 'tell-captain' });
+    assert.equal((await list(cap))[0], 'You are off a trip');
+    await own('PUT', '/trips/tell-trip-2/crew', { in: 'tell-captain' });
+    assert.equal((await list(cap))[0], 'You are assigned to a trip');
+    // Another time, then cancelled: customers, crew, and those who did not do it.
+    const before = (await list(F.token)).length;
+    await own('PUT', '/trips/tell-trip-2/time', { leaves: '11:30' }); await settle();
+    await own('PUT', '/trips/tell-trip-2/time', { leaves: '11:30' }); await settle(); // no change: nothing to tell
+    assert.deepEqual([(await list(sana)).slice(0, 2), (await list(cap))[0], (await list(F.manager))[0]], [['Your trip leaves at another time', 'Ticket issued'], `${name}: trip now leaves at 11:30`, `${name}: trip now leaves at 11:30`]);
+    await own('POST', '/trips/tell-trip-2/cancel');
+    assert.deepEqual([(await list(sana))[0], (await list(cap))[0], (await list(F.token)).length], ['Your trip is cancelled', `${name}: trip cancelled`, before]);
+    assert.match(pushed('sana').pop().body, /gives your money back/);
+    // Moved to another boat: signed out there, and the phone still says so.
+    const other = (await post('/api/boat-requests', { requestedBoatName: 'Second ' + F.boatId, kind: 'speedboat' }, F.token)).boatId;
+    const move = (from, boatId) => ok('PUT', `${staff}/tell-captain/boat`, { token: F.token, body: { from, boatId } });
+    await move(F.boatId, other); await settle();
+    assert.equal((await get('/api/notices', cap)).status, 401);
+    assert.equal(pushed('cap').pop().title, 'You are assigned to Second ' + F.boatId);
+    cap = await capIn(); assert.equal((await list(cap))[0], 'You are assigned to Second ' + F.boatId);
+    await ok('PUT', `/api/staff/${other}/people/tell-captain/boat`, { token: F.token, body: { from: other, boatId: null } }); await settle();
+    assert.equal(pushed('cap').pop().title, 'You are off Second ' + F.boatId);
+    await ok('PUT', `/api/staff/${F.boatId}/people/tell-captain/boat`, { token: F.token, body: { from: null, boatId: F.boatId } });
+    // Leave: asked by them, decided by the owner. Office staff don\u2019t see it.
+    cap = await capIn();
+    await ok('POST', `/api/staff/${F.boatId}/leave`, { token: cap, body: { id: 'tell-leave-1', kind: 'annual', from: day(20), to: day(22) } });
+    assert.deepEqual([(await list(F.token))[0], (await list(F.manager))[0]], ['Cap asks for leave', 'Cap asks for leave']);
+    assert.equal((await list(bee)).includes('Cap asks for leave'), false);
+    await ok('POST', `/api/staff/${F.boatId}/leave/tell-leave-1/decide`, { token: F.manager, body: { approve: true } });
+    assert.equal((await list(cap))[0], 'Your leave is approved');
+    // Another person on the same phone: the one before gets nothing more there.
+    await connect('cap', F.token);
+    assert.equal((await q("SELECT string_agg(who, ',') w FROM push_devices WHERE endpoint LIKE '%/cap'"))[0].w, `owner:${F.organizationId}`);
+    // Signed out, switched off, or a new PIN: no more messages.
+    const phones = async who => (await q('SELECT count(*)::int n FROM push_devices WHERE who = $1', [who]))[0].n;
+    await post('/api/logout', {}, sana); assert.equal(await phones('customer:7604422'), 0);
+    await connect('cap', cap); await post(`${staff}/tell-captain/pin`, {}, F.token); assert.equal(await phones('person:tell-captain'), 0);
+    await post('/api/push/off', phoneOf('manager').subscription); assert.equal(pushed('manager').length > 0 && (await q("SELECT count(*)::int n FROM push_devices WHERE endpoint LIKE '%/manager'"))[0].n, 0);
+    // Booked without signing in: that ticket is followed.
+    await tripIs('tell-trip-3', day(4), '10:00'); await q("UPDATE organizations SET sells = 'yes' WHERE id = $1", [F.organizationId]);
+    const open = booking([2], { mobile: '7604444' }), bought = await post('/api/public/speed/trips/tell-trip-3/bookings', open); assert.equal(bought.status, 200, bought.error);
+    assert.equal((await list(F.token))[0], 'New booking');
+    assert.equal((await post(`/api/public/speed/tickets/${bought.code}/push`, phoneOf('visitor'))).status, 200);
+    assert.equal((await post(`/api/public/speed/tickets/${code}/push`, phoneOf('visitor'))).status, 404); // the boat booked that one
+    await own('POST', `/bookings/${open.id}/pay`, { method: 'cash' }); await settle();
+    assert.deepEqual(pushed('visitor').map(x => x.title), ['Ticket issued']);
+  });
+  await t.test('a cargo boat that departs, arrives and finishes', async () => {
+    const F = await crew(await signUp()), save = async value => { const now = await get(F.data + 'trips', F.token); assert.equal((await put(F.data + 'trips', value, F.token, now.version)).status, 200); await new Promise(r => setTimeout(r, 250)); };
+    const titles = async token => (await get('/api/notices', token)).list.map(x => x.title), [{ name }] = await q('SELECT name FROM boats WHERE id = $1', [F.boatId]);
+    await save([trip()]); await save([trip({ departed: true })]); await save([trip({ departed: true })]);
+    await save([trip({ departed: true, arrivedIsland: 'Hulhumale' })]); await save([trip({ departed: true, arrivedIsland: 'Hulhumale', finished: true })]);
+    for(const token of [F.token, F.manager]) assert.deepEqual((await titles(token)).filter(x => !/New trip/.test(x)), [`${name} finished its trip`, `${name} arrived at Hulhumale`, `${name} departed from Male`]);
+    assert.deepEqual(await titles(F.staff), [`New trip on ${name}`]);
   });
 
   await t.test('admin addresses need the admin session', async () => {

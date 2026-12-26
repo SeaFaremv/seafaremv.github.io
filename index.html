@@ -1794,6 +1794,7 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
       </div>
     </div>
     <div style="display:flex;align-items:center;gap:2px;flex-shrink:0;">
+      <button type="button" id="header-bell" hidden></button>
       <button type="button" id="header-search-btn" title="Search" style="display:none;background:none;border:none;width:38px;height:38px;border-radius:50%;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;-webkit-appearance:none;appearance:none;-webkit-tap-highlight-color:transparent;outline:none;padding:0;">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -1830,17 +1831,18 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=24">
-<link rel="stylesheet" href="/fleet/glass.css?v=24">
-<script src="/fleet/fleet.js?v=24"></script>
-<script src="/fleet/area.js?v=24"></script>
-<script src="/fleet/staff.js?v=24"></script>
-<script src="/fleet/crew.js?v=24"></script>
-<script src="/fleet/signin.js?v=24"></script>
-<script src="/fleet/number.js?v=24"></script>
-<script src="/fleet/booking.js?v=24"></script>
-<script src="/fleet/money.js?v=24"></script>
-<script src="/fleet/public.js?v=24"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=25">
+<link rel="stylesheet" href="/fleet/glass.css?v=25">
+<script src="/fleet/fleet.js?v=25"></script>
+<script src="/fleet/area.js?v=25"></script>
+<script src="/fleet/staff.js?v=25"></script>
+<script src="/fleet/crew.js?v=25"></script>
+<script src="/fleet/signin.js?v=25"></script>
+<script src="/fleet/number.js?v=25"></script>
+<script src="/fleet/booking.js?v=25"></script>
+<script src="/fleet/money.js?v=25"></script>
+<script src="/fleet/public.js?v=25"></script>
+<script src="/fleet/notices.js?v=25"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -3737,6 +3739,7 @@ function openACargoBoat(){
 }
 // Under the app name: whose boat this is and who is signed in.
 function updateHeaderLine(){
+  window.drawBell?.();
   const el = document.getElementById('clock');
   if(!el) return;
   const signedIn = state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role);
@@ -7265,8 +7268,8 @@ async function openStaffSharePanel(name, pin, staffUrl, username){
       <h3>Share PIN with ${escapeHtml(name)}</h3>
       <p class="sub" style="margin-bottom:14px;">${t("Choose how to send the sign-in PIN and staff link.")}</p>
       <div style="display:flex;flex-direction:column;gap:10px;">
-        <button class="btn btn-primary" id="share-whatsapp-btn" style="background:#25D366;border-color:#25D366;">${t("Share via WhatsApp")}</button>
-        <button class="btn btn-primary" id="share-viber-btn" style="background:#7360F2;border-color:#7360F2;">${t("Share via Viber")}</button>
+        <button class="btn btn-app" id="share-whatsapp-btn">${appIcon('whatsapp')}${t("Share via WhatsApp")}</button>
+        <button class="btn btn-app" id="share-viber-btn">${appIcon('viber')}${t("Share via Viber")}</button>
         <button class="btn btn-ghost" id="share-close-btn" style="border-color:var(--line);color:var(--ink);">${t("Cancel")}</button>
       </div>
     </div>
@@ -7613,14 +7616,14 @@ function renderTripSettings(){
     `;
 
   const viberField = (edit.tripViber || !viberSet) ? `
-      <label>${t("Viber group link")}</label>
+      <label>${appIcon('viber')}${t("Viber group link")}</label>
       <input type="text" id="trip-viber-input" placeholder="${t("e.g. https://invite.viber.com/...")}" value="${escapeHtml(tripD.viberLink||'')}">
       <div style="display:flex;gap:8px;">
         <button class="btn btn-primary" id="save-trip-viber-btn" style="flex:1;">Save Viber Link</button>
         ${viberSet ? `<button class="btn btn-ghost" id="cancel-trip-viber-btn">${t("Cancel")}</button>` : ''}
       </div>
     ` : `
-      <label>${t("Viber group link")}</label>
+      <label>${appIcon('viber')}${t("Viber group link")}</label>
       <div class="view-field">
         <span class="vf-value" style="word-break:break-all;">${escapeHtml(tripD.viberLink) || '\u2014'}</span>
         <button class="vf-edit" id="edit-trip-viber-btn">${t("Edit")}</button>
@@ -8207,10 +8210,13 @@ const UI_ICONS = {
   qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v1M14 20h1M20 20h1"/>',
   photo:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8.500 7l1.500-3h4l1.500 3"/><circle cx="12" cy="13.500" r="3.500"/>',
   check:'<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  bell:'<path d="M6 16.500V11a6 6 0 0112 0v5.500l1.500 2h-15z"/><path d="M10 21a2.200 2.200 0 004 0"/>',
 };
 function uiIcon(name, cls){
   return `<svg ${cls ? `class="${cls}"` : ''} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${UI_ICONS[name]}</svg>`;
 }
+// The sign of WhatsApp or Viber, beside its name.
+function appIcon(name){ return `<img class="app-icon" src="/fleet/${name}.png" alt="" width="22" height="22">`; }
 // Fills {placeholders} in a translated sentence.
 function tf(s, vars){
   return Object.keys(vars).reduce((out,k) => out.split('{'+k+'}').join(vars[k]), t(s));
@@ -8813,7 +8819,7 @@ function renderMore(){
 function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
 function wireMoreRows(root, before){
   const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
-  const acts = { tickets:openTicketShop, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
   wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x)) openBoatSetting(x); else navigateToSettingsSubtab(x); });
   wire('set', x => openBookingSetting(x));
   wire('act', x => acts[x]());
@@ -8843,6 +8849,7 @@ function settingsParts(){
     ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
     ['payment', 'Payment', 'card', [owner && moreRow('money','Payment Details','data-sub="owner"')]],
     ['app', 'App', 'phone', [
+      moreRow('bell','Notifications','data-act="notices"'),
       moreRow('text','Text size and dark mode','data-act="prefs"'),
       owner && !isProAccount() && moreRow('star','Upgrade to Pro','data-act="pro"'),
     ]],
@@ -8904,7 +8911,7 @@ function renderAccountDetails(){
   const body = document.getElementById('settings-body');
   const draw = () => {
     const org = state.orgData || {};
-    const row = (label, html) => `<div class="sf-row" style="cursor:default;"><span class="grow">${t(label)}</span><span class="end" style="min-width:0;overflow-wrap:anywhere;">${html || '\u2014'}</span></div>`;
+    const row = (label, html, sign = '') => `<div class="sf-row" style="cursor:default;"><span class="grow">${sign}${t(label)}</span><span class="end" style="min-width:0;overflow-wrap:anywhere;">${html || '\u2014'}</span></div>`;
     body.innerHTML = `
       ${state.orgSignupTotpSecret ? `<div class="note" style="margin-bottom:14px;"><b>Save this authenticator secret now \u2014 it won't be shown again:</b><br><span class="mono" style="word-break:break-all;">${escapeHtml(state.orgSignupTotpSecret)}</span></div>` : ''}
       <form id="company-form" novalidate><label for="company-name">${t('Company name')}</label><input type="text" id="company-name" maxlength="80" autocomplete="off" value="${escapeHtml(org.companyName || '')}">
@@ -8918,7 +8925,7 @@ function renderAccountDetails(){
         ${row('Gmail', escapeHtml(org.gmail))}
         ${row('Bank', escapeHtml([org.bankAccountName, org.bankAccountNumber].filter(Boolean).join(' \u00b7 ')))}
         ${row('Tracking link', renderTruncatableLink('acct-tracking-link', org.trackingLink))}
-        ${row('Viber', renderTruncatableLink('acct-viber-link', org.viberLink))}
+        ${row('Viber', renderTruncatableLink('acct-viber-link', org.viberLink), appIcon('viber'))}
         ${isOrgPro() && org.proExpiresAt ? row('Pro until', escapeHtml(fmtDMY(String(org.proExpiresAt).slice(0, 10)))) : ''}
       </div>`;
     wireTruncatableLinks(['acct-tracking-link', 'acct-viber-link']);
@@ -9644,22 +9651,8 @@ function showAdminNotificationBanner(n){
 /* ---------------- Web Push (real notifications on a closed/backgrounded
    device) ----------------
    This is the piece that can reach a device even when this tab isn't
-   open at all -- unlike the polling above, which only works while the
-   tab is alive. Needs three things on the backend before it does
-   anything (see BACKEND-CHANGES-NEEDED.md for the exact contract):
-     1. A VAPID keypair -- the public half goes in ADMIN_PUSH_VAPID_PUBLIC_KEY
-        below, the private half stays server-side only.
-     2. POST /api/admin/push-subscribe to store a subscription.
-     3. The backend actually calling web-push's sendNotification() to
-        every stored subscription at the same moment it creates a new
-        admin notification (boat request, org signup, pro request, etc).
-   Until all three exist, subscribeAdminToPush() below will register the
-   service worker and ask for permission, but the subscription it POSTs
-   has nowhere real to go yet -- that call is written against the
-   endpoint contract in the spec doc, ready to work the moment the
-   backend implements it. */
-const ADMIN_PUSH_VAPID_PUBLIC_KEY = 'BOWeAWH_VWxCKgUB1gZDDWgTw27KWZqxGxndX45xxXPMio_9PIuFbdbY-_U2pZGveNblcWZWuZsyLWgj_axoqL0';
-
+   open at all, unlike the polling above. The server makes and keeps the
+   keys (notify-api.js). */
 function urlBase64ToUint8Array(base64String){
   const padding = '='.repeat((4 - base64String.length % 4) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -9674,22 +9667,9 @@ async function subscribeAdminToPush(){
     alert(t('Push notifications aren\u2019t supported in this browser.'));
     return false;
   }
-  if(ADMIN_PUSH_VAPID_PUBLIC_KEY === 'REPLACE_WITH_YOUR_VAPID_PUBLIC_KEY'){
-    console.warn('Web Push not configured yet -- see BACKEND-CHANGES-NEEDED.md');
-    alert(t('Push notifications aren\u2019t set up on the server yet.'));
-    return false;
-  }
   try{
-    const reg = await navigator.serviceWorker.register('/sw.js');
-    const permission = await Notification.requestPermission();
-    if(permission !== 'granted') return false;
-    let sub = await reg.pushManager.getSubscription();
-    if(!sub){
-      sub = await reg.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(ADMIN_PUSH_VAPID_PUBLIC_KEY)
-      });
-    }
+    if(await Notification.requestPermission() !== 'granted') return false;
+    const sub = await pushSubscription(); // fleet/notices.js
     await adminFetch('/api/admin/push-subscribe', { method: 'POST', body: { subscription: sub.toJSON() } });
     return true;
   }catch(e){
@@ -10918,7 +10898,7 @@ function openSignupExtrasPopup(){
 
       <label>${t("Tracking link (optional)")}</label>
       <input type="text" id="su-tracking" placeholder="${t("e.g. https://m.followme.mv/public/...")}" autocomplete="off" value="${escapeHtml(x.trackingLink)}">
-      <label>${t("Viber group link (optional)")}</label>
+      <label>${appIcon('viber')}${t("Viber group link (optional)")}</label>
       <input type="text" id="su-viber" placeholder="${t("e.g. https://invite.viber.com/...")}" autocomplete="off" value="${escapeHtml(x.viberLink)}">
       <label>${t("Other social media links (one per line, optional)")}</label>
       <textarea id="su-social" rows="2" placeholder="${t("e.g. https://instagram.com/yourboat")}">${escapeHtml(x.socialLinks)}</textarea>
@@ -11822,7 +11802,7 @@ function renderOrgDashboard(){
           <div class="tag-meta">Gmail: ${escapeHtml(org.gmail||'\u2014')}</div>
           <div class="tag-meta">Bank: ${escapeHtml(org.bankAccountName||'\u2014')} ${org.bankAccountNumber ? '\u00b7 '+escapeHtml(org.bankAccountNumber) : ''}</div>
           <div class="tag-meta">Tracking link: ${renderTruncatableLink('acct-tracking-link', org.trackingLink)}</div>
-          <div class="tag-meta">Viber: ${renderTruncatableLink('acct-viber-link', org.viberLink)}</div>
+          <div class="tag-meta">${appIcon('viber')}Viber: ${renderTruncatableLink('acct-viber-link', org.viberLink)}</div>
           ${isOrgPro() ? `<div class="tag-meta">Pro until: ${escapeHtml(fmtDMY((org.proExpiresAt||'').slice(0,10)))}</div>` : ''}
         </div>
 
@@ -12921,6 +12901,6 @@ applyStaticTranslations();
 
 init();
 </script>
-<script src="/fleet/motion.js?v=24"></script>
+<script src="/fleet/motion.js?v=25"></script>
 </body>
 </html>
