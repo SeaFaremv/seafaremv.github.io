@@ -91,18 +91,20 @@ module.exports = function createAuth(sql){
 
   // For addresses about one boat. The boat is named in the path, the body or
   // the query; whichever it was ends up in req.boatId.
-  const requireBoat = (...roles) => guard(async (req, res, next) => {
+  // `guest` lets in staff of another boat who are on a trip of this one.
+  const boatGuard = (roles, guest) => guard(async (req, res, next) => {
     const boatId = req.params.boatId || req.params.id || (req.body && req.body.boatId) || req.query.boatId;
     if(typeof boatId !== 'string' || !boatId) return res.status(400).json({ ok:false, error:'boatId is required.' });
     const s = await readSession(req, boatId);
     if(!s) return signedOut(res);
-    const theirs = s.role === 'owner' ? (!!s.organizationId && s.target.boat_org === s.organizationId) : (!!s.boatId && s.boatId === boatId);
+    const theirs = s.role === 'owner' ? (!!s.organizationId && s.target.boat_org === s.organizationId) : (!!s.boatId && s.boatId === boatId) || (!!guest && s.role === 'staff' && await guest(s, boatId));
     if(!theirs || !roles.includes(s.role)) return res.status(403).json({ ok:false, error:'You don\u2019t have access to this.' });
     if(s.target.org_status === 'suspended') return suspended(res, 'account', s.target.org_note);
     if(s.target.boat_status === 'suspended') return suspended(res, 'boat', s.target.boat_note);
     req.session = s; req.boatId = boatId;
     next();
   });
+  const requireBoat = (...roles) => boatGuard(roles), requireBoatOrGuest = (guest, ...roles) => boatGuard(roles, guest);
   const requireOwner = guard(async (req, res, next) => {
     const s = await readSession(req);
     if(!s || s.role !== 'owner') return signedOut(res);
@@ -184,7 +186,7 @@ module.exports = function createAuth(sql){
   };
 
   return {
-    ensureSchema, createSession, requireBoat, requireOwner, requireAdmin, endSession, endOwnerSessions,
+    ensureSchema, createSession, requireBoat, requireBoatOrGuest, requireOwner, requireAdmin, endSession, endOwnerSessions,
     endPeopleSessions, endSharedStaffSessions, endOtherAdminSessions, customerOf, sessionOf: readSession, endCustomerSessions, startAttempt, limit,
   };
 };

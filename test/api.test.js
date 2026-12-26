@@ -111,12 +111,12 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ...['settings', 'rates', 'trips', 'shipments'].map(k => ['GET', `/api/data/${id}/${k}`, undefined, [O, M, S]]),
     ['PUT', `/api/data/${id}/shipments`, { value: [] }, [O, M, S]],
     ['PUT', `/api/data/${id}/rates`, { value: [] }, [O, M, S]],
-    ['PUT', `/api/data/${id}/trips`, { value: [] }, [O, M]],
+    ['PUT', `/api/data/${id}/trips`, { value: [] }, [O, M, S]], // for staff: what they may change is under 'weekly trips'
     ['GET', `/api/google/status?boatId=${id}`, undefined, [O]],
     ['GET', `/api/google/auth-url?boatId=${id}`, undefined, [O]],
     ['POST', '/api/google/disconnect', { boatId: id }, [O]],
     ['POST', '/api/google/sheets/create', { boatId: id }, [O, M]],
-    ['POST', '/api/google/sheets/finalize', { boatId: id, sheetId: 'x' }, [O, M]],
+    ['POST', '/api/google/sheets/finalize', { boatId: id, sheetId: 'x' }, [O, M, S]],
     ['POST', '/api/google/sheets/sync-row', { boatId: id, sheetId: 'x', shipment: { id: 'x' } }, [O, M, S]],
     ['GET', `/api/fleet/${id}`, undefined, [O, M, S]],
     ['POST', `/api/fleet/${id}/entries`, { id: 'role-test-1', kind: 'fault', data: { what: 'x' } }, [O, M, S]],
@@ -141,6 +141,9 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['DELETE', `/api/speed/${id}/routes/nothing-here`, undefined, [O]],
     ['DELETE', `/api/speed/${id}/schedules/nothing-here`, undefined, [O, M]],
     ['DELETE', `/api/speed/${id}/parcels/nothing-here`, undefined, [O, M]],
+    ['GET', `/api/cargo/${id}`, undefined, [O, M, S]],
+    ['PUT', `/api/cargo/${id}/plans/role-test-${id.slice(0, 6)}`, { origin: 'Male', destinations: ['Dhigurah'], days: [1], leaves: '08:00', from: '2020-01-01', to: '2020-02-01' }, [O, M]],
+    ['DELETE', `/api/cargo/${id}/plans/nothing-here`, undefined, [O, M]],
     ['GET', `/api/money/${id}/2026-12`, undefined, [O]],
     ['PUT', `/api/money/${id}/costs/role-test-${id.slice(0, 6)}`, { kind: 'food', amount: 1, day: '2020-01-01' }, [O]],
     ['DELETE', `/api/money/${id}/costs/role-test-${id.slice(0, 6)}`, undefined, [O]],
@@ -1462,6 +1465,122 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     await save([trip({ departed: true, arrivedIsland: 'Hulhumale' })]); await save([trip({ departed: true, arrivedIsland: 'Hulhumale', finished: true })]);
     for(const token of [F.token, F.manager]) assert.deepEqual((await titles(token)).filter(x => !/New trip/.test(x)), [`${name} finished its trip`, `${name} arrived at Hulhumale`, `${name} departed from Male`]);
     assert.deepEqual(await titles(F.staff), [`New trip on ${name}`]);
+  });
+
+  await t.test('weekly trips of a cargo boat', async t => {
+    const C = await crew(await signUp()), base = `/api/cargo/${C.boatId}`, today = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10), day = n => new Date(Date.parse(today) + n * 86400000).toISOString().slice(0, 10), dow = n => new Date(day(n)).getUTCDay();
+    const see = async (token = C.token) => { const r = await get(base, token); assert.equal(r.status, 200, r.error); return r; }, docs = async (token = C.token) => (await get(C.data + 'trips', token)).value || [];
+    const send = (method, p, body, token = C.token) => call(method, base + p, { token, body: body || {} });
+    const plan = (id, over = {}, token) => send('PUT', '/plans/' + id, { origin: 'Male', destinations: ['Feridhoo', 'Maalhos (Baa)'], days: [dow(2)], loading: '08:00', leaves: '16:00', location: 'T-Jetty', from: today, ...over }, token);
+    const crewOn = async id => (await see()).trips.find(x => x.id === id).people.filter(p => p.job === 'crew').map(p => p.name).sort();
+    const person = async name => (await get(`/api/staff/${C.boatId}/crew`, C.token)).people.find(p => p.name === name).id;
+    const bee = (await post('/api/staff-login/' + C.boatId, { pin: '2222' })).token;
+    const D = await signUp({ boatName: 'Else' });
+
+    await t.test('a plan makes the trips of the next 30 days, once', async () => {
+      for(const bad of [{ origin: '' }, { destinations: [] }, { destinations: ['Male'] }, { days: [] }, { leaves: '' }, { loading: '17:00' }, { loading: 'x' }, { from: '' }]) assert.equal((await plan('plan-bad-one', bad)).status, 400, JSON.stringify(bad));
+      assert.equal((await plan('plan-out-one')).status, 200);
+      assert.equal((await plan('plan-back-on', { origin: 'Maalhos (Baa)', destinations: ['Male'], days: [dow(3)], loading: '', leaves: '10:00' }, C.manager)).status, 200);
+      const { trips, plans } = await see();
+      assert.equal(plans.length, 2);
+      assert.deepEqual(trips.map(x => x.day), [2, 3, 9, 10, 16, 17, 23, 24, 30].map(day));
+      assert.deepEqual([trips[0].stops, trips[0].loading, trips[0].leaves, trips[0].location, trips[0].cargo], [['Male', 'Feridhoo', 'Maalhos (Baa)'], '08:00', '16:00', 'T-Jetty', 0]);
+      assert.deepEqual(trips.map(x => x.active), trips.map((_, i) => i === 0));
+      assert.equal((await plan('plan-out-one')).status, 200);
+      assert.equal((await docs()).length, 9);
+      assert.match((await plan('plan-same-time', { days: [dow(2), dow(4)] })).error, /already has a trip/);
+      assert.equal((await call('PUT', `/api/cargo/${D.boatId}/plans/plan-out-one`, { token: D.token, body: { origin: 'A', destinations: ['B'], days: [1], leaves: '08:00', from: today } })).status, 403);
+      assert.equal((await get('/api/public/boats/' + C.boatId)).trip.date, day(2));
+      const card = (await get('/api/fleet', C.token)).boats[0];
+      assert.deepEqual([card.status, card.trips.length, card.trips[0].crew.map(p => p.name).sort(), card.trips[0].otherCrew], ['free', 3, ['Ali', 'Bee'], false]);
+    });
+    await t.test('one trip moves or is cancelled, and stays so', async () => {
+      let { trips } = await see();
+      assert.equal((await send('PUT', `/trips/${trips[1].id}/time`, { day: day(-1), leaves: '09:00' })).status, 400);
+      assert.equal((await send('PUT', `/trips/${trips[1].id}/time`, { day: day(4), leaves: '09:00' }, C.manager)).status, 200);
+      assert.equal((await send('POST', `/trips/${trips[0].id}/cancel`)).status, 200);
+      assert.equal((await send('POST', `/trips/${trips[0].id}/cancel`)).status, 200, 'sent twice');
+      assert.equal((await plan('plan-new-one', { days: [dow(1)], loading: '', leaves: '07:00' })).status, 200);
+      const now = (await see()).trips;
+      assert.deepEqual(now.slice(0, 3).map(x => [x.day, x.leaves, x.active]), [[day(1), '07:00', true], [day(4), '09:00', false], [day(8), '07:00', false]]);
+      assert.equal((await send('DELETE', '/plans/plan-new-one')).status, 200);
+      trips = (await see()).trips;
+      assert.deepEqual([trips.length, trips[0].day, trips[0].active], [8, day(4), true]);
+    });
+    await t.test('a trip with cargo is not cancelled, and stays when the plan goes', async () => {
+      const [first] = (await see()).trips, sent = await post(`/api/public/boats/${C.boatId}/shipments`, cargo({ island: 'Male' }));
+      assert.equal(sent.status, 201);
+      assert.equal((await see()).trips[0].cargo, 1);
+      assert.match((await send('POST', `/trips/${first.id}/cancel`)).error, /has cargo/);
+      assert.equal((await send('DELETE', '/plans/plan-back-on')).status, 200);
+      const { trips } = await see();
+      assert.deepEqual([trips[0].id, trips[0].active, trips.length], [first.id, true, 5]);
+    });
+    await t.test('crew of one trip, and of the trip back', async () => {
+      await plan('plan-back-on', { origin: 'Maalhos (Baa)', destinations: ['Male'], days: [dow(3)], loading: '', leaves: '10:00' });
+      const trips = (await see()).trips, out = trips.find(x => x.day === day(9)), back = trips.find(x => x.day === day(10)), later = trips.find(x => x.day === day(16)), ali = await person('Ali');
+      const info = await get(`${base}/trips/${out.id}/crew`, C.token);
+      assert.deepEqual([info.on.length, info.back.id], [3, back.id]); // with the manager
+      assert.equal((await send('PUT', `/trips/${out.id}/crew`, { out: ali, back: back.id }, C.manager)).status, 200);
+      for(const [x, names] of [[out, ['Bee']], [back, ['Bee']], [later, ['Ali', 'Bee']]]) assert.deepEqual(await crewOn(x.id), names);
+      const mine = await see(C.staff);
+      assert.ok(!mine.trips.some(x => [out.id, back.id].includes(x.id)) && mine.trips.some(x => x.id === later.id) && !mine.trips[0].people);
+      assert.ok(!(await docs(C.staff)).some(x => x.id === out.id));
+      assert.ok((await docs(bee)).some(x => x.id === out.id));
+      assert.equal((await send('PUT', `/trips/${out.id}/crew`, { in: ali })).status, 200);
+      assert.deepEqual(await crewOn(out.id), ['Ali', 'Bee']);
+      for(const token of [C.staff]) assert.equal((await send('PUT', `/trips/${out.id}/crew`, { out: ali }, token)).status, 403);
+      assert.equal((await send('PUT', `/trips/${back.id}/crew`, { in: ali })).status, 200);
+      const told = (await get('/api/notices', C.staff)).list.map(x => x.title);
+      assert.ok(told.includes('You are off a trip') && told.includes('You are assigned to a trip'), told.join());
+    });
+    await t.test('somebody of another cargo boat works on the one trip they are put on', async () => {
+      const id = 'boat-second-cg';
+      await q("INSERT INTO boats (id, organization_id, name, kind) VALUES ($1, $2, 'Second', 'cargo')", [id, C.organizationId]);
+      const S = { boatId: id, data: `/api/data/${id}/`, token: C.token };
+      await setSettings(S, s => { s.staffUsers = [{ id: 's1', name: 'Zed', pin: '7777' }]; });
+      const zed = (await post('/api/staff-login/' + id, { pin: '7777' })).token, trips = (await see()).trips, on = trips.find(x => x.day === day(16)), zedId = (await get(`/api/staff/${id}/crew`, C.token)).people.find(p => p.name === 'Zed').id;
+      assert.equal((await get(C.data + 'trips', zed)).status, 403);
+      assert.equal((await send('PUT', `/trips/${on.id}/crew`, { in: zedId })).status, 200);
+      assert.deepEqual((await get('/api/cargo/' + id, zed)).mine.map(x => [x.id, x.boatId]), [[on.id, C.boatId]]);
+      assert.deepEqual((await docs(zed)).map(x => x.id), [on.id]);
+      assert.deepEqual((await get(C.data + 'shipments', zed)).value, []);
+      const before = (await get(C.data + 'shipments', C.token)).value;
+      const now = await get(C.data + 'shipments', zed);
+      assert.equal((await put(C.data + 'shipments', [cargo({ id: 'CF-ZED', tripId: on.id })], zed, now.version)).status, 200);
+      const after = (await get(C.data + 'shipments', C.token)).value;
+      assert.deepEqual(after.filter(x => x.id !== 'CF-ZED'), before);
+      assert.equal(after.length, before.length + 1);
+      for(const p of [C.data + 'settings']) assert.equal((await put(p, {}, zed)).status, 403);
+      for(const p of [`/api/fleet/${C.boatId}`, base, `/api/staff/${C.boatId}/me`]) assert.equal((await get(p, zed)).status, 403, p);
+      assert.equal((await send('PUT', `/trips/${on.id}/crew`, { out: zedId })).status, 200);
+      assert.equal((await get(C.data + 'trips', zed)).status, 403);
+    });
+    await t.test('crew move the trip on, and nothing else; then the next one is up', async () => {
+      const list = await docs(C.staff), save = async (change, token = C.staff) => { const now = await get(C.data + 'trips', token); change(now.value.find(x => x.id === list[0].id), now.value); return (await put(C.data + 'trips', now.value, token, now.version)).status; };
+      const first = list.find(x => x.active);
+      assert.equal(first.id, list[0].id);
+      assert.equal(await save(x => { x.date = day(1); }), 403);
+      assert.equal(await save((x, all) => { all.pop(); }), 403);
+      assert.equal(await save(x => { x.finished = true; }), 403);
+      assert.equal(await save(x => { x.departed = true; }), 200);
+      assert.equal(await save(x => { x.arrivedIsland = 'Nowhere'; }), 403);
+      assert.equal(await save(x => { x.arrivedIsland = 'Male'; x.arrivedAt = new Date().toISOString(); }), 200);
+      assert.equal(await save(x => { x.finished = true; x.finishedAt = new Date().toISOString(); }), 200);
+      const { trips } = await see();
+      assert.deepEqual([trips[0].active, trips[0].day, trips.some(x => x.id === first.id)], [true, day(9), false]);
+      assert.equal((await q("SELECT count(*)::int AS n FROM sailings WHERE boat_id = $1 AND status = 'done'", [C.boatId]))[0].n, 1);
+      const people = (await get(`/api/staff/${C.boatId}/crew`, C.token)).people, ali = people.find(p => p.name === 'Ali');
+      assert.equal((await call('PUT', `/api/staff/${C.boatId}/people/${ali.id}/allow`, { token: C.token, body: { sail: false } })).status, 200);
+      assert.equal((await put(C.data + 'trips', await docs(C.staff), C.staff)).status, 403);
+    });
+    await t.test('days that have passed go away unless they have cargo', async () => {
+      const { planTrips } = require('../cargo-rules'), plans = [{ id: 'p', origin: 'A', destinations: ['B'], days: [0, 1, 2, 3, 4, 5, 6], leaves: '08:00', loading: '', location: '', from: '2026-01-01', to: null }];
+      const one = planTrips([], plans, new Set(), '2026-01-01'), two = planTrips(one, plans, new Set([one[1].id]), '2026-01-04');
+      assert.equal(one.length, 31);
+      assert.deepEqual([two.length, two[0].id, two[0].active], [32, one[1].id, true]);
+      assert.deepEqual(planTrips(two, plans, new Set([one[1].id]), '2026-01-04'), two);
+    });
   });
 
   await t.test('admin addresses need the admin session', async () => {

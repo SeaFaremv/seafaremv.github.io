@@ -1832,20 +1832,21 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=29">
-<link rel="stylesheet" href="/fleet/glass.css?v=29">
-<script src="/fleet/fleet.js?v=29"></script>
-<script src="/fleet/area.js?v=29"></script>
-<script src="/fleet/staff.js?v=29"></script>
-<script src="/fleet/crew.js?v=29"></script>
-<script src="/fleet/signin.js?v=29"></script>
-<script src="/fleet/number.js?v=29"></script>
-<script src="/fleet/company.js?v=29"></script>
-<script src="/fleet/booking.js?v=29"></script>
-<script src="/fleet/money.js?v=29"></script>
-<script src="/fleet/places.js?v=29"></script>
-<script src="/fleet/public.js?v=29"></script>
-<script src="/fleet/notices.js?v=29"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=30">
+<link rel="stylesheet" href="/fleet/glass.css?v=30">
+<script src="/fleet/fleet.js?v=30"></script>
+<script src="/fleet/area.js?v=30"></script>
+<script src="/fleet/staff.js?v=30"></script>
+<script src="/fleet/crew.js?v=30"></script>
+<script src="/fleet/signin.js?v=30"></script>
+<script src="/fleet/number.js?v=30"></script>
+<script src="/fleet/company.js?v=30"></script>
+<script src="/fleet/booking.js?v=30"></script>
+<script src="/fleet/money.js?v=30"></script>
+<script src="/fleet/places.js?v=30"></script>
+<script src="/fleet/cargo-plan.js?v=30"></script>
+<script src="/fleet/public.js?v=30"></script>
+<script src="/fleet/notices.js?v=30"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -2061,7 +2062,7 @@ async function createGoogleSheetForTrip(trip){
     if(data.ok && data.sheetId){
       await withFreshTrips(list => {
         const t = list.find(x => x.id === trip.id);
-        if(t){ t.googleSheetId = data.sheetId; t.googleSheetUrl = data.sheetUrl; }
+        if(t && !t.googleSheetId){ t.googleSheetId = data.sheetId; t.googleSheetUrl = data.sheetUrl; }
       });
       if(state.tab === 'dashboard') renderDashboard();
     }
@@ -3398,7 +3399,7 @@ function getRoleTabs(){
   const customer = [{id:'start',hidden:true},{id:'checkin',label:t('Send cargo'),icon:'cargo'},{id:'track',label:t('Find my cargo'),icon:'search'}];
   return {
     owner: lead('Fleet'), manager: lead('Boat'),
-    staff: [...(speed ? [book] : mayDo('cargo') ? cargo : [cargo[0]]), fleetTab('Boat'), tab('work', 'My work', 'staff')],
+    staff: window.visiting?.() ? [...(mayDo('cargo') ? cargo : [cargo[0]]), ...hide('fleet', 'work')] : [...(speed ? [book] : mayDo('cargo') ? cargo : [cargo[0]]), fleetTab('Boat'), tab('work', 'My work', 'staff')],
     sender: customer, receiver: customer,
   };
 }
@@ -3715,7 +3716,7 @@ function renderTabs(){
     const id = b.dataset.tab;
     state.addCustomerOpen = false;
     if(id === 'settings') state.settingsTab = 'menu';
-    window.leaveBoatSettings?.();
+    window.leaveBoatSettings?.(); window.closePlan?.();
     if(id === 'fleet') window.fleetHome?.();
     window.areaOf?.(id)?.show('');
     if(id === 'shipments' && window.isSpeedboat?.()){ openACargoBoat(); return; }
@@ -3895,80 +3896,6 @@ function closeDeliverOtherPopup(){
 // off-island delivery popups, opens right over whatever screen you're on
 // and closes on tap-outside or the X, instead of expanding inline within
 // the trip card.
-// Destination picker for a return trip -- opens when the New Trip origin
-// is a destination-only island (e.g. picking "Feridhoo" as origin, which
-// only exists as a destination on the Male' route, not as its own saved
-// route). Same pop-in popup style as the others. The islands that ARE
-// saved route origins (most commonly the original starting point, e.g.
-// "Male'") are shown in their own section at the bottom, since that's
-// the most likely destination for a trip heading back.
-function openDestinationPickerPopup(selectedOrigin, allKnownIslands, boatRoutes){
-  closeDestinationPickerPopup();
-  lockBodyScroll();
-  const routeOrigins = new Set(boatRoutes.map(r => r.origin));
-  const otherIslands = allKnownIslands.filter(isl => isl !== selectedOrigin && !routeOrigins.has(isl));
-  const originIslands = allKnownIslands.filter(isl => isl !== selectedOrigin && routeOrigins.has(isl));
-  const overlay = document.createElement('div');
-  overlay.id = 'dest-picker-popup-overlay';
-  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
-  const checkboxRow = (isl) => `
-    <label style="display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line);cursor:pointer;">
-      <input type="checkbox" value="${escapeHtml(isl)}" style="width:18px;height:18px;">
-      <span>${escapeHtml(isl)}</span>
-    </label>
-  `;
-  overlay.innerHTML = `
-    <div class="panel" id="dest-picker-popup-panel" style="max-height:88vh;overflow-y:auto;width:100%;max-width:420px;margin:0;animation:invoice-pop-in 0.18s ease-out;">
-      <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px;">
-        <h3 style="margin-bottom:2px;">Destinations from ${escapeHtml(selectedOrigin)}</h3>
-        <button type="button" class="btn btn-ghost" id="dest-picker-close-btn" style="padding:8px 14px;">\u2715</button>
-      </div>
-      <p class="sub" style="margin-bottom:10px;">${t("No saved route starts here — pick which islands this trip stops at.")}</p>
-      ${otherIslands.length ? `
-        <div style="margin-bottom:14px;">${otherIslands.map(checkboxRow).join('')}</div>
-      ` : ''}
-      ${originIslands.length ? `
-        <label style="margin-bottom:4px;">Also available (usual starting points)</label>
-        <div style="margin-bottom:14px;">${originIslands.map(checkboxRow).join('')}</div>
-      ` : ''}
-      <div class="tag-actions">
-        <button class="btn btn-primary" id="dest-picker-confirm-btn">${t("Use Selected Islands")}</button>
-        <button class="btn btn-ghost" id="dest-picker-cancel-btn">${t("Cancel")}</button>
-      </div>
-    </div>
-  `;
-  overlay.addEventListener('click', (e) => { if(e.target === overlay) closeDestinationPickerPopup(); });
-  document.body.appendChild(overlay);
-  document.getElementById('dest-picker-close-btn').addEventListener('click', closeDestinationPickerPopup);
-  document.getElementById('dest-picker-cancel-btn').addEventListener('click', closeDestinationPickerPopup);
-
-  // Fills the destinations box in the order islands were actually checked,
-  // not their fixed position in this list -- tapping Feridhoo then Maalhos
-  // should give "Feridhoo, Maalhos", not the reverse just because Maalhos
-  // happens to be listed first.
-  const selectionOrder = [];
-  overlay.querySelectorAll('input[type=checkbox]').forEach(cb => {
-    cb.addEventListener('change', () => {
-      const idx = selectionOrder.indexOf(cb.value);
-      if(cb.checked){
-        if(idx === -1) selectionOrder.push(cb.value);
-      } else if(idx !== -1){
-        selectionOrder.splice(idx, 1);
-      }
-    });
-  });
-
-  document.getElementById('dest-picker-confirm-btn').addEventListener('click', () => {
-    const destsField = document.getElementById('trip-dests');
-    if(destsField) setTripDests(selectionOrder);
-    closeDestinationPickerPopup();
-  });
-}
-function closeDestinationPickerPopup(){
-  if(document.getElementById('dest-picker-popup-overlay')) unlockBodyScroll();
-  document.getElementById('dest-picker-popup-overlay')?.remove();
-}
-
 // Invoice list popup -- opens from tapping the Unpaid or Paid stat card on
 // the Invoices screen, same pop-in style as the other popups. Tapping an
 // invoice row in the list opens that invoice's own popup (with the real
@@ -6055,6 +5982,9 @@ async function finishTrip(tripId){
   await withFreshTrips(list => {
     const t = list.find(x => x.id === tripId);
     if(t){ t.finished = true; t.finishedAt = new Date().toISOString(); trip = t; }
+    // The next planned trip takes cargo now. The server does the same.
+    const open = list.filter(x => !x.finished);
+    if(isTripLead() && open.some(x => x.plan || x.waits) && !open.some(x => x.active)) soonestTrip(open).active = true;
   });
   // Shipments that stayed 'pending' (checked in, but never actually
   // loaded onto the boat) are dropped entirely at this point -- they
@@ -8176,9 +8106,8 @@ function render(){
     document.getElementById('deliver-other-popup-overlay')?.remove();
   }
   if(!CARGO_TABS.includes(state.tab)){
-    if(document.getElementById('finish-trip-popup-overlay') || document.getElementById('dest-picker-popup-overlay')) unlockBodyScroll();
+    if(document.getElementById('finish-trip-popup-overlay')) unlockBodyScroll();
     document.getElementById('finish-trip-popup-overlay')?.remove();
-    document.getElementById('dest-picker-popup-overlay')?.remove();
   }
   if(!CARGO_TABS.includes(state.tab) && state.tab !== 'invoices'){
     if(document.getElementById('invoice-list-popup-overlay')) unlockBodyScroll();
@@ -8244,8 +8173,9 @@ function tf(s, vars){
 function sumTotal(list){ return list.reduce((n,s) => n + (s.total||0), 0); }
 function currentOpenTrip(){
   const open = (state.trips||[]).filter(x => !x.finished);
-  return open.find(x => x.active) || open[0] || null;
+  return open.find(x => x.active) || soonestTrip(open);
 }
+function soonestTrip(list){ const at = x => `${x.date || ''} ${x.departureTime || '99'}`; return [...list].sort((a,b) => at(a).localeCompare(at(b)))[0] || null; }
 const mayDo = what => window.may ? may(what) : true;
 function isTripLead(){ return state.role === 'owner' || state.role === 'manager'; }
 function isUnpaid(s){ return !!(s.invoiceId && !s.voided && !s.paid); }
@@ -8290,7 +8220,7 @@ function renderTripCard(trip){
   const when = [fmtDMY(trip.date)];
   if(trip.loadingTime) when.push(`${t('Loading')} ${trip.loadingTime}`);
   if(trip.departureTime) when.push(`${t('Departure')} ${trip.departureTime}`);
-  const lead = isTripLead();
+  const lead = isTripLead(), sails = lead || (mayDo('sail') && mayDo('cargo')); // who moves the trip on
   const leftHere = trip.arrivedIsland ? mine.filter(s => isOnBoard(s) && s.island === trip.arrivedIsland).length : 0;
   const stopped = stage === 0 && window.fleetStop ? fleetStop() : '';
   let say = '', main = [], extra = [];
@@ -8299,16 +8229,16 @@ function renderTripCard(trip){
   } else if(stage === 0){
     say = tf('{a} to load, {b} loaded.', {a:pending, b:aboard});
     if(stopped) main.push(`<button class="btn btn-primary btn-lg" data-trip-fault>${t('See the fault')}</button>`);
-    if(lead && stopped) main.push(`<button class="btn btn-ghost btn-lg" disabled>${uiIcon('trip')}${t('Boat is leaving')}</button>`);
-    else if(lead){
+    if(sails && stopped) main.push(`<button class="btn btn-ghost btn-lg" disabled>${uiIcon('trip')}${t('Boat is leaving')}</button>`);
+    else if(sails){
       main.push(`<button class="btn ${pending ? 'btn-ghost' : 'btn-primary'} btn-lg" data-trip-depart="${trip.id}">${uiIcon('trip')}${t('Boat is leaving')}</button>`);
     }
   } else if(stage === 1){
     say = tf('The boat is at sea. On board: {b}.', {b:aboard});
-    if(lead) main.push(`<button class="btn btn-primary btn-lg" data-trip-arrive="${trip.id}">${uiIcon('pin')}${t('Boat has arrived')}</button>`);
+    if(sails) main.push(`<button class="btn btn-primary btn-lg" data-trip-arrive="${trip.id}">${uiIcon('pin')}${t('Boat has arrived')}</button>`);
   } else {
     say = tf('At {island}. {a} to deliver here, {b} left on the boat.', {island:trip.arrivedIsland, a:leftHere, b:aboard - leftHere});
-    if(lead){
+    if(sails){
       const allDone = aboard === 0;
       main.push(`<button class="btn ${allDone ? 'btn-primary' : 'btn-ghost'} btn-lg" data-trip-finish="${trip.id}">${uiIcon('check')}${t('Finish Trip')}</button>`);
       if(!allDone && (trip.destinations||[]).length > 1) main.unshift(`<button class="btn ${leftHere ? 'btn-ghost' : 'btn-primary'} btn-lg" data-trip-arrive="${trip.id}">${uiIcon('pin')}${t('Arrived at next island')}</button>`);
@@ -8319,13 +8249,14 @@ function renderTripCard(trip){
     extra.push(isGpsTrackingThisDevice(trip.id)
       ? `<button class="btn-link" data-gps-stop="${trip.id}">${uiIcon('pin')}${t('Stop GPS Tracking')}</button>`
       : `<button class="btn-link" data-gps-start="${trip.id}">${uiIcon('pin')}${t('Start GPS Tracking')}</button>`);
-    if(stage === 1) extra.push(`<button class="btn-link" data-trip-finish="${trip.id}">${uiIcon('check')}${t('Finish Trip')}</button>`);
   }
+  if(sails && stage === 1) extra.push(`<button class="btn-link" data-trip-finish="${trip.id}">${uiIcon('check')}${t('Finish Trip')}</button>`);
   if(!mayDo('cargo')) say = '';
   return `
     <section class="trip-card">
       <h2 class="route">${escapeHtml(trip.origin)} \u2192 ${escapeHtml((trip.destinations||[]).join(', '))}</h2>
       <p class="when">${escapeHtml(when.join(' \u00b7 '))}${trip.location ? `<br>${escapeHtml(trip.location)}` : ''}</p>
+      ${window.tripCrewBox ? tripCrewBox(trip) : ''}
       <ol class="trip-steps">${steps.map((s,i) => `<li class="${i < stage ? 'done' : (i === stage ? 'now' : '')}"${i === stage ? ' aria-current="step"' : ''}>${t(s)}</li>`).join('')}</ol>
       ${stopped ? stopNote(stopped, isGpsTrackingThisDevice(trip.id) ? 'GPS will not mark the boat as gone until this is cleared.' : 'Loading can go on, but the trip can\u2019t leave yet.') : ''}
       ${say ? `<p class="trip-say">${escapeHtml(say)}</p>` : ''}
@@ -8396,12 +8327,14 @@ async function chooseArrivedIsland(tripId){
   renderDashboard();
 }
 
+const _sheetAsked = new Set(); // trips from a weekly plan get their Google Sheet when they are up
 function renderDashboard(){
   const panel = document.getElementById('panel');
   checkProExpiryWarning();
   checkProActivationAck();
   if(state.addCustomerOpen){ renderAddCargo(panel); return; }
-  const trip = currentOpenTrip();
+  if(window.planOpen?.()){ if(plan.view === 'form') planForm(panel, ''); else plan.draw(); return; }
+  const trip = currentOpenTrip(), coming = window.comingBox ? comingBox(trip) : '';
   const stillOpen = state.shipments.filter(s => isTripFinished(s.tripId) && (isOnBoard(s) || isUnpaid(s)));
   const leftoverNote = stillOpen.length ? `
     <button type="button" class="sf-choice" data-leftover>
@@ -8409,9 +8342,9 @@ function renderDashboard(){
       <span><b>${tf('{n} from earlier trips', {n:stillOpen.length})}</b><small>${t('Not delivered or not paid yet. Tap to see them.')}</small></span>
     </button>` : '';
   if(!trip){
-    if(isTripLead()){ renderTrips(leftoverNote); }
-    else { panel.innerHTML = `<h2>${t('Trip')}</h2><div class="empty">${t('No trip has been planned yet.')}</div>${leftoverNote}`; }
-    wireLeftover(panel);
+    if(isTripLead()){ renderTrips(coming + leftoverNote); }
+    else { panel.innerHTML = `<h2>${t('Trip')}</h2><div class="empty">${t('No trip has been planned yet.')}</div>${coming}${leftoverNote}`; }
+    wireLeftover(panel); window.wirePlan?.(panel);
     return;
   }
   const byRecent = (a,b) => lastActivityTime(b) - lastActivityTime(a);
@@ -8439,8 +8372,10 @@ function renderDashboard(){
       <div class="list-head"><h3>${t('On board')}</h3></div>
       <div class="sf-list">${per.map(([isl,l]) => `<button type="button" class="sf-row" data-go-island="${escapeHtml(isl)}"><span class="grow">${escapeHtml(isl)}</span><span class="end">${l.length}</span>${uiIcon('chev','chev')}</button>`).join('')}</div>` : '';
   }
-  panel.innerHTML = renderTripCard(trip) + body + (leftoverNote ? `<div style="margin-top:18px;">${leftoverNote}</div>` : '');
+  panel.innerHTML = renderTripCard(trip) + coming + body + (leftoverNote ? `<div style="margin-top:18px;">${leftoverNote}</div>` : '');
   wireTripCard(panel);
+  window.wirePlan?.(panel);
+  if(trip.plan && trip.active && !trip.googleSheetId && isTripLead() && !_sheetAsked.has(trip.id)){ _sheetAsked.add(trip.id); createGoogleSheetForTrip(trip); }
   wireCargoCards(panel);
   wireLeftover(panel);
   panel.querySelector('[data-add-cargo]')?.addEventListener('click', openAddCargo);
@@ -8839,7 +8774,7 @@ function renderMore(){
 function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
 function wireMoreRows(root, before){
   const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
-  const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
   wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x)) openBoatSetting(x); else navigateToSettingsSubtab(x); });
   wire('set', x => openBookingSetting(x));
   wire('act', x => acts[x]());
@@ -8864,6 +8799,7 @@ function settingsParts(){
     ] : []],
     ['cargo', 'Cargo', 'cargo', speed && !both ? [] : [
       moreRow('route','Tracking, links and routes','data-sub="trip"'),
+      !both && moreRow('route','Weekly trips','data-act="weeks"'),
       owner && moreRow('tag','Item prices','data-sub="rates"'),
     ]],
     ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
@@ -9093,144 +9029,12 @@ function renderLandingPage(){
   renderOrgArea();
 }
 
+// Planning a trip is in fleet/cargo-plan.js.
 function renderTrips(leftoverNote){
   const panel = document.getElementById('panel');
   if(!_boatNameCache[CURRENT_BOAT_ID]) getCurrentBoatName();
-  // A form that's already open keeps what has been typed.
-  if(document.getElementById('create-trip-btn')) return;
-  const d = state.settings.tripDefaults || {};
-  const hasDefaults = !!(d.boatContacts || d.trackingLink || d.viberLink || d.whatsappLink);
-  const boatRoutes = state.settings.routes || [];
-  const allKnownIslands = [...new Set([...boatRoutes.map(r => r.origin), ...boatRoutes.flatMap(r => r.destinations || [])])];
-  const last = (state.trips||[]).filter(x => x.finished).sort((a,b) => new Date(b.createdAt||0) - new Date(a.createdAt||0))[0];
-  const now = new Date();
-  const today = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
-  const originSearch = `
-    <div style="position:relative;${boatRoutes.length ? 'display:none;' : ''}" id="trip-origin-other-wrap">
-      <input type="text" id="trip-origin-other" aria-label="${t('From')}" placeholder="${t('Type to search islands\u2026')}" autocomplete="off">
-      <div class="item-results" id="trip-origin-results" style="display:none;"></div>
-    </div>`;
-  panel.innerHTML = `
-    ${leftoverNote || ''}
-    <h2>${t('Plan the next trip')}</h2>
-    <p class="sub">${t('Customers can send cargo as soon as you create it.')}</p>
-    ${last ? `<button type="button" class="btn btn-ghost" id="repeat-trip-btn" style="width:100%;margin-bottom:14px;">${t('Same as last trip')}: ${escapeHtml(last.origin)} \u2192 ${escapeHtml((last.destinations||[]).join(', '))}</button>` : ''}
-    <div class="sf-card">
-      <label for="${boatRoutes.length ? 'trip-origin' : 'trip-origin-other'}">${t('From')}</label>
-      ${boatRoutes.length ? `<select id="trip-origin"><option value="" disabled selected>${t('Select origin')}</option>${allKnownIslands.map(o => `<option value="${escapeHtml(o)}">${escapeHtml(o)}</option>`).join('')}<option value="__other">${t('Other')}</option></select>` : ''}
-      ${originSearch}
-      <label for="trip-dests-search">${t('To which islands?')}</label>
-      <div class="dest-chips" id="trip-dest-chips"></div>
-      <textarea id="trip-dests" hidden></textarea>
-      <div style="position:relative;">
-        <input type="text" id="trip-dests-search" placeholder="${t('Type to search & add an island\u2026')}" autocomplete="off">
-        <div class="item-results" id="trip-dests-results" style="display:none;"></div>
-      </div>
-      <label for="trip-date">${t('Trip date')}</label>
-      <input type="date" id="trip-date" value="${today}">
-      <details class="sf-details"><summary>${t('Times and jetty (optional)')}</summary>
-        <label for="trip-loading">${t('Loading time')}</label><input type="time" id="trip-loading">
-        <label for="trip-departure">${t('Estimated departure time')}</label><input type="time" id="trip-departure">
-        <label for="trip-location">${t('Loading location / jetty')}</label><input type="text" id="trip-location">
-      </details>
-      <button class="btn btn-primary btn-lg" id="create-trip-btn">${t('Create trip')}</button>
-      ${hasDefaults ? '' : `<button type="button" class="btn-link" id="trip-contacts-link" style="margin-top:8px;">${t('Add boat contacts for your announcements')}</button>`}
-    </div>`;
-  const byId = id => document.getElementById(id);
-  const remembered = () => state.settings.originLoadingLocations || {};
-  byId('trip-contacts-link')?.addEventListener('click', () => navigateToSettingsSubtab('trip'));
-  byId('repeat-trip-btn')?.addEventListener('click', () => {
-    const sel = byId('trip-origin');
-    if(sel && allKnownIslands.includes(last.origin)){ sel.value = last.origin; byId('trip-origin-other-wrap').style.display = 'none'; }
-    else { if(sel) sel.value = '__other'; byId('trip-origin-other-wrap').style.display = ''; byId('trip-origin-other').value = last.origin; }
-    byId('trip-location').value = last.location || remembered()[last.origin] || '';
-    byId('trip-loading').value = last.loadingTime || '';
-    byId('trip-departure').value = last.departureTime || '';
-    setTripDests(last.destinations || []);
-    byId('trip-date').scrollIntoView({ block:'center', behavior:'smooth' });
-  });
-  byId('trip-origin')?.addEventListener('change', e => {
-    const wrap = byId('trip-origin-other-wrap');
-    if(e.target.value === '__other'){ wrap.style.display = ''; byId('trip-origin-other').focus(); return; }
-    wrap.style.display = 'none';
-    const matching = boatRoutes.filter(r => r.origin === e.target.value);
-    const withLocation = matching.find(r => r.location);
-    byId('trip-location').value = withLocation ? withLocation.location : (remembered()[e.target.value] || '');
-    if(matching.length) setTripDests([...new Set(matching.flatMap(r => r.destinations || []))]);
-    else openDestinationPickerPopup(e.target.value, allKnownIslands, boatRoutes);
-  });
-  byId('trip-origin-other').addEventListener('blur', () => {
-    const typed = byId('trip-origin-other').value.trim();
-    const loc = byId('trip-location');
-    if(typed && !loc.value.trim() && remembered()[typed]) loc.value = remembered()[typed];
-  });
-  const wireIslandSearch = (inputId, onPick) => {
-    const input = byId(inputId);
-    input.addEventListener('focus', () => openIslandSearchPopup(input, onPick, { closeOnPick:true }));
-    input.addEventListener('input', () => { input._islandSearchRedraw && input._islandSearchRedraw(); });
-    input.addEventListener('blur', () => {
-      // A blur caused by scrolling the results just drops the keyboard and
-      // leaves the list open; any other blur closes it.
-      if(input._islandSearchScrollBlur){ input._islandSearchScrollBlur = false; return; }
-      // Only close this field's own list -- moving straight to the other
-      // island field has already opened a new one by the time this fires.
-      const mine = document.getElementById('island-search-popup-overlay');
-      setTimeout(() => { if(mine && mine.isConnected) closeIslandSearchPopup(); }, 150);
-    });
-  };
-  wireIslandSearch('trip-origin-other', name => {
-    if(byId('trip-origin')) byId('trip-origin').value = '__other';
-    byId('trip-origin-other').value = name;
-    byId('trip-origin-other').blur();
-  });
-  wireIslandSearch('trip-dests-search', name => {
-    const list = tripDests();
-    if(!list.includes(name)) list.push(name);
-    setTripDests(list);
-    byId('trip-dests-search').value = '';
-  });
-  byId('create-trip-btn').addEventListener('click', async () => {
-    const sel = byId('trip-origin');
-    const origin = (sel && sel.value !== '__other' ? sel.value : byId('trip-origin-other').value).trim();
-    // An island typed but not picked from the list still counts.
-    const typed = byId('trip-dests-search').value.trim();
-    const destinations = tripDests();
-    if(typed && !destinations.includes(typed)) destinations.push(typed);
-    const date = byId('trip-date').value, loadingTime = byId('trip-loading').value, departureTime = byId('trip-departure').value;
-    const location = byId('trip-location').value.trim();
-    const def = state.settings.tripDefaults || {};
-    if(!origin || !destinations.length || !date){ alert(t('Origin, at least one destination, and a date are required.')); return; }
-    if(loadingTime && departureTime && departureTime < loadingTime){ alert(t('Departure time cannot be before loading time.')); return; }
-    const btn = byId('create-trip-btn');
-    btn.disabled = true; btn.textContent = t('Saving\u2026');
-    const trip = { id:'trip-'+Date.now(), origin, destinations, date, loadingTime, departureTime, location, boatContacts:def.boatContacts||'', trackingLink:def.trackingLink||'', viberLink:def.viberLink||'', whatsappLink:def.whatsappLink||'', active:true, createdAt:new Date().toISOString() };
-    try{
-      await withFreshTrips(list => { list.forEach(x => { x.active = false; }); list.push(trip); });
-    }catch(e){
-      console.error('create trip failed', e);
-      btn.disabled = false; btn.textContent = t('Create trip');
-      alert(t('Something went wrong. Try again.'));
-      return;
-    }
-    if(location){
-      withFreshSettings(s => { s.originLoadingLocations = Object.assign({}, s.originLoadingLocations || {}, { [origin]: location }); })
-        .catch(e => console.error('could not remember jetty', e));
-    }
-    renderDashboard();
-    document.getElementById('panel').scrollTop = 0;
-    window.scrollTo(0, 0);
-    createGoogleSheetForTrip(trip);
-  });
-}
-// The chosen islands live in a hidden field; the chips are how people see
-// and remove them.
-function tripDests(){ return (document.getElementById('trip-dests')?.value || '').split('\n').map(s => s.trim()).filter(Boolean); }
-function setTripDests(list){
-  const field = document.getElementById('trip-dests'), chips = document.getElementById('trip-dest-chips');
-  if(!field || !chips) return;
-  field.value = list.join('\n');
-  chips.innerHTML = list.map((d,i) => `<button type="button" data-drop="${i}" aria-label="${t('Remove')} ${escapeHtml(d)}">${escapeHtml(d)} \u2715</button>`).join('');
-  chips.querySelectorAll('[data-drop]').forEach(b => b.addEventListener('click', () => { const l = tripDests(); l.splice(+b.dataset.drop, 1); setTripDests(l); }));
+  if(window.planForm) planForm(panel, leftoverNote);
+  else panel.innerHTML = `<h2>${t('Trip')}</h2><div class="empty">${t('Could not load. Check your connection and try again.')}</div>${leftoverNote || ''}`;
 }
 
 // Every action (load, deliver, collect...) ends by calling renderDashboard().
@@ -9242,7 +9046,7 @@ renderDashboard = function(){
   if(state.tab === 'shipments') renderShipmentsTab();
   else if(state.tab === 'dashboard') _drawTrip();
   // An owner of both kinds has one Cargo tab for these two pages.
-  if(window.ownsBoth?.() && !state.addCustomerOpen){
+  if(window.ownsBoth?.() && !state.addCustomerOpen && !window.planOpen?.() && !panel.querySelector('.cargo-switch')){
     panel.insertAdjacentHTML('afterbegin', `<div class="mode-toggle cargo-switch"><button type="button" class="${state.tab === 'dashboard' ? 'active' : ''}" data-to="dashboard">${t('Trip')}</button><button type="button" class="${state.tab === 'shipments' ? 'active' : ''}" data-to="shipments">${t('Cargo')}</button></div>`);
     panel.querySelectorAll('.cargo-switch button').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.to; }));
   }
@@ -12172,7 +11976,7 @@ async function pollCycle(){
     if(settingsChanged) state.settings = newSettings;
     if(shipmentsChanged || tripsChanged || settingsChanged){
       const typingInField = document.activeElement && ['INPUT','TEXTAREA','SELECT'].includes(document.activeElement.tagName) && document.getElementById('panel').contains(document.activeElement);
-      const hasOpenForm = typingInField || state.addCustomerOpen || !!document.getElementById('create-trip-btn') || !!document.getElementById('load-modal-overlay');
+      const hasOpenForm = typingInField || state.addCustomerOpen || !!document.getElementById('create-trip-btn') || !!document.getElementById('sf-form') || !!document.getElementById('deck-box') || !!document.getElementById('load-modal-overlay');
       if(settingsChanged) updateHeaderProBadge();
       if(state.role && !hasOpenForm && (state.tab === 'dashboard' || state.tab === 'shipments' || state.tab === 'track' || state.tab === 'settings')){ render(); }
       else if(state.role){ renderTabs(); }
@@ -12726,102 +12530,7 @@ document.addEventListener('mousedown', (e) => {
   if(timeInput){ e.preventDefault(); openTimePicker(timeInput); return; }
 }, true);
 
-// Themed popup for the two "type to search & add an island" fields (New
-// Trip's origin and destinations). Same anchored, field-width look as the
-// <select> dropdowns above. With nothing typed it browses the full island
-// list grouped by atoll (tap an atoll to expand its islands); typing
-// anything switches to a flat, filtered list of matching islands across
-// all atolls.
-function flatIslandList(){
-  return Object.keys(MALDIVES_ATOLLS).flatMap(atoll => MALDIVES_ATOLLS[atoll].map(island => ({ island, atoll })));
-}
-let _islandSearchExpandedAtoll = null;
-function openIslandSearchPopup(input, onPick, opts){
-  closeIslandSearchPopup();
-  const closeOnPick = !opts || opts.closeOnPick !== false;
-  scrollFieldToTop(input);
-  const overlay = document.createElement('div');
-  overlay.className = 'custom-select-overlay';
-  overlay.id = 'island-search-popup-overlay';
-  const menu = document.createElement('div');
-  menu.className = 'custom-select-menu';
-  overlay.appendChild(menu);
-  document.body.appendChild(overlay);
-  positionAnchoredDropdown(menu, input);
-  setAnchoredDropdown(menu, input);
-  overlay.addEventListener('mousedown', (e) => {
-    if(e.target !== overlay) return;
-    e.preventDefault();
-    input.blur();
-    closeIslandSearchPopup();
-  });
-
-  const redraw = () => {
-    const q = input.value.trim().toLowerCase();
-    if(q){
-      const matches = flatIslandList().filter(x => x.island.toLowerCase().includes(q));
-      menu.innerHTML = matches.length ? matches.slice(0, 60).map(x => `
-        <button type="button" class="custom-select-option" data-pick-island="${escapeHtml(x.island)}">
-          <span>${escapeHtml(x.island)}</span><span style="color:var(--ink-soft);font-size:calc(12.5px * var(--en-scale));">${escapeHtml(x.atoll)}</span>
-        </button>
-      `).join('') : `<div class="custom-select-title" style="padding:16px 22px 20px;">No matching island \u2014 whatever you've typed will be used as-is.</div>`;
-    } else {
-      menu.innerHTML = Object.keys(MALDIVES_ATOLLS).map(atoll => {
-        const open = _islandSearchExpandedAtoll === atoll;
-        return `
-          <button type="button" class="custom-select-option" data-toggle-atoll="${escapeHtml(atoll)}">
-            <span>${escapeHtml(atoll)}</span>
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="transition:transform 0.15s ease;transform:rotate(${open ? '180deg' : '0deg'});"><polyline points="6 9 12 15 18 9"/></svg>
-          </button>
-          ${open ? MALDIVES_ATOLLS[atoll].map(island => `
-            <button type="button" class="custom-select-option" data-pick-island="${escapeHtml(island)}" style="padding-left:40px;background:var(--paper-dark);color:var(--ink);">
-              <span>${escapeHtml(island)}</span>
-            </button>
-          `).join('') : ''}
-        `;
-      }).join('');
-    }
-    menu.querySelectorAll('[data-pick-island]').forEach(b => b.addEventListener('mousedown', (e) => {
-      e.preventDefault(); // keep focus/blur ordering predictable on tap
-      onPick(b.dataset.pickIsland);
-      if(closeOnPick){ input.blur(); closeIslandSearchPopup(); }
-      else { redraw(); }
-    }));
-    menu.querySelectorAll('[data-toggle-atoll]').forEach(b => b.addEventListener('mousedown', (e) => {
-      e.preventDefault();
-      const atoll = b.dataset.toggleAtoll;
-      _islandSearchExpandedAtoll = _islandSearchExpandedAtoll === atoll ? null : atoll;
-      redraw();
-    }));
-  };
-  redraw();
-  input._islandSearchRedraw = redraw;
-
-  // Scrolling to browse the list means the keyboard's just in the way now
-  // -- dismiss it so the list gets the room, matching how scrolling
-  // elsewhere in the app already closes the keyboard. This blur is only
-  // to drop the keyboard, though -- the list itself should stay put right
-  // where it is, not close along with it, so a flag on the input tells
-  // the blur handler in wireIslandSearchDropdown to skip its usual
-  // close-the-popup behavior just this once. Once the keyboard actually
-  // closes, the visualViewport resize listener above re-runs the anchored
-  // positioning, which grows the list into the room the keyboard freed up.
-  const dismissKeyboardOnly = () => { input._islandSearchScrollBlur = true; input.blur(); };
-  let touchStartY = null;
-  menu.addEventListener('touchstart', (e) => { touchStartY = e.touches[0].clientY; }, { passive: true });
-  menu.addEventListener('touchmove', (e) => {
-    if(touchStartY === null) return;
-    if(Math.abs(e.touches[0].clientY - touchStartY) > 8){ dismissKeyboardOnly(); touchStartY = null; }
-  }, { passive: true });
-  menu.addEventListener('wheel', dismissKeyboardOnly, { passive: true });
-}
-function closeIslandSearchPopup(){
-  document.getElementById('island-search-popup-overlay')?.remove();
-  _islandSearchExpandedAtoll = null;
-  clearAnchoredDropdown();
-}
-
-// Every themed dropdown/popup above (select menus, island search, the
+// Every themed dropdown/popup above (select menus, the
 // date picker, the time picker) is `position:fixed` and anchored to its
 // field's on-screen coordinates only at the moment it opens. That's fine
 // for keyboard/viewport changes (already handled via each one's resize
@@ -12879,6 +12588,6 @@ applyStaticTranslations();
 
 init();
 </script>
-<script src="/fleet/motion.js?v=29"></script>
+<script src="/fleet/motion.js?v=30"></script>
 </body>
 </html>

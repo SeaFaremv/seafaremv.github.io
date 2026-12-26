@@ -37,12 +37,14 @@ const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
 const allowOf = (session, boatId) => staff.allowOf(session, boatId);
 const notify = require('./notify-api')({ sql, auth, everyone: (...x) => staff.everyone(...x), encryptField, decryptField });
 const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
+const tripCrew = require('./trip-crew')({ sql, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
+const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
-const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
-const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
+const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), cargoTrips: cargo, allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
+const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices });
 const { PRO_ON } = require('./plans');
 const logins = require('./staff-logins')(sql);
-const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: booking.tripsDone, placesChanged: booking.placesChanged, leftBoat: booking.leftBoat, notices, forgetPhones });
+const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, notices, forgetPhones });
 const money = require('./money-api')({ sql, auth });
 const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret, forgetPhones });
 // Blocked numbers of other companies count as used.
@@ -54,6 +56,9 @@ const customers = require('./customer-api')({ sql, auth, staff, staffSignIn, has
 const { createNeeds, NOT_ALLOWED } = require('./api-tools');
 const needs = createNeeds(allowOf);
 const { departing, tripNews } = require('./fleet-rules');
+const { nextUp, crewTrips } = require('./cargo-rules');
+// The boat's own people, and staff of another boat while they are on one of its trips.
+const cargoPeople = auth.requireBoatOrGuest(tripCrew.standsIn, 'owner', 'manager', 'staff');
 const app = express();
 app.set('trust proxy', 1); // one proxy (the host's) sits in front of this server
 
@@ -143,11 +148,13 @@ app.get('/api/boats/:id/name', async (req, res) => {
   }
 });
 
-app.get('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), needs(), async (req, res) => {
+app.get('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
   const { boatId, key } = req.params;
   if (!ALLOWED_KEYS.has(key)) return res.status(400).json({ error: 'unknown key' });
   if (key === 'shipments' && !req.can.cargo) return res.json({ value: [], version: null });
   try {
+    if (key === 'trips') await cargo.keepFilled(boatId);
+    const sees = key === 'trips' || key === 'shipments' ? await tripCrew.cargoSeenBy(req.session, boatId) : null;
     // Routine polling only needs to know whether anything changed, not the
     // embedded photo on every shipment -- and shipments can carry a lot of
     // those. Stripping the 'photo' field *inside* the query (rather than
@@ -169,10 +176,10 @@ app.get('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
         FROM app_data
         WHERE boat_id = ${boatId} AND key = ${key}
       `;
-      return res.json({ value: rows.length ? rows[0].value : null, version: rows.length ? rows[0].version : null });
+      return res.json({ value: rows.length ? onlyTheirs(key, rows[0].value, sees) : null, version: rows.length ? rows[0].version : null });
     }
     const rows = await sql`SELECT value, floor(extract(epoch FROM updated_at) * 1000000)::bigint::text AS version FROM app_data WHERE boat_id = ${boatId} AND key = ${key}`;
-    let value = rows.length ? rows[0].value : null;
+    let value = rows.length ? onlyTheirs(key, rows[0].value, sees) : null;
     if (key === 'settings') {
       const orgRows = await sql`
         SELECT o.is_pro, o.pro_started_at, o.pro_expires_at, o.plan_limits_enabled, b.created_at AS boat_created_at FROM boats b
@@ -203,6 +210,12 @@ app.get('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
   }
 });
 
+// Captain and crew see the trips they are on, and the cargo of those trips.
+function onlyTheirs(key, value, sees) {
+  if (!sees || !Array.isArray(value)) return value;
+  return key === 'trips' ? value.filter(t => t && sees(t.id)) : key === 'shipments' ? value.filter(s => s && (!s.tripId || sees(s.tripId))) : value;
+}
+
 // Saves one of a boat's four records, but only if nobody else has saved it
 // since `version` was read. Returns the new version, or null if they have.
 // saveId is the page's own name for this save: a phone that lost the answer
@@ -221,7 +234,7 @@ async function saveDoc(boatId, key, value, version, saveId) {
   return rows.length ? rows[0].version : null;
 }
 
-app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), needs(), async (req, res) => {
+app.put('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
   const { boatId, key } = req.params;
   const { role } = req.session;
   if (!ALLOWED_KEYS.has(key)) return res.status(400).json({ error: 'unknown key' });
@@ -230,7 +243,7 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
   if (key === 'settings' ? (!value || typeof value !== 'object' || Array.isArray(value)) : !Array.isArray(value)) {
     return res.status(400).json({ error: 'missing value' });
   }
-  if (role === 'staff' && (key === 'settings' || key === 'trips')) {
+  if (role === 'staff' && (key === 'settings' || (key === 'trips' && !req.can.sail))) {
     return res.status(403).json({ error: 'Only the owner or a manager can change this.' });
   }
   if (!req.can.cargo) return res.status(403).json({ error: NOT_ALLOWED });
@@ -286,6 +299,11 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
     let news = [];
     if (key === 'trips') {
       const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'trips'`, current = currentRows.length ? currentRows[0].value : null;
+      if (role === 'staff') {
+        storedValue = crewTrips(current, storedValue, (await tripCrew.cargoSeenBy(req.session, boatId)) || (() => true));
+        if (!storedValue) return res.status(403).json({ error: 'Only the owner or a manager can change this.' });
+      }
+      storedValue = nextUp(storedValue);
       news = tripNews(current, storedValue);
       // A boat with a "should not sail" fault or in repair can't leave,
       // whichever phone asks. A trip already at sea carries on.
@@ -296,7 +314,11 @@ app.put('/api/data/:boatId/:key', requireBoat('owner', 'manager', 'staff'), need
       storedValue = storedValue.map(s => (s && s.photo) ? { ...s, photo: encryptField(s.photo, boatId) } : s);
       if (role === 'staff') {
         const currentRows = await sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'shipments'`;
-        storedValue = access.mergeStaffShipments(currentRows.length ? currentRows[0].value : [], storedValue, req.can.pay);
+        const all = currentRows.length && Array.isArray(currentRows[0].value) ? currentRows[0].value : [], sees = await tripCrew.cargoSeenBy(req.session, boatId);
+        // Cargo of trips they are not on was never shown to them, so it stays as it is.
+        const theirs = onlyTheirs(key, all, sees), rest = new Map(all.filter(x => !theirs.includes(x)).map(x => [x.id, x]));
+        const merged = access.mergeStaffShipments(theirs, storedValue.filter(x => x && !rest.has(x.id)), req.can.pay);
+        storedValue = [...merged, ...rest.values()];
       }
     }
     const saved = await saveDoc(boatId, key, storedValue, version, saveId);
@@ -2931,7 +2953,7 @@ async function syncSheetRow(boatId, sheetId, shipment){
   }
   return true;
 }
-app.post('/api/google/sheets/sync-row', requireBoat('owner', 'manager', 'staff'), needs('cargo'), async (req, res) => {
+app.post('/api/google/sheets/sync-row', cargoPeople, needs('cargo'), async (req, res) => {
   const { sheetId, shipment } = req.body || {};
   if(!sheetId || !shipment || !shipment.id) return res.json({ ok:false });
   try{
@@ -2945,7 +2967,7 @@ app.post('/api/google/sheets/sync-row', requireBoat('owner', 'manager', 'staff')
 
 // Trip end: rename the sheet to mark it closed out, and save a PDF export
 // alongside it in the same Drive.
-app.post('/api/google/sheets/finalize', requireBoat('owner', 'manager'), async (req, res) => {
+app.post('/api/google/sheets/finalize', cargoPeople, needs('sail'), async (req, res) => {
   const { boatId, sheetId, tripTitle } = req.body || {};
   if(!sheetId) return res.json({ ok:false });
   try{
@@ -3000,6 +3022,7 @@ const goodMobile = text => { const m = access.mobileKeys(text); return m.length 
 app.get('/api/public/boats/:id', limit('boat', 300, 10), publicRoute(async (req, res) => {
   const boat = await publicBoat(req, res);
   if(!boat) return;
+  if(boat.kind !== 'speedboat') await cargo.keepFilled(req.params.id);
   const settings = (await readDoc(req.params.id, 'settings')) || {};
   const contacts = settings.tripDefaults || {};
   res.json({
@@ -3078,7 +3101,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, customers, money, notify]) part.addRoutes(app);
+for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, money, notify]) part.addRoutes(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
 async function createTables(){
@@ -3089,7 +3112,7 @@ async function createTables(){
   await sql.transaction(steps.map(s => sql(s))); // all of them or none
   console.log('Empty database: tables created.');
 }
-createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(
   () => app.listen(port, () => console.log(`Cargo API listening on :${port}`)),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

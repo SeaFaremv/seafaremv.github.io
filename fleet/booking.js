@@ -8,7 +8,9 @@ const TICKET_WORDS = {
   valid: ['Good ticket', 'good'], unpaid: ['Not paid yet', 'warn'], used: ['Already on board', 'warn'], wrong: ['For another trip', 'bad'], cancelled: ['This ticket is cancelled', 'bad'], unknown: ['No such ticket', 'bad'],
 };
 const sale = { tripId: '', from: 0, to: 1, seats: [] }; // seats being picked
-const place = { tripId: '', boatId: '', day: '', personId: '', job: '' }; // whose place on the boat is being filled
+// Whose place on the boat is being filled. `path` is where the trip's crew is
+// kept and `from` the page it was opened on: booking, or plan for a cargo boat.
+const place = { tripId: '', boatId: '', day: '', personId: '', job: '', path: '', from: null };
 const crewPath = () => `/api/staff/${place.boatId}/crew?day=${place.day}`;
 let fromMore = false; // the seats, prices and times were opened from the settings under More
 function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'sales'].includes(booking.view); }
@@ -41,8 +43,7 @@ const booking = createArea({
     // Who sails: `arg` is a person to replace, or the job to fill.
     crew: arg => {
       const [id, job, personId] = arg.split('|'), x = booking.get(tripPath(id)).trip;
-      Object.assign(place, { tripId: id, boatId: x.boatId, day: x.day, job, personId: personId || '' });
-      openDeck();
+      openDeck({ tripId: id, boatId: x.boatId, day: x.day, job, personId: personId || '', path: `${tripPath(id)}/crew`, from: booking });
     },
     tofleet: () => { booking.show(''); fleet.loadedAt = 0; if(booking.fromList){ fleetHome(); render(); } else fleetGo('boat'); },
     tickets: id => { fleet.view = ''; booking.show('trip', id); location.hash = 'booking'; },
@@ -167,7 +168,7 @@ const deck = createArea({
   tab: 'booking',
   root: () => document.getElementById('deck-box'),
   isOpen: () => !!document.getElementById('deck-box'),
-  source: () => [crewPath(), `${tripPath(place.tripId)}/crew`],
+  source: () => [crewPath(), place.path],
   screens: { '': tripCrew },
   on: {
     close: () => closeDeck(),
@@ -177,10 +178,10 @@ const deck = createArea({
     put: async (id, b) => {
       const data = crewNow(), q = data.people.find(x => x.id === id), p = data.here.find(x => x.id === place.personId);
       if(place.personId && !p){ alert(t('Someone else just changed this. Look at it again.')); return; }
-      const go = data.goes[id] || [], more = [
+      const go = data.goes[id] || [], kindOf = x => (data.boats.find(y => y.id === x.boatId) || {}).kind, more = [
         go.length ? tf('{name} also goes that day: {trips}.', { name: q.name, trips: go.map(x => `${x.boatName} ${x.leaves}`).join(', ') }) : '',
         !q.boatId ? tf('{name} is on no boat, so they can\u2019t open this trip in the app.', { name: q.name })
-          : (data.boats.find(x => x.id === q.boatId) || {}).kind === 'cargo' ? tf('{name} is on a cargo boat, so they can\u2019t open this trip in the app.', { name: q.name }) : ''].filter(Boolean).join('\n');
+          : kindOf(q) !== kindOf(place) ? tf(kindOf(q) === 'cargo' ? '{name} is on a cargo boat, so they can\u2019t open this trip in the app.' : '{name} is on a speedboat, so they can\u2019t open this trip in the app.', { name: q.name }) : ''].filter(Boolean).join('\n');
       const how = await askTrip(p ? tf('{a} in place of {b}?', { a: q.name, b: p.name }) : tf('Put {name} on this trip?', { name: q.name }), more, p ? 'Change' : 'Put on this trip', data, p, q);
       if(how) deckDone(await tripOnly({ out: p ? p.id : null, in: id, ...how }, b));
     },
@@ -192,12 +193,13 @@ const deck = createArea({
   },
 });
 let deckOpening = null;
-async function openDeck(){
-  const mine = deckOpening = {};
+async function openDeck(what){
+  Object.assign(place, what);
+  const mine = deckOpening = {}, view = place.from.view;
   deck.forget();
   // Usually the names are there before the popup is.
   await Promise.race([deck.refresh(), new Promise(r => setTimeout(r, 400))]);
-  if(deckOpening !== mine || deck.isOpen() || !booking.isOpen() || booking.view !== 'trip' || booking.arg !== place.tripId) return;
+  if(deckOpening !== mine || deck.isOpen() || (place.from === booking ? !booking.isOpen() || booking.view !== 'trip' || booking.arg !== place.tripId : state.tab !== 'dashboard' || plan.view !== view)) return;
   const overlay = document.createElement('div');
   overlay.id = 'deck-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:center;justify-content:center;padding:20px;';
@@ -212,11 +214,21 @@ function closeDeck(){
   const overlay = document.getElementById('deck-overlay');
   if(overlay){ overlay.remove(); unlockBodyScroll(); }
 }
-function deckDone(ok){ if(ok){ closeDeck(); booking.draw(); } else { deck.stale(); deck.draw(); } }
+function deckDone(ok){ if(ok){ closeDeck(); if(place.from === booking) booking.draw(); else tripsChanged().then(renderDashboard); } else { deck.stale(); deck.draw(); } }
 window.addEventListener('hashchange', closeDeck);
 
 // The captain and crew of the boat, under the trip's date. Owner and managers.
 const onDeck = p => ['crew', 'engineer'].includes(p.job);
+// What is missing on a boat or a trip, in words.
+function staffGaps(people){
+  const captain = people.some(p => p.job === 'captain'), crews = people.filter(onDeck).length;
+  if(!captain && !crews) return t('No captain or crew assigned');
+  if(!captain) return t(crews === 1 ? 'No captain assigned, only 1 crew assigned' : 'No captain assigned');
+  return crews > 1 ? '' : t(crews ? 'Only 1 crew assigned' : 'No crew assigned');
+}
+const gapLine = people => { const words = staffGaps(people); return words ? `<small class="fl-gap">${esc(words)}</small>` : ''; };
+// "Bakku (C), Salman. No crew assigned"
+const sailsWords = people => [people.filter(p => p.job === 'captain' || onDeck(p)).map(p => p.name + (p.job === 'captain' ? ' (C)' : '')).join(', '), staffGaps(people)].filter(Boolean).join('. ');
 const awayPill = list => list.length ? dayPill(list[0].status) : '';
 // Asks before a change of one trip, and whether the next trip back gets the same
 // change. Answers {}, { back: its id } or null.
@@ -232,7 +244,7 @@ async function askTrip(title, more, yes, data, p, q){
   return which ? which === 'both' ? { back: back.id } : {} : null;
 }
 async function tripOnly(change, button){
-  const ok = await deck.send('PUT', `${tripPath(place.tripId)}/crew`, change, { button, say: change.back ? 'Changed for this trip and the return trip' : 'Changed for this trip' });
+  const ok = await deck.send('PUT', place.path, change, { button, say: change.back ? 'Changed for this trip and the return trip' : 'Changed for this trip' });
   crewChanged();
   return ok;
 }
@@ -241,7 +253,7 @@ function crewLines(list, id){
   if(!list) return '';
   const name = (words, arg, p) => `<span class="deck-name"><button type="button" aria-haspopup="dialog" ${arDo('crew', `${id}|${arg}`)}>${esc(words)}</button>${p ? awayPill(p.away) || (p.standIn ? fleetPill('in_transit', t('This trip only')) : '') : ''}</span>`;
   const row = (label, some, job, empty) => `<div><span class="deck-job">${t(label)}</span><div>${some.map(p => name(p.name, `${job}|${p.id}`, p)).join('')}${job === 'crew' || !some.length ? name(t(some.length ? 'Add' : empty), job) : ''}</div></div>`;
-  return `<div class="deck">${row('Captain', list.filter(p => p.job === 'captain'), 'captain', 'Choose the captain')}${row('Crew', list.filter(onDeck), 'crew', 'Add crew')}</div>`;
+  return `<div class="deck">${row('Captain', list.filter(p => p.job === 'captain'), 'captain', 'Choose the captain')}${row('Crew', list.filter(onDeck), 'crew', 'Add crew')}${gapLine(list)}</div>`;
 }
 // Everybody who can sail, with who is on this trip (`here`) and who usually is.
 function crewNow(){

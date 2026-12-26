@@ -158,13 +158,15 @@ function tripNews(stored, next){
     ].filter(Boolean);
   });
 }
-function tripStatus(trips){
+// The status of a cargo boat and its next trips. A trip from a weekly plan that
+// is on a later day and not being loaded doesn't keep the boat busy.
+function tripStatus(trips, today){
   const open = (Array.isArray(trips) ? trips : []).filter(t => t && !t.finished);
   const trip = open.find(t => t.active) || open[0];
   if(!trip) return { status: 'free', trip: null, trips: [] };
   const show = t => ({ id: t.id, stops: [t.origin, ...(Array.isArray(t.destinations) ? t.destinations : [])].filter(Boolean), day: t.date || '', leaves: t.departureTime || '', sea: !!t.departed });
   const { origin, destinations, date, departureTime, arrivedIsland } = trip;
-  return { status: !trip.departed ? 'loading' : arrivedIsland ? 'delivering' : 'sea', trip: { origin, destinations, date, departureTime, arrivedIsland }, trips: [trip, ...open.filter(t => t !== trip)].slice(0, 3).map(show) };
+  return { status: !trip.departed ? trip.plan && trip.date > today ? 'free' : 'loading' : arrivedIsland ? 'delivering' : 'sea', trip: { origin, destinations, date, departureTime, arrivedIsland }, trips: [trip, ...open.filter(t => t !== trip).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))].slice(0, 3).map(show) };
 }
 
 module.exports = {

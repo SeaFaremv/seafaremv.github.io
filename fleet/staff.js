@@ -107,8 +107,8 @@ function leaveRequest(data, l){
   return `<div class="fl-card"><div class="fl-top"><div><b>${esc(p.name)}</b><small>${esc(`${t(LEAVE_NAMES[l.kind])}, ${leaveDays(l)}, ${leaveLength(l)}`)}</small>${left ? `<small>${esc(tf('{n} left this year', { n: dayCount(daysLeft(left)) }))}</small>` : ''}${l.note ? `<small>${esc(l.note)}</small>` : ''}</div>${fleetPill('pending', t('Asked'))}</div>
     <div class="fl-pair" style="margin-bottom:0;">${sfBtn(t('Refuse'), arDo('refuse', l.id))}${sfBtn(t('Approve'), arDo('approve', l.id), 'btn-primary')}</div></div>`;
 }
-// The switches for one person. Seats and trips are for speedboats; payment for
-// cargo needs the cargo.
+// The switches for one person. Seats are for speedboats; payment for cargo, and
+// moving a cargo trip on, need the cargo.
 const ALLOW_NAMES = {
   sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Board the passengers', 'Scan tickets or tap a name, on every boat they are put on'], sail: ['Move the trip on', 'Mark when the boat leaves and arrives'],
   cargo: ['Cargo and parcels', 'See, add, load and deliver'], pay: ['Take payment for cargo', 'Cash or bank transfer'], fuel: ['Fuel and engine hours', 'Log fuel and read the meter'],
@@ -118,10 +118,10 @@ function allowCard(data, p){
   const title = sfGroup(tf('What {name} can use', { name: p.name }));
   if(!p.allow) return '';
   const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
-  const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${k === 'pay' && !p.allow.cargo ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
+  const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${!p.allow.cargo && (k === 'pay' || (k === 'sail' && !speed)) ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
   if(state.role !== 'owner') return speed ? `${title}${sfList([row('board')])}` : '';
   if(p.signIn === 'manager') return `${title}<div class="fl-card"><p class="sub" style="margin:0;">${t('Managers can use everything on their boat, except prices and the owner\u2019s account. They see salaries and can make payslips, but can\u2019t change them.')}</p></div>${speed ? sfList([row('board')]) : ''}`;
-  return `${title}${sfList([...(speed ? ['sell', 'board', 'sail'] : []), 'cargo', 'pay', 'fuel'].map(row))}
+  return `${title}${sfList([...(speed ? ['sell', 'board'] : []), 'sail', 'cargo', 'pay', 'fuel'].map(row))}
     <p class="fl-hint" style="margin:-4px 0 14px;">${esc(`${boat ? tf('They see only {boat}.', { boat: boat.name }) : t('They can\u2019t sign in until you choose their boat.')} ${t('Everyone can report a fault and see their own work.')}`)}</p>`;
 }
 // The list on the settings page. `id` '' opens the form for a new person.

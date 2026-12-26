@@ -9,7 +9,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
   const { tell, send, leadsOf, whoOf, personOf } = notify;
   const tripUrl = t => `/fleet/#go/${t.boat_id}/${t.id}`, ticketUrl = code => `/customer/#t/${code}`;
   const way = (stops, from = 0, to = stops.length - 1) => `${stops[from]} to ${stops[to]}`;
-  const when = t => `${dayWord(t.day)}, ${t.leaves}`;
+  const when = t => [dayWord(t.day), t.leaves].filter(Boolean).join(', '); // a cargo trip may have no time
   const line = t => `${way(t.run.stops)}, ${when(t)}`;
   const readersOf = b => [`customer:${b.mobile}`, ...(b.public ? [`ticket:${b.code}`] : [])];
 
@@ -123,5 +123,5 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     }
   });
 
-  return { boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, crewChanged, assigned, leaveAsked, leaveDecided, cargo };
+  return { dayWord, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, crewChanged, assigned, leaveAsked, leaveDecided, cargo };
 };

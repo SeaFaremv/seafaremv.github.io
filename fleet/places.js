@@ -2,7 +2,7 @@
 // closed. One opens at a time, with a mark on the island that is chosen. It
 // opens under the box. Customers search with it and owners make routes with it,
 // so both write every island the same way.
-const places = { open: '', group: '', find: '', stops: [], at: {} };
+const places = { open: '', group: '', find: '', stops: [], first: '', at: {} };
 const samePlace = (a, b) => a.toLowerCase().replace(/[^a-z\d]/g, '') === b.toLowerCase().replace(/[^a-z\d]/g, '');
 const BOATS_GO = 'Boats go here now';
 
@@ -26,7 +26,7 @@ const needsAtoll = stops => stops.some(s => { const p = placeOf(s); return p.ato
 
 function placeGroups(){
   const atolls = Object.entries(MALDIVES_ATOLLS).map(([atoll, names]) => [atoll, names.map(n => placeName(n, atoll))]);
-  return places.stops.length ? [[BOATS_GO, places.stops], ...atolls] : atolls;
+  return places.stops.length ? [[places.first, places.stops], ...atolls] : atolls;
 }
 // Scrolls just enough to show the open list above the tabs, with its box still in sight.
 function intoView(box, list){
@@ -37,9 +37,10 @@ function intoView(box, list){
   if(over > 0 && room > 0) (page || document.scrollingElement).scrollBy({ top: Math.min(over, room), behavior: 'smooth' });
 }
 // `at` keeps what is chosen, by box. `rows` are the boxes: [[id, label], ...],
-// or a line of words. `stops` are the places that come first in the list.
-function placeFields(at, rows, stops){
-  Object.assign(places, { at, stops: stops || [], open: '' });
+// or a line of words. `stops` are the places that come first in the list, under
+// the heading `first`.
+function placeFields(at, rows, stops, first){
+  Object.assign(places, { at, stops: stops || [], first: first || BOATS_GO, open: '' });
   const box = (id, label) => `<div><label id="find-${id}-label">${t(label)}</label><button type="button" class="place-box" id="find-${id}" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="find-${id}-label find-${id}"></button></div>`;
   return `<div class="place-pick">${rows.map(r => typeof r === 'string' ? `<div class="place-word">${t(r)}</div>` : `<div class="sf-two">${r.map(([id, label]) => box(id, label)).join('')}</div>`).join('')}<div id="place-list" class="place-list" hidden></div></div>`;
 }
@@ -50,7 +51,7 @@ function wirePlaceFields(root, after, free){
   const boxes = [...root.querySelectorAll('.place-box')], { at } = places;
   const chosen = (name, group) => {
     const inside = at[places.open + 'In'];
-    return at[places.open] && samePlace(at[places.open], name) && (!inside || inside === group || group === BOATS_GO || inside === BOATS_GO);
+    return at[places.open] && samePlace(at[places.open], name) && (!inside || inside === group || group === places.first || inside === places.first);
   };
   const names = () => boxes.forEach(b => {
     const id = b.id.slice(5);
@@ -62,11 +63,11 @@ function wirePlaceFields(root, after, free){
   const rows = () => {
     const box = list.querySelector('.place-rows'), q = places.find.trim();
     if(q){
-      const seen = placeGroups().flatMap(([group, all]) => all.filter(n => n.toLowerCase().includes(q.toLowerCase())).map(n => row(n, group, [t(group), group === BOATS_GO ? placeOf(n).atoll : ''].filter(Boolean).join(', '))));
+      const seen = placeGroups().flatMap(([group, all]) => all.filter(n => n.toLowerCase().includes(q.toLowerCase())).map(n => row(n, group, [t(group), group === places.first ? placeOf(n).atoll : ''].filter(Boolean).join(', '))));
       box.innerHTML = seen.join('') || `<p class="place-none">${t('No island with that name.')}</p>`;
     } else box.innerHTML = (free && free.includes(places.open) && at[places.open] ? `<button type="button" class="place-row none" data-place="" data-in=""><span>${t('No stop here')}</span></button>` : '') + placeGroups().map(([group, all]) => {
       const open = places.group === group;
-      return `<button type="button" class="place-group" aria-expanded="${open}" data-group="${esc(group)}"><span>${esc(t(group))}</span>${!open && all.some(n => chosen(n, group)) ? `<small>${esc(placeOf(at[places.open]).name)}</small><i aria-hidden="true"></i>` : ''}${uiIcon('chev', 'chev')}</button>${open ? all.map(n => row(n, group, group === BOATS_GO ? placeOf(n).atoll : '')).join('') : ''}`;
+      return `<button type="button" class="place-group" aria-expanded="${open}" data-group="${esc(group)}"><span>${esc(t(group))}</span>${!open && all.some(n => chosen(n, group)) ? `<small>${esc(placeOf(at[places.open]).name)}</small><i aria-hidden="true"></i>` : ''}${uiIcon('chev', 'chev')}</button>${open ? all.map(n => row(n, group, group === places.first ? placeOf(n).atoll : '')).join('') : ''}`;
     }).join('');
   };
   const close = () => { places.open = ''; list.hidden = true; list.innerHTML = ''; names(); };
@@ -74,7 +75,7 @@ function wirePlaceFields(root, after, free){
     const id = b.id.slice(5);
     if(places.open === id){ close(); return; }
     Object.assign(places, { open: id, find: '' });
-    places.group = places.stops.length ? BOATS_GO : '';
+    places.group = places.stops.length ? places.first : '';
     list.hidden = false;
     list.innerHTML = `<input type="search" id="place-find" autocomplete="off" aria-label="${t('Find an island')}" placeholder="${t('Find an island')}"><div class="place-rows" role="listbox" aria-labelledby="find-${id}-label"></div>`;
     list.style.top = `${b.offsetTop + b.offsetHeight + 6}px`;

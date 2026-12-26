@@ -204,11 +204,17 @@ async function goToNotice(){
   const [boatId, what] = notices.goTo.split('/'), owner = state.role === 'owner';
   notices.goTo = null;
   const go = tab => { if(state.tab === tab) render(); else location.hash = tab; };
+  if(visiting()) await leaveVisit();
   if(boatId === 'me') return go('work');
   if(what === 'leave') return openFleetBoat(boatId, 'leave');
   if(owner && !(await switchBoat(boatId))) return;
   if(!what) return go('dashboard');
-  // Somebody put on one trip of another boat opens it from their own.
+  // A cargo trip opens on its own boat, for whoever is on it.
+  if(/^(plan-|trip-\d+$)/.test(what)){
+    if(boatId !== CURRENT_BOAT_ID){ await loadPlan(true); return planData()?.mine.some(x => x.boatId === boatId) ? visitBoat(boatId) : go('dashboard'); }
+    return owner || state.role === 'manager' ? openPlan('trip', what) : openPlan('');
+  }
+  // Somebody put on one trip of another speedboat opens it from their own.
   booking.show('trip', what); booking.stale();
   go('booking');
 }

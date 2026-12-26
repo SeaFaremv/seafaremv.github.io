@@ -126,13 +126,13 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
     if(!s.userKey) return null;
     return (await everyone(orgOf(s))).find(p => !p.leftAt && p.loginBoat === boatId && p.loginRole === s.role && p.loginKey === s.userKey) || null;
   }
-  // What this session may do. The owner may do all of it, a manager too, but
+  // What this session may do, also on another boat they are on a trip of. The owner may do all of it, a manager too, but
   // boards passengers only when the owner turned that on.
   const ALL = Object.fromEntries(rules.ALLOW.map(k => [k, true]));
   async function allowOf(s, boatId){
     if(s.role === 'owner') return ALL;
-    const [p] = s.userKey ? await sql`SELECT job, allow FROM staff_people WHERE login_boat = ${boatId} AND login_role = ${s.role} AND login_key = ${s.userKey} AND left_at IS NULL` : [];
-    const me = p || await meOf(s, boatId);
+    const [p] = s.userKey ? await sql`SELECT job, allow FROM staff_people WHERE login_boat = ${s.boatId} AND login_role = ${s.role} AND login_key = ${s.userKey} AND left_at IS NULL` : [];
+    const me = p || await meOf(s, s.boatId);
     const can = rules.allowed(me && me.job, me && me.allow);
     return s.role === 'manager' ? { ...ALL, board: can.board } : can;
   }

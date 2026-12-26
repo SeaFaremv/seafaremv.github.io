@@ -56,7 +56,7 @@ async function changePlaces(area, boatId, data, p, q, button){
   crewChanged();
   return !!ok;
 }
-function crewChanged(){ fleet.loadedAt = 0; staff.stale(); crew.stale(); booking.stale(); deck.stale(); }
+function crewChanged(){ fleet.loadedAt = 0; staff.stale(); crew.stale(); booking.stale(); deck.stale(); plan.stale(); plan.time = 0; }
 function crewOfBoat(data, boatId){
   const name = id => (data.boats.find(x => x.id === id) || {}).name || '', here = data.people.filter(p => p.boatId === boatId), others = data.people.filter(p => p.boatId !== boatId && p.canMove && !p.swapOnly);
   const away = p => p.away[0] ? dayPill(p.away[0].status) : '';
