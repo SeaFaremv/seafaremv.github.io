@@ -1108,6 +1108,15 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const found = (await find()).trips;
       assert.deepEqual([found.length, found[0].left, found[0].fare.usd], [1, 6, 20]);
       assert.deepEqual((await get(`${pub}/stops`)).stops, ['Gulhi', 'Maafushi', 'Malé']);
+      // A day without this trip names the nearest days that have it.
+      assert.deepEqual((await find()).next, []);
+      const far = await get(`${pub}/trips?from=Male&to=Gulhi&day=${day(200)}`);
+      assert.equal(far.trips.length, 0);
+      assert.ok(far.next.length > 0 && far.next.length <= 4 && far.next.every(d => d >= day(0) && d < day(200)), JSON.stringify(far.next));
+      assert.deepEqual(far.next, [...far.next].sort());
+      assert.ok((await get(`${pub}/trips?from=Male&to=Gulhi&day=${far.next[0]}`)).trips.length > 0);
+      const none = await get(`${pub}/trips?from=Male&to=Addu&day=${day(3)}`);
+      assert.deepEqual([none.trips, none.next], [[], []]);
       // Bought: kept for two hours, told where to pay, nothing private shown.
       const r = await post(`${pub}/trips/${T3.id}/bookings`, { ...booking([1, 2], { from: 0, to: 1 }), method: 'cash', people: [{ name: 'V', seat: '1', visitor: true, idNo: 'X99' }, { name: 'K', seat: '2', child: true }] });
       const ticket = await get(`${pub}/tickets/${r.code.toLowerCase()}`);

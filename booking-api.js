@@ -682,9 +682,12 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const date = dateOf(req.query.day), a = rules.plain(req.query.from), b = rules.plain(req.query.to);
       if(!date || Number.isNaN(date) || !a || !b) return no(res, 400, 'Choose where you go and the day.');
       await releaseAll();
-      const found = (await publicTrips(date, req.query.boat || null)).map(t => ({ t, from: t.run.stops.map(rules.plain).indexOf(a), to: t.run.stops.map(rules.plain).indexOf(b) }))
+      const going = list => list.map(t => ({ t, from: t.run.stops.map(rules.plain).indexOf(a), to: t.run.stops.map(rules.plain).indexOf(b) }))
         .filter(x => x.from >= 0 && x.to > x.from && rules.selling(stepOf(x.t), x.from, true, Date.now()));
-      res.json({ ok:true, trips: await Promise.all(found.map(async ({ t, from, to }) => ({ id: t.id, boatName: t.boat_name, day: t.day, leaves: t.leaves, stops: t.run.stops, from, to, fare: t.run.fares[`${from}-${to}`], left: (await freeSeats(t, from, to)).size }))) });
+      const found = going(await publicTrips(date, req.query.boat || null));
+      // Nothing that day: the nearest days with this trip.
+      const next = found.length ? [] : [...new Set(going(await publicTrips(null, req.query.boat || null)).map(x => x.t.day))].sort((x, y) => Math.abs(Date.parse(x) - Date.parse(date)) - Math.abs(Date.parse(y) - Date.parse(date))).slice(0, 4).sort();
+      res.json({ ok:true, next, trips: await Promise.all(found.map(async ({ t, from, to }) => ({ id: t.id, boatName: t.boat_name, day: t.day, leaves: t.leaves, stops: t.run.stops, from, to, fare: t.run.fares[`${from}-${to}`], left: (await freeSeats(t, from, to)).size }))) });
     }));
     app.get(`${open}/trips/:tripId`, limit('trip', 240, 10), answer(async (req, res) => {
       await release(req.params.tripId);

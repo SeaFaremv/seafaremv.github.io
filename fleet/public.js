@@ -132,11 +132,15 @@ function myTicketList(data){
     <div class="fl-stack">${sfBtn(t('Book a speedboat'), arDo('open', 'book'))}<button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button></div>`;
 }
 function searchScreen(data){
-  const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2)), pick = (id, label, v) => `<label for="find-${id}">${t(label)}</label><select id="find-${id}"><option value="">${t('Choose')}</option>${data.stops.map(s => `<option ${s === v ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>`;
+  const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2));
+  // The places boats sell tickets to; before there are any, every island.
+  const options = (list, v) => list.map(s => `<option ${s === v ? 'selected' : ''}>${esc(s)}</option>`).join('');
+  const places = v => data.stops.length ? options(data.stops, v) : Object.entries(MALDIVES_ATOLLS).map(([atoll, list]) => `<optgroup label="${esc(atoll)}">${options(list, v)}</optgroup>`).join('');
+  const pick = (id, label, v) => `<label for="find-${id}">${t(label)}</label><select id="find-${id}"><option value="">${t('Choose')}</option>${places(v)}</select>`;
   return `<h2>${t('Book a speedboat')}</h2><p>${t('Pick your seats and pay by bank transfer.')}</p>
     ${mine.length ? sfGroup(t('My tickets')) + sfList(mine.map(x => sfLine(x.title.split(', ')[0], `${dayName(x.day)}, ${spaced(x.code)}`, '', arDo('open', `t/${x.code}`)))) : ''}
-    ${data.stops.length ? `<form id="public-find" class="sf-card" novalidate>${pick('from', 'From', trip4.from)}${pick('to', 'To', trip4.to)}<label for="find-day">${t('Day')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
-      <div class="pin-error" id="find-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg">${t('Find trips')}</button></form>` : sfEmpty(t('No trips are on sale right now.'))}
+    <form id="public-find" class="sf-card" novalidate>${pick('from', 'From', trip4.from)}${pick('to', 'To', trip4.to)}<label for="find-day">${t('Date')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
+      <div class="pin-error" id="find-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg">${t('Search trips')}</button></form>
     <form id="public-code" style="margin-top:18px;"><label for="code-text">${t('Have a ticket code?')}</label><div class="sf-two"><input type="text" id="code-text" autocapitalize="characters" autocomplete="off" maxlength="14"><button type="submit" class="btn btn-ghost">${t('Open')}</button></div></form>
     <button type="button" class="btn btn-ghost" ${arDo('open', '')} style="width:100%;border-color:transparent;margin-top:10px;">${t('Back to the first page')}</button>`;
 }
@@ -149,7 +153,7 @@ passenger.wire = root => {
   root.querySelector('#public-find')?.addEventListener('submit', e => {
     e.preventDefault();
     Object.assign(trip4, { from: v('find-from'), to: v('find-to'), day: v('find-day') });
-    const wrong = !trip4.from || !trip4.to || !trip4.day ? 'Choose where you go and the day.' : trip4.from === trip4.to ? 'Choose two different places.' : '';
+    const wrong = !trip4.from || !trip4.to || !trip4.day ? 'Choose from, to and the date.' : trip4.from === trip4.to ? 'Choose two different places.' : '';
     document.getElementById('find-error').textContent = wrong && t(wrong);
     if(!wrong) passenger.go('trips');
   });
@@ -158,7 +162,8 @@ passenger.wire = root => {
 function foundTrips(data){
   const card = x => `<button type="button" class="fl-card fl-tap" ${x.left ? arDo('trip', `${x.id}|${x.from}|${x.to}`) : 'disabled'}><div class="fl-top"><b class="trip-time">${x.leaves}</b><div><b>${esc(x.boatName)}</b><small>${esc(fareWord(x.fare))}</small>${x.from ? `<small>${esc(tf('Comes from {place}, so it can be later.', { place: x.stops[0] }))}</small>` : ''}</div>${x.left ? fleetPill('delivered', countOf(x.left, '1 seat left', '{n} seats left')) : fleetPill('pending', t('Full'))}</div></button>`;
   return `${sfBack(arGo(''), t('Back'))}<h2>${esc(sfWay([trip4.from, trip4.to]))}</h2>${sfStepper(esc(dayName(trip4.day)), trip4.day > todayHere() ? arDo('day', dayPlus(trip4.day, -1)) : 'disabled', arDo('day', dayPlus(trip4.day, 1)))}
-    ${data.trips.map(card).join('') || sfEmpty(t('No trips on this day.'))}`;
+    ${data.trips.map(card).join('') || sfEmpty(t((data.next || []).length ? 'No trips on this day.' : 'No boat sells tickets for this trip right now.'))}
+    ${(data.next || []).length ? sfGroup(t('Days with trips')) + sfList(data.next.map(d => sfLine(dayName(d), '', '', arDo('day', d)))) : ''}`;
 }
 function publicSeats(data){
   const x = data.trip, taken = new Set(x.taken);
