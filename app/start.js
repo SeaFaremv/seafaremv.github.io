@@ -27,3 +27,14 @@ function putOnSide(){
 }
 const siteLink = hash => `${location.origin}/${sideOf(hash)}/${hash === 'customer' ? '' : '#' + hash}`;
 putOnSide();
+// The home screen icon opens the side it was added from. These are here from
+// the start: an iPhone keeps the first manifest of a page.
+function putHomeScreen(){
+  const side = location.pathname.split('/')[1], own = side === 'admin' || side === 'customer' ? side : '';
+  const name = document.createElement('meta'), link = document.createElement('link');
+  name.name = 'apple-mobile-web-app-title';
+  name.content = { admin: 'seePlan Super Admin', customer: 'seePlan Customer' }[own] || 'seePlan';
+  Object.assign(link, { rel: 'manifest', id: 'webapp-manifest-link', href: own ? `/manifest-${own}.json` : '/manifest.json' });
+  document.head.append(name, link);
+}
+putHomeScreen();

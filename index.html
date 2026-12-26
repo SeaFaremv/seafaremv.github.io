@@ -6,25 +6,19 @@
 <title>seePlan</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob: https://seafare.onrender.com; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<script src="/app/start.js?v=42"></script>
+<script src="/app/start.js?v=43"></script>
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<!-- Home screen icon + name (see applyHomeScreenBranding() -- it rewrites
-     apple-mobile-web-app-title and the manifest link below based on which
-     link this is -- owner/staff/manager/admin/customer -- before the
-     person taps "Add to Home Screen", so the icon label matches which
-     app they were actually given a link to. iOS reads apple-touch-icon +
-     apple-mobile-web-app-title; Android/Chrome reads the linked
-     manifest.json's name/short_name/icons -- both are covered here. -->
+<!-- Home screen icon + name: start.js adds the name and the manifest of this
+     side before anything loads, because an iPhone keeps the first ones it
+     sees. applyHomeScreenBranding() makes them more exact later. -->
 <link rel="icon" href="/favicon.ico?v=2">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="seePlan">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#2FD1C5">
-<link rel="manifest" id="webapp-manifest-link" href="/manifest.json">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500&display=swap" rel="stylesheet">
 <style>
@@ -1809,23 +1803,23 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=42">
-<link rel="stylesheet" href="/fleet/glass.css?v=42">
-<script src="/fleet/fleet.js?v=42"></script>
-<script src="/fleet/area.js?v=42"></script>
-<script src="/fleet/staff.js?v=42"></script>
-<script src="/fleet/crew.js?v=42"></script>
-<script src="/fleet/signin.js?v=42"></script>
-<script src="/fleet/number.js?v=42"></script>
-<script src="/fleet/company.js?v=42"></script>
-<script src="/fleet/booking.js?v=42"></script>
-<script src="/fleet/money.js?v=42"></script>
-<script src="/fleet/places.js?v=42"></script>
-<script src="/fleet/cargo-plan.js?v=42"></script>
-<script src="/fleet/public.js?v=42"></script>
-<script src="/fleet/notices.js?v=42"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=43">
+<link rel="stylesheet" href="/fleet/glass.css?v=43">
+<script src="/fleet/fleet.js?v=43"></script>
+<script src="/fleet/area.js?v=43"></script>
+<script src="/fleet/staff.js?v=43"></script>
+<script src="/fleet/crew.js?v=43"></script>
+<script src="/fleet/signin.js?v=43"></script>
+<script src="/fleet/number.js?v=43"></script>
+<script src="/fleet/company.js?v=43"></script>
+<script src="/fleet/booking.js?v=43"></script>
+<script src="/fleet/money.js?v=43"></script>
+<script src="/fleet/places.js?v=43"></script>
+<script src="/fleet/cargo-plan.js?v=43"></script>
+<script src="/fleet/public.js?v=43"></script>
+<script src="/fleet/notices.js?v=43"></script>
 
-<script src="/app/app.js?v=42"></script>
-<script src="/fleet/motion.js?v=42"></script>
+<script src="/app/app.js?v=43"></script>
+<script src="/fleet/motion.js?v=43"></script>
 </body>
 </html>
