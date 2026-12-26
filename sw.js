@@ -8,7 +8,7 @@ self.addEventListener('push', event => {
   let data = {};
   try{ data = event.data ? event.data.json() : {}; }catch(e){ /* not ours: the words below */ }
   event.waitUntil(Promise.all([
-    self.registration.showNotification(data.title || 'Seaply', {
+    self.registration.showNotification(data.title || 'seePlan', {
       body: data.body || 'You have a new notification.',
       icon: '/icon-192.png', badge: '/icon-192.png', tag: data.tag || 'seafare',
       data: { url: data.url || '/' },

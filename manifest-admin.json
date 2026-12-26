@@ -1,6 +1,6 @@
 {
-  "name": "Seaply Super Admin",
-  "short_name": "Seaply Admin",
+  "name": "seePlan Super Admin",
+  "short_name": "seePlan Admin",
   "start_url": "/admin/",
   "scope": "/",
   "display": "standalone",

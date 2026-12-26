@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>Seaply</title>
+<title>seePlan</title>
 <script>
 // Three addresses, one page: /fleet/ for owners and staff, /customer/ for
 // customers and /admin/ for the super admin. The index.html in each of those
@@ -47,7 +47,7 @@ putOnSide();
 <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Seaply">
+<meta name="apple-mobile-web-app-title" content="seePlan">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#2FD1C5">
 <link rel="manifest" id="webapp-manifest-link" href="/manifest.json">
@@ -940,7 +940,7 @@ putOnSide();
      stack on its own (they don't fit side by side under ~480px), but the
      leftover space was tight enough on a phone screen that the second
      (Pro) card could get pushed below the fold. The header's brand row
-     (logo, "Seaply", the clock) stays visible -- only the row below it
+     (logo, "seePlan", the clock) stays visible -- only the row below it
      (role pill, settings/theme icons -- already hidden via
      hideNormalShell() regardless) took up extra height, so the plan
      panel now just flows normally in the page below the clock instead of
@@ -1793,7 +1793,7 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
       </div>
       <div>
         <div class="brand-name-wrap">
-          <h1>Seaply</h1>
+          <h1>seePlan</h1>
           <span id="pro-badge" class="pro-badge-inline" style="display:none;"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8l4 4 5-7 5 7 4-4-2 10H5L3 8z"/></svg></span>
         </div>
         <span id="clock">by viyafaari.app</span>
@@ -1835,21 +1835,21 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=40">
-<link rel="stylesheet" href="/fleet/glass.css?v=40">
-<script src="/fleet/fleet.js?v=40"></script>
-<script src="/fleet/area.js?v=40"></script>
-<script src="/fleet/staff.js?v=40"></script>
-<script src="/fleet/crew.js?v=40"></script>
-<script src="/fleet/signin.js?v=40"></script>
-<script src="/fleet/number.js?v=40"></script>
-<script src="/fleet/company.js?v=40"></script>
-<script src="/fleet/booking.js?v=40"></script>
-<script src="/fleet/money.js?v=40"></script>
-<script src="/fleet/places.js?v=40"></script>
-<script src="/fleet/cargo-plan.js?v=40"></script>
-<script src="/fleet/public.js?v=40"></script>
-<script src="/fleet/notices.js?v=40"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=41">
+<link rel="stylesheet" href="/fleet/glass.css?v=41">
+<script src="/fleet/fleet.js?v=41"></script>
+<script src="/fleet/area.js?v=41"></script>
+<script src="/fleet/staff.js?v=41"></script>
+<script src="/fleet/crew.js?v=41"></script>
+<script src="/fleet/signin.js?v=41"></script>
+<script src="/fleet/number.js?v=41"></script>
+<script src="/fleet/company.js?v=41"></script>
+<script src="/fleet/booking.js?v=41"></script>
+<script src="/fleet/money.js?v=41"></script>
+<script src="/fleet/places.js?v=41"></script>
+<script src="/fleet/cargo-plan.js?v=41"></script>
+<script src="/fleet/public.js?v=41"></script>
+<script src="/fleet/notices.js?v=41"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -2459,12 +2459,12 @@ function openAdminMenu(btn){
 // the static HTML shell outside any JS template literal, so they can't
 // use ${t(...)} inline -- this keeps them in sync on load and on toggle.
 function applyStaticTranslations(){
-  document.title = t('Seaply');
+  document.title = t('seePlan');
   const brandMark = document.getElementById('brand-logo-btn');
   if(brandMark) brandMark.title = t('Refresh');
   const h1 = document.querySelector('header.app-head h1');
   if(h1){
-    const name = t('Seaply');
+    const name = t('seePlan');
     // Belt-and-suspenders against this ever wrapping onto two lines --
     // set directly as an inline style, which no external stylesheet rule
     // can override, on top of the equivalent CSS rule on .brand h1.
@@ -2499,7 +2499,7 @@ function applyHomeScreenBranding(rawHash){
   } else if(sideOf(rawHash) === 'customer'){
     suffix = 'Customer'; manifestFile = 'manifest-customer.json';
   }
-  const label = suffix ? `Seaply ${suffix}` : 'Seaply';
+  const label = suffix ? `seePlan ${suffix}` : 'seePlan';
   const titleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
   if(titleMeta) titleMeta.setAttribute('content', label);
   const manifestLink = document.getElementById('webapp-manifest-link');
@@ -2924,7 +2924,7 @@ function buildInvoiceImageNode(s){
   // Always in English, regardless of the app's current language -- this
   // is what actually gets shared with the customer, and should stay
   // consistent no matter what language the owner/staff has the app set to.
-  const boatName = _boatNameCache[CURRENT_BOAT_ID] || 'Seaply';
+  const boatName = _boatNameCache[CURRENT_BOAT_ID] || 'seePlan';
   const node = document.createElement('div');
   node.id = 'invoice-share-image-node';
   node.style.cssText = 'position:fixed;left:-9999px;top:0;width:380px;background:#ffffff;font-family:Figtree,sans-serif;color:#16283A;padding:24px;';
@@ -2972,7 +2972,7 @@ function buildInvoiceImageNode(s){
         ${state.settings.bankAccountNumber ? `<div style="font-family:'Figtree',sans-serif;">${escapeHtml(state.settings.bankAccountNumber)}</div>` : ''}
       </div>
     ` : ''}
-    <div style="margin-top:20px;text-align:center;font-size:calc(11.5px * var(--en-scale));color:#B8C4CE;">Seaply by viyafaari.app</div>
+    <div style="margin-top:20px;text-align:center;font-size:calc(11.5px * var(--en-scale));color:#B8C4CE;">seePlan by viyafaari.app</div>
   `;
   document.body.appendChild(node);
   return node;
@@ -5625,7 +5625,7 @@ async function handleProPaymentConfirmed(){
   }
 }
 
-// Animated teal check + a small "Seaply Pro" mark, held for ~2s so the
+// Animated teal check + a small "seePlan Pro" mark, held for ~2s so the
 // confirmation actually registers before moving on. Same single
 // rgba(0,0,0,0.5) overlay treatment as every other popup in the app.
 // Small non-blocking confirmation that shows itself and disappears again
@@ -5664,7 +5664,7 @@ function showProActivatedAnimation(){
             style="animation:pro-check-mark 0.35s ease-out 0.4s forwards;"/>
         </svg>
         <h3 style="margin-bottom:4px;">${t('Payment Successful')}</h3>
-        <div style="font-family:'Figtree',sans-serif;color:var(--teal);font-weight:500;font-size:calc(15px * var(--en-scale));">Seaply Pro</div>
+        <div style="font-family:'Figtree',sans-serif;color:var(--teal);font-weight:500;font-size:calc(15px * var(--en-scale));">seePlan Pro</div>
         <p class="sub" style="margin:8px 0 0;">${t('Pro is now active for your organization.')}</p>
       </div>
     `;
@@ -7862,7 +7862,7 @@ function openRatesDownloadFormatPopup(){
     const boatName = _boatNameCache[CURRENT_BOAT_ID] || await getCurrentBoatName();
     const payload = JSON.stringify({ seafareRatesExport: true, boatName, exportedAt: new Date().toISOString(), rates: state.rates }, null, 2);
     const dataUrl = 'data:application/json;charset=utf-8,' + encodeURIComponent(payload);
-    const filename = `seaply-rates-${(boatName||'boat').replace(/[^a-z0-9]+/gi,'-').toLowerCase()}.json`;
+    const filename = `seeplan-rates-${(boatName||'boat').replace(/[^a-z0-9]+/gi,'-').toLowerCase()}.json`;
     downloadDataUrl(dataUrl, filename);
     closeRatesDownloadFormatPopup();
   });
@@ -7876,7 +7876,7 @@ function openRatesDownloadFormatPopup(){
       ws['!cols'] = [{ wch: 36 }, { wch: 12 }];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, 'Rates');
-      const filename = `seaply-rates-${(boatName||'boat').replace(/[^a-z0-9]+/gi,'-').toLowerCase()}.xlsx`;
+      const filename = `seeplan-rates-${(boatName||'boat').replace(/[^a-z0-9]+/gi,'-').toLowerCase()}.xlsx`;
       XLSX.writeFile(wb, filename);
       closeRatesDownloadFormatPopup();
     }catch(e){
@@ -8769,7 +8769,7 @@ function renderMore(){
     ].map(x => x || ''))}
     <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}</div>
     <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>
-    <p class="made-by">Seaply<br>by <a href="https://viyafaari.app" target="_blank" rel="noopener">viyafaari.app</a></p>`;
+    <p class="made-by">seePlan<br>by <a href="https://viyafaari.app" target="_blank" rel="noopener">viyafaari.app</a></p>`;
   panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.go; }));
   wireMoreRows(panel);
   document.getElementById('settings-open').addEventListener('click', () => { settingsPart = ''; openSettingsPopup(); });
@@ -9104,7 +9104,7 @@ async function openQrScanner(o){
       if(code && code.data){
         if(o){
           if(o.onCode(code.data)){ cleanup(); return; }
-          statusEl.textContent = t('That is not a Seaply ticket.');
+          statusEl.textContent = t('That is not a seePlan ticket.');
           requestAnimationFrame(tick);
           return;
         }
@@ -9118,7 +9118,7 @@ async function openQrScanner(o){
             return;
           }
         }catch(e){ /* not a valid URL, fall through */ }
-        statusEl.textContent = t("That doesn't look like a Seaply QR code. Try again.");
+        statusEl.textContent = t("That doesn't look like a seePlan QR code. Try again.");
       }
     }
     requestAnimationFrame(tick);
@@ -9399,7 +9399,7 @@ function showAdminNotificationBanner(n){
   const title = typeLabels[n.type] || n.type || 'New notification';
   if(typeof Notification !== 'undefined' && Notification.permission === 'granted'){
     try{
-      const native = new Notification('Seaply Super Admin \u2014 ' + title, { body: n.message || '', tag: 'seafare-admin-' + n.id });
+      const native = new Notification('seePlan Super Admin \u2014 ' + title, { body: n.message || '', tag: 'seafare-admin-' + n.id });
       native.onclick = () => {
         window.focus();
         navigateToNotification(n);
@@ -11202,7 +11202,7 @@ function renderOrgLogin(){
   const area = document.getElementById('gate-area');
   area.innerHTML = `
     <div class="sf-welcome">
-      <h2>${t('Sign in to Seaply')}</h2>
+      <h2>${t('Sign in to seePlan')}</h2>
       <p>${t('Boat owners sign in with their mobile number and password.')}</p>
       <div class="sf-card">
         <label for="ol-mobile">${t('Your mobile number')}</label>
@@ -11213,7 +11213,7 @@ function renderOrgLogin(){
         <p class="fl-hint" id="ol-wait-note" style="display:none;">${t('This can take up to a minute if the server has been idle.')}</p>
         <button type="button" class="btn btn-primary btn-lg" id="ol-submit-btn">${t('Log In')}</button>
         <button type="button" class="btn-link" id="ol-forgot-link" style="margin-top:8px;">${t('Forgot password?')}</button>
-        <p class="sf-or">${t('New to Seaply?')}</p>
+        <p class="sf-or">${t('New to seePlan?')}</p>
         <button type="button" class="btn btn-ghost btn-lg" id="landing-signup-btn">${t('Create an account')}</button>
       </div>
       <button type="button" class="sf-choice" id="landing-staff-btn" style="margin-top:12px;"><span class="ic">${uiIcon('staff')}</span><span><b>${t('Staff sign in')}</b><small>${t('With your mobile number')}</small></span></button>
@@ -12590,6 +12590,6 @@ applyStaticTranslations();
 
 init();
 </script>
-<script src="/fleet/motion.js?v=40"></script>
+<script src="/fleet/motion.js?v=41"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 {
-  "name": "Seaply Owner",
-  "short_name": "Seaply Owner",
+  "name": "seePlan Owner",
+  "short_name": "seePlan Owner",
   "start_url": "/fleet/",
   "scope": "/",
   "display": "standalone",

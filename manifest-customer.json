@@ -1,6 +1,6 @@
 {
-  "name": "Seaply Customer",
-  "short_name": "Seaply Customer",
+  "name": "seePlan Customer",
+  "short_name": "seePlan Customer",
   "start_url": "/customer/",
   "scope": "/",
   "display": "standalone",

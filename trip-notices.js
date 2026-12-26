@@ -101,7 +101,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     if((from || null) === (to || null)) return;
     const boats = await sql`SELECT id, name FROM boats WHERE id = ANY(${[from, to].filter(Boolean)}::text[])`, name = id => (boats.find(b => b.id === id) || {}).name || 'a boat';
     await send([personOf(personId)], to
-      ? { title: `You are assigned to ${name(to)}`, body: from ? `Until now you were on ${name(from)}. Open Seaply to see your trips.` : 'Open Seaply to see your trips.', url: '/fleet/' }
+      ? { title: `You are assigned to ${name(to)}`, body: from ? `Until now you were on ${name(from)}. Open seePlan to see your trips.` : 'Open seePlan to see your trips.', url: '/fleet/' }
       : { title: `You are off ${name(from)}`, body: 'Wait until the management assigns you a job.', url: '/fleet/' }, await whoOf(session));
   });
 

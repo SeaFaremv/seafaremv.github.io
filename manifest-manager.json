@@ -1,6 +1,6 @@
 {
-  "name": "Seaply Manager",
-  "short_name": "Seaply Manager",
+  "name": "seePlan Manager",
+  "short_name": "seePlan Manager",
   "start_url": "/fleet/",
   "scope": "/",
   "display": "standalone",

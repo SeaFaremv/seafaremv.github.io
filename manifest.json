@@ -1,6 +1,6 @@
 {
-  "name": "Seaply",
-  "short_name": "Seaply",
+  "name": "seePlan",
+  "short_name": "seePlan",
   "start_url": "/fleet/",
   "scope": "/",
   "display": "standalone",

@@ -35,10 +35,10 @@ const staff = createArea({
       if(!(await staff.ask('Give a new PIN?', `${p.name}. ${t('A PIN they have now stops working, and their phone is signed out.')}`))) return;
       const r = await staff.act('POST', staffPath(`/people/${id}/pin`), {}, { button: b, say: '' });
       if(r) await askChoice(tf('PIN for {name}: {pin}', { name: p.name, pin: r.pin }), t(p.signIn === 'manager' ? 'It is shown only now. They open the manager link and enter it.' : 'It is shown only now. They open the staff link, choose \u201cI got a PIN from the boat owner\u201d and enter it.'), [{ label: t('Send the PIN'), value: true, main: true }])
-        .then(go => { if(go) shareText(`${tf(p.signIn === 'manager' ? '{name}, sign in to Seaply as manager of {boat}.' : '{name}, sign in to Seaply as staff of {boat}.', { name: p.name, boat: boatNameOf(staff.get(staffPath()), r.boatId) })}\nPIN: ${r.pin}\n${siteLink(`${p.signIn === 'manager' ? 'manager' : 'staff'}/${r.boatId}`)}`); });
+        .then(go => { if(go) shareText(`${tf(p.signIn === 'manager' ? '{name}, sign in to seePlan as manager of {boat}.' : '{name}, sign in to seePlan as staff of {boat}.', { name: p.name, boat: boatNameOf(staff.get(staffPath()), r.boatId) })}\nPIN: ${r.pin}\n${siteLink(`${p.signIn === 'manager' ? 'manager' : 'staff'}/${r.boatId}`)}`); });
     },
     settings: () => { state.settingsTab = 'staff'; location.hash = 'settings'; },
-    sendlink: id => { const p = staffPerson(id); shareText(`${tf('{name}, sign in to Seaply as staff of {boat} with your mobile number {n}:', { name: p.name, boat: boatNameOf(staff.get(staffPath()), p.boatId), n: p.mobile })}\n${staffLink(p)}`); },
+    sendlink: id => { const p = staffPerson(id); shareText(`${tf('{name}, sign in to seePlan as staff of {boat} with your mobile number {n}:', { name: p.name, boat: boatNameOf(staff.get(staffPath()), p.boatId), n: p.mobile })}\n${staffLink(p)}`); },
     copylink: id => { const p = staffPerson(id); copyText(p.signIn === 'manager' ? managerLink(p) : staffLink(p)); },
     edit: id => staff.openForm(personForm(staffPerson(id))),
     terms: id => staff.openForm(termsForm(staffPerson(id))),

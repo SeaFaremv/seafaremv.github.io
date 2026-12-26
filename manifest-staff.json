@@ -1,6 +1,6 @@
 {
-  "name": "Seaply Staff",
-  "short_name": "Seaply Staff",
+  "name": "seePlan Staff",
+  "short_name": "seePlan Staff",
   "start_url": "/fleet/",
   "scope": "/",
   "display": "standalone",

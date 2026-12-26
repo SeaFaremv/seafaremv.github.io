@@ -1,4 +1,4 @@
-# Seaply
+# seePlan
 
 A mobile-first cargo dispatch app for inter-island ferry operations. Multi-
 tenant: any number of organizations, each with their own boat(s), staff,
