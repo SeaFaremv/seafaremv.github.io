@@ -142,11 +142,11 @@ const goodStops = (run, from, to) => Number.isInteger(from) && Number.isInteger(
 const sumOf = (people, usd) => round(people.filter(p => p.usd === usd).reduce((n, p) => n + p.fare, 0));
 
 // Who travels, with a free seat for each. `free` is the set of seat numbers.
-function cleanBooking(raw, run, free, isPublic){
+function cleanBooking(raw, run, free, isPublic, most = PUBLIC_MAX){
   const v = raw || {}, people = Array.isArray(v.people) ? v.people : [], name = text(v.name, 80), mobile = anyMobile(v.mobile);
   if(!goodStops(run, v.from, v.to)) return { error: 'Choose where the trip starts and ends.' };
   if(!people.length) return { error: 'Choose at least one seat.' };
-  if(people.length > (isPublic ? PUBLIC_MAX : COUNTER_MAX)) return { error: 'That is too many people for one booking.' };
+  if(people.length > (isPublic ? most : COUNTER_MAX)) return { error: 'That is too many people for one booking.' };
   if(!name) return { error: 'Enter the name.' };
   if(!mobile) return { error: 'Check the mobile number.' };
   const out = [];
@@ -173,9 +173,9 @@ function nextStep(trip){
   return { step, status: step >= lastStep(trip) ? 'done' : 'sea', leaving: step % 2 === 1 };
 }
 // Can a seat from this stop still be sold?
-function selling(trip, from, isPublic, now){
+function selling(trip, from, isPublic, now, closes = PUBLIC_CLOSES){
   if(!['open', 'sea'].includes(trip.status) || trip.step > 2 * from) return false;
-  return !isPublic || (trip.status === 'open' && now < leavesAt(trip) - PUBLIC_CLOSES);
+  return !isPublic || (trip.status === 'open' && now < leavesAt(trip) - closes);
 }
 // When passengers may come on board: some minutes before it leaves.
 function boards(trip, mins){

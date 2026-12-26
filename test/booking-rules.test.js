@@ -34,6 +34,7 @@ test('a booking has a name, a number and a free seat for everyone', () => {
   assert.match(r.cleanBooking(ok, old, free, true).error, /tourist price/);
   for(const bad of [{ from: 2, to: 0 }, { from: 0, to: 3 }, { mobile: '12' }, { name: '' }, { people: [] }, { people: [{ name: 'A', seat: '1' }, { name: 'B', seat: '1' }] }, { people: [{ name: '', seat: '1' }] }]) assert.ok(r.cleanBooking({ ...ok, ...bad }, route, free, true).error, JSON.stringify(bad));
   assert.equal(r.cleanBooking({ ...ok, people: [{ name: 'A', seat: '7' }] }, route, free, true).taken, true);
+  assert.match(r.cleanBooking(ok, route, free, true, ok.people.length - 1).error, /too many/);
   assert.equal(r.cleanBooking({ ...ok, mobile: '+44 7700 900123' }, route, free, true).error, undefined);
 });
 test('children and infants have their own prices, and the owner sets the ages', () => {
@@ -67,6 +68,7 @@ test('when a seat can still be sold', () => {
   assert.equal(new Date(at).toISOString(), '2027-01-10T09:00:00.000Z');
   assert.equal(r.selling(t, 0, true, at - 31 * 60000), true);
   assert.equal(r.selling(t, 0, true, at - 29 * 60000), false);
+  assert.deepEqual([r.selling(t, 0, true, at - 29 * 60000, 15 * 60000), r.selling(t, 0, true, at - 31 * 60000, 3600000), r.selling(t, 0, true, at - 1, 0)], [true, false, true]);
   assert.equal(r.selling(t, 0, false, at + 3600000), true); // the boat is late and still here
   const sea = { ...t, status: 'sea', step: 1 };
   assert.deepEqual([r.selling(sea, 0, false, at), r.selling(sea, 1, false, at), r.selling(sea, 1, true, at)], [false, true, false]);

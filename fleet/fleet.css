@@ -168,6 +168,7 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .sf-switch[aria-checked=true] > i{ background:var(--fill); }
 .sf-switch[aria-checked=true] > i::after{ inset-inline-start:21px; }
 .sf-switch:disabled{ opacity:.5; }
+.ad-number select{ width:auto;flex:none;margin:0;max-width:55%; }
 .btn.btn-app{ display:inline-flex;align-items:center;justify-content:center;background:var(--card);border:1px solid var(--line);color:var(--ink); }
 .app-icon{ width:22px;height:22px;flex:none;vertical-align:-5px;margin-inline-end:8px; }
 .pay-total{ text-align:center; }

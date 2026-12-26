@@ -7,6 +7,7 @@
 const sms = require('./sms');
 const createUsage = require('./admin-usage-api');
 const { answer, no } = require('./api-tools');
+const { SWITCHES, deedOf } = require('./app-switches');
 const { maldivesDay, day: dateOf, text } = require('./fleet-rules');
 
 const KEEP_LOG_DAYS = 365, MOST = 60;
@@ -28,11 +29,12 @@ const DEEDS = [
   ['POST', /^\/boat-requests\/([^/]+)\/reject$/, 'Refused a boat'],
   ['POST', /^\/settings\/credentials$/, 'Changed the admin sign-in'],
   ['POST', /^\/settings\/bank$/, 'Changed the bank accounts'],
+  ['POST', /^\/switches$/, deedOf],
   ['POST', /^\/message$/, b => `Sent a message: ${text(b.title, 60)}`],
   ['POST', /^\/sign-out-others$/, 'Signed out the other devices'],
 ];
 
-module.exports = function createAdmin({ sql, auth, notify, booking, encrypted }){
+module.exports = function createAdmin({ sql, auth, notify, booking, switches, encrypted }){
   const { requireAdmin, limit } = auth, today = () => maldivesDay(Date.now());
 
   async function ensureSchema(){
@@ -116,9 +118,10 @@ module.exports = function createAdmin({ sql, auth, notify, booking, encrypted })
         tripsBetween(now, now),
         sql`SELECT count(*)::int AS n FROM boat_requests WHERE status = 'pending'`,
       ]);
+      const set = await switches.all();
       const on = trips.filter(t => t.status !== 'cancelled'), is = s => on.filter(t => t.status === s).length;
       res.json({
-        ok:true, today: now, waiting, leaving, boatRequests: asked.n, unread: n.unread,
+        ok:true, today: now, off: Object.keys(SWITCHES).filter(k => k !== 'autoSales' && !set[k]), waiting, leaving, boatRequests: asked.n, unread: n.unread,
         counts: { companies: n.companies, suspended: n.suspended, newCompanies: n.new_companies, speedboats: n.speedboats, cargo: n.cargo, staff: n.staff, customers: n.customers },
         trips: { all: on.length, open: is('open'), sea: is('sea'), done: is('done'), hidden: trips.filter(t => t.hidden && t.status === 'open').length }, week: { seats: n.seats, mvr: n.mvr, usd: n.usd },
         health: { messages: sms.ready(), lastMessage: sms.last(), phones: notify.ready(), encrypted, version: (process.env.RENDER_GIT_COMMIT || 'local').slice(0, 7) },

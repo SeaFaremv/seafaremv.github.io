@@ -104,6 +104,19 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   const A = await crew(await signUp()), B = await crew(await signUp());
   const admin = (await post('/api/admin/login', { username: 'boss', passkey: 'secret1' })).token;
   assert.ok(admin);
+  const flip = body => post('/api/admin/switches', body, admin);
+  await t.test('customers can\u2019t book until the super admin switches it on', async () => {
+    assert.equal((await get('/api/admin/switches', admin)).switches.customerTickets, false);
+    assert.ok((await get('/api/admin/overview', admin)).off.includes('customerTickets'));
+    const stops = await get('/api/public/speed/stops');
+    assert.deepEqual([stops.status, stops.closed, stops.stops], [200, true, []]);
+    for(const [m, p] of [['GET', 'trips?from=a&to=b&day=2030-01-01'], ['GET', 'trips/none?from=0&to=1'], ['POST', 'trips/none/bookings'], ['POST', 'TRIPS/none/Bookings/']]) assert.equal((await call(m, '/api/public/speed/' + p, { body: m === 'POST' ? {} : undefined })).switchedOff, 'customerTickets', p);
+    assert.equal((await get('/api/public/speed/tickets/ABCDEFGHJK')).status, 404); // tickets already booked still open
+    for(const bad of [{}, { customerTickets: 'yes' }, { other: true }, { mostSeats: 7 }, { constructor: true }, { customerTickets: true, x: 1 }]) assert.equal((await flip(bad)).status, 400, JSON.stringify(bad));
+    assert.equal((await flip({ customerTickets: true })).switches.customerTickets, true);
+    assert.equal((await get('/api/public/speed/stops')).closed, undefined);
+    assert.equal((await get('/api/admin/log', admin)).log[0].what, 'Customers can book tickets: on');
+  });
 
   // [method, path, body, who may use it]
   const O = 'owner', M = 'manager', S = 'staff';
@@ -1713,8 +1726,57 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
   });
 
+  await t.test('what the super admin switches off is closed for everyone', async () => {
+    const S = await signUp({ ownerType: 'speedboat' }), C = await signUp({}), pub = '/api/public/';
+    const shut = async (key, method, p, body, token) => {
+      await flip({ [key]: false });
+      const no = await call(method, p, { body, token });
+      await flip({ [key]: true });
+      const yes = await call(method, p, { body, token });
+      assert.deepEqual([no.status, no.switchedOff, yes.switchedOff], [403, key, undefined], `${key} ${p}`);
+      return yes;
+    };
+    await shut('boatTickets', 'POST', `/api/speed/${S.boatId}/trips/none/bookings`, {}, S.token);
+    await shut('slips', 'POST', pub + 'speed/tickets/ABCDEFGHJK/slip', {});
+    await shut('cancels', 'POST', pub + 'speed/tickets/ABCDEFGHJK/cancel', {});
+    await shut('tracking', 'GET', `${pub}boats/${C.boatId}/track?q=7771234`);
+    await shut('newBoats', 'POST', '/api/boat-requests', {}, S.token);
+    await shut('newCompanies', 'POST', '/api/signup', {});
+    await shut('customerCargo', 'POST', `${pub}boats/${C.boatId}/shipments`, {});
+    await shut('newCustomers', 'POST', '/api/customer/start', { mobile: '7654098' });
+    assert.equal((await get('/api/public/boats/' + C.boatId)).sends, true);
+
+    // Loading: neither with the button nor in the saved list; one already loading goes on.
+    const list = `/api/data/${C.boatId}/trips`, trip = { id: 'sw-1', origin: 'Male', destinations: ['Gan'], date: '2099-01-01', departureTime: '10:00', active: true, finished: false, departed: false };
+    const save = value => call('PUT', list, { token: C.token, body: { value } });
+    await flip({ startLoading: false });
+    assert.equal((await save([trip])).status, 200);
+    assert.equal((await save([{ ...trip, loadingAt: new Date().toISOString() }])).switchedOff, 'startLoading');
+    assert.equal((await post(`/api/cargo/${C.boatId}/trips/sw-1/use`, {}, C.token)).switchedOff, 'startLoading');
+    await flip({ startLoading: true });
+    assert.equal((await post(`/api/cargo/${C.boatId}/trips/sw-1/use`, {}, C.token)).status, 200);
+    await flip({ startLoading: false });
+    assert.equal((await save((await get(list, C.token)).value.map(x => ({ ...x, location: 'T-Jetty' })))).status, 200);
+    await flip({ startLoading: true });
+
+    // Without accepting, the cargo of a customer is ready to load.
+    const cargo = { name: 'Ali', mobile: '7771234', island: 'Gan', receiverName: 'Mona', receiverMobile: '7775678' };
+    await flip({ cargoAccept: false });
+    const plain = await post(`${pub}boats/${C.boatId}/shipments`, cargo);
+    await flip({ cargoAccept: true });
+    const asked = await post(`${pub}boats/${C.boatId}/shipments`, cargo);
+    const all = (await get(`/api/data/${C.boatId}/shipments`, C.token)).value, of = id => all.find(x => x.id === id).asked;
+    assert.deepEqual([of(plain.id), of(asked.id)], [undefined, true]);
+
+    // A new speedboat company sells at once, or waits.
+    const sells = async id => (await q('SELECT sells FROM organizations WHERE id = $1', [id]))[0].sells;
+    await flip({ autoSales: true });
+    const quick = await signUp({ ownerType: 'speedboat' });
+    await flip({ autoSales: false });
+    assert.deepEqual([await sells(quick.organizationId), await sells(S.organizationId)], ['yes', 'waiting']);
+  });
   await t.test('admin addresses need the admin session', async () => {
-    const source = ['server.js', 'admin-api.js', 'admin-usage-api.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+    const source = ['server.js', 'admin-api.js', 'admin-usage-api.js', 'app-switches.js'].map(f => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
     const routes = [...source.matchAll(/^ *app\.(get|post|put|delete)\('(\/api\/admin\/[^']+)'/gm)].map(m => [m[1].toUpperCase(), m[2].replace(/:\w+/g, 'none')]).filter(r => r[1] !== '/api/admin/login');
     assert.ok(routes.length > 31);
     assert.ok(routes.some(r => r[1] === '/api/admin/overview'));

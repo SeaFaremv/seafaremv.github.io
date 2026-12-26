@@ -188,6 +188,7 @@ async function loadPublicBoat(){
     _boatNameCache[id] = boat.name;
     if(boat.kind === 'speedboat' && state.entryMode === 'customer'){ window.rememberBoat?.({ id, kind: boat.kind }); setTimeout(() => location.replace('#book/' + id), 0); }
     state.trips = boat.trip ? [boat.trip] : [];
+    state.cargoOpen = { sends: boat.sends !== false, finds: boat.finds !== false }; // what the Super Admin has left on
     Object.assign(state.settings, { tripDefaults: boat.contacts, language: boat.language, darkTheme: boat.darkTheme });
   }catch(e){
     console.error('loadPublicBoat failed', e);
@@ -4258,7 +4259,7 @@ function renderTrack(){
       return state.trackQuery === q ? data.shipments : null;
     }catch(e){
       console.error('track failed', e);
-      box.innerHTML = `<div class="empty">${t('Something went wrong. Try again.')}</div>`;
+      box.innerHTML = `<div class="empty">${t(e.status === 403 ? e.message : 'Something went wrong. Try again.')}</div>`;
       return null;
     }
   };
@@ -7030,13 +7031,13 @@ function renderCustomerStart(){
     return;
   }
   const trip = activeTrip(state.trips);
-  const open = trip && !trip.departed;
+  const open = trip && !trip.departed, { sends = true, finds = true } = state.cargoOpen || {};
   panel.innerHTML = `
     <div class="sf-welcome" style="padding-top:12px;">
       <h2>${t('What would you like to do?')}</h2>
-      <p>${open ? `${t('Next trip:')} <b>${escapeHtml(trip.origin)} \u2192 ${escapeHtml((trip.destinations||[]).join(', '))}</b>, ${fmtDMY(trip.date)}${trip.taking ? '' : `<br>${loadingWait(trip)}`}` : t('No trip is taking cargo right now.')}</p>
-      <button type="button" class="sf-choice main" data-c="checkin"><span class="ic">${uiIcon('cargo')}</span><span><b>${t('Send cargo')}</b><small>${t('Get a tracking code to share')}</small></span></button>
-      <button type="button" class="sf-choice" data-c="track"><span class="ic">${uiIcon('search')}</span><span><b>${t('Find my cargo')}</b><small>${t('Use a tracking code or mobile number')}</small></span></button>
+      <p>${!sends ? t('Sending cargo is not open right now.') : open ? `${t('Next trip:')} <b>${escapeHtml(trip.origin)} \u2192 ${escapeHtml((trip.destinations||[]).join(', '))}</b>, ${fmtDMY(trip.date)}${trip.taking ? '' : `<br>${loadingWait(trip)}`}` : t('No trip is taking cargo right now.')}</p>
+      ${!sends ? '' : `<button type="button" class="sf-choice main" data-c="checkin"><span class="ic">${uiIcon('cargo')}</span><span><b>${t('Send cargo')}</b><small>${t('Get a tracking code to share')}</small></span></button>`}
+      ${!finds ? '' : `<button type="button" class="sf-choice" data-c="track"><span class="ic">${uiIcon('search')}</span><span><b>${t('Find my cargo')}</b><small>${t('Use a tracking code or mobile number')}</small></span></button>`}
     </div>`;
   panel.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', () => { location.hash = customerHash(b.dataset.c); }));
 }
@@ -7045,6 +7046,10 @@ const loadingWait = trip => trip.loadingTime ? escapeHtml(tf('Loading starts at 
 function renderCheckin(){
   const panel = document.getElementById('panel');
   const trip = activeTrip(state.trips);
+  if(state.cargoOpen?.sends === false){
+    panel.innerHTML = `<h2>${t('Send cargo')}</h2><div class="empty" style="padding:48px 20px;">${t('Sending cargo is not open right now.')}</div>`;
+    return;
+  }
   if(!trip || trip.departed){
     panel.innerHTML = `<h2>${t('Send cargo')}</h2><div class="empty" style="padding:48px 20px;">${!trip
       ? t('Currently there are no trips scheduled. Please check back once the next trip is announced.')

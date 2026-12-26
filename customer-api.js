@@ -15,7 +15,7 @@ const STRANGERS_AN_HOUR = 100; // codes to numbers no boat has booked for
 const HAS_ONE = 'This number already has an account. Get a new PIN where you sign in to your boat, then use it here.';
 const EASY = /^(\d)\1+$|^(123456|654321|012345|123123)$/;
 
-module.exports = function createCustomers({ sql, auth, staff, staffSignIn, hashSecret, verifySecret }){
+module.exports = function createCustomers({ sql, auth, switches, staff, staffSignIn, hashSecret, verifySecret }){
   async function ensureSchema(){
     await sql`
       CREATE TABLE IF NOT EXISTS customers (
@@ -93,6 +93,7 @@ module.exports = function createCustomers({ sql, auth, staff, staffSignIn, hashS
       if(!w) return;
       if(w.name && req.body.newCode !== true) return res.json({ ok:true, next: 'pin', boat: w.boat.length > 0 });
       if(w.boat.length && !w.customer) return no(res, 409, HAS_ONE);
+      if(!w.name && !(await switches.all()).newCustomers) return switches.refuse(res, 'newCustomers');
       await giveCode(res, w, 'code');
     }));
 
@@ -100,6 +101,7 @@ module.exports = function createCustomers({ sql, auth, staff, staffSignIn, hashS
       const w = await findCustomer(req, res), { code, pin } = req.body || {}, name = w && (w.name || text(req.body.name, 80));
       if(!w) return;
       if(w.boat.length && !w.customer) return no(res, 409, HAS_ONE);
+      if(!w.name && !(await switches.all()).newCustomers) return switches.refuse(res, 'newCustomers');
       if(!name) return no(res, 400, 'Enter your name.');
       if(!/^\d{6}$/.test(String(pin || ''))) return no(res, 400, 'Choose a PIN of 6 numbers.');
       if(EASY.test(String(pin))) return no(res, 400, 'That PIN is too easy to guess. Choose another one.');

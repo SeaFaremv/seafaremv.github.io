@@ -18,7 +18,7 @@ const newCode = () => Array.from(crypto.randomBytes(10), n => LETTERS[n % 32]).j
 const cleanCode = v => String(v || '').toUpperCase().replace(/^SEAFARE:/, '').replace(/[^A-Z0-9]/g, '').slice(0, 10);
 const DAYS_AHEAD = 30;
 
-module.exports = function createBooking({ sql, auth, encryptField, decryptField, stoppedBy, notifyAdmin, allowOf, onTrip, tripCrew, notices }){
+module.exports = function createBooking({ sql, auth, encryptField, decryptField, stoppedBy, notifyAdmin, allowOf, onTrip, tripCrew, notices, switches }){
   const { requireBoat, limit, requireAdmin } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -265,6 +265,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       return same && same.trip_id === t.id ? { code: same.code } : { error: why };
     }
   }
+  const closing = set => set.closesMins * 60000;
   async function sellRequest(res, t, body, isPublic, more){
     const b = body || {}, sent = async () => (await sql`SELECT code, trip_id FROM speed_bookings WHERE id = ${b.id}`)[0];
     if(!goodId(b.id)) return no(res, 400, 'Something went wrong. Try again.');
@@ -273,9 +274,10 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     let found = await sent();
     if(found) return again(found);
     await release(t.id);
-    if(Number.isInteger(b.from) && !rules.selling(stepOf(t), b.from, isPublic, Date.now())) return no(res, 409, CLOSED);
+    const set = await switches.all();
+    if(Number.isInteger(b.from) && !rules.selling(stepOf(t), b.from, isPublic, Date.now(), closing(set))) return no(res, 409, CLOSED);
     const free = Number.isInteger(b.from) && Number.isInteger(b.to) ? await freeSeats(t, b.from, b.to) : new Set();
-    const { data, error, taken } = rules.cleanBooking(b, t.run, free, isPublic);
+    const { data, error, taken } = rules.cleanBooking(b, t.run, free, isPublic, set.mostSeats);
     if(taken && (found = await sent())) return again(found);
     if(error) return res.status(taken ? 409 : 400).json({ ok:false, taken: !!taken, error });
     if(isPublic){
@@ -309,8 +311,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         me.deck ? sql`SELECT t.id, t.day, t.leaves, t.run, b.name AS boat_name FROM speed_trips t JOIN boats b ON b.id = t.boat_id WHERE t.organization_id = ${org} AND t.status = 'open' AND t.day >= ${now} AND t.day <> ${show}
             AND ((t.boat_id = ${boatId} AND NOT COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false) AND NOT t.id = ANY(${me.away}::text[])) OR jsonb_exists(t.crew->'add', ${me.id})) ORDER BY t.day, t.leaves LIMIT 10` : [],
       ]);
+      const set = await switches.all();
       res.json({
-        ok:true, today: now, day: show, can, canSell: can.sell, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins,
+        ok:true, today: now, day: show, can, canSell: can.sell, counterOpen: set.boatTickets, customersOpen: set.customerTickets, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins,
         boats: boats.map(b => ({ id: b.id, name: b.name, layout: b.seats, seats: rules.seatList(b.seats).length, passengers: (b.fleet && b.fleet.passengers) || 0 })),
         routes: routes.map(r => ({ id: r.id, ...r.data })),
         schedules: schedules.map(x => ({ id: x.id, boatId: x.boat_id, routeId: x.route_id, back: x.back, days: x.days, leaves: x.leaves, from: x.from_day, to: x.to_day })),
@@ -429,7 +432,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       ]);
       // Who sails it, while it still can be changed: only for the owner and managers.
       const people = isLead(req.session) && ['open', 'sea'].includes(t.status) ? aboard : undefined;
-      res.json({ ok:true, can, canSell: can.sell, people, trip: { ...trips[0], boards: rules.boards(stepOf(t), t.board_mins), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
+      res.json({ ok:true, can, canSell: can.sell, counterOpen: (await switches.all()).boatTickets, people, trip: { ...trips[0], boards: rules.boards(stepOf(t), t.board_mins), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
         bookings: can.sell || can.board ? await bookingsWhere(rows, t.organization_id) : [], taken: seats.map(x => ({ seat: x.seat, leg: x.leg, bookingId: x.booking_id })), parcels: can.cargo ? parcels.map(showParcel) : [], crew: aboard.filter(p => CREW.includes(p.job) && !p.away.length).map(p => ({ name: p.name, job: p.job })) });
     }));
     // Who sails this one trip.
@@ -672,6 +675,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         ORDER BY t.day, t.leaves LIMIT 3000`;
     }
     app.get(`${open}/stops`, limit('stops', 120, 10), answer(async (req, res) => {
+      if(!(await switches.all()).customerTickets) return res.json({ ok:true, closed: true, stops: [], today: today() });
       const names = new Map();
       for(const t of await publicTrips(null, req.query.boat || null)) for(const s of t.run.stops) if(!names.has(rules.plain(s))) names.set(rules.plain(s), s);
       res.json({ ok:true, stops: [...names.values()].sort((a, b) => a.localeCompare(b)), today: today() });
@@ -680,8 +684,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const date = dateOf(req.query.day), a = rules.plain(req.query.from), b = rules.plain(req.query.to);
       if(!date || Number.isNaN(date) || !a || !b) return no(res, 400, 'Choose where you go and the day.');
       await releaseAll();
+      const closes = closing(await switches.all());
       const going = list => list.map(t => ({ t, from: t.run.stops.map(rules.plain).indexOf(a), to: t.run.stops.map(rules.plain).indexOf(b) }))
-        .filter(x => x.from >= 0 && x.to > x.from && rules.selling(stepOf(x.t), x.from, true, Date.now()));
+        .filter(x => x.from >= 0 && x.to > x.from && rules.selling(stepOf(x.t), x.from, true, Date.now(), closes));
       const found = going(await publicTrips(date, req.query.boat || null));
       // Nothing that day: the nearest days with this trip.
       const next = found.length ? [] : [...new Set(going(await publicTrips(null, req.query.boat || null)).map(x => x.t.day))].sort((x, y) => Math.abs(Date.parse(x) - Date.parse(date)) - Math.abs(Date.parse(y) - Date.parse(date))).slice(0, 4).sort();
@@ -691,8 +696,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       await release(req.params.tripId);
       const t = await tripRow(req.params.tripId), from = Number(req.query.from), to = Number(req.query.to);
       if(!isPublicTrip(t) || !(from >= 0 && from < to && to < t.run.stops.length)) return no(res, 404, 'This trip is no longer here.');
-      if(!rules.selling(stepOf(t), from, true, Date.now())) return no(res, 409, CLOSED);
-      res.json({ ok:true, trip: { id: t.id, boatName: t.boat_name, day: t.day, leaves: t.leaves, stops: t.run.stops, from, to, fare: t.run.fares[`${from}-${to}`], childPct: t.run.childPct, ages: t.run.ages, off: t.run.off, layout: layoutOf(t), taken: [...await takenSeats(t.id, from, to)], holdHours: t.hold_hours, most: rules.PUBLIC_MAX } });
+      const set = await switches.all();
+      if(!rules.selling(stepOf(t), from, true, Date.now(), closing(set))) return no(res, 409, CLOSED);
+      res.json({ ok:true, trip: { id: t.id, boatName: t.boat_name, day: t.day, leaves: t.leaves, stops: t.run.stops, from, to, fare: t.run.fares[`${from}-${to}`], childPct: t.run.childPct, ages: t.run.ages, off: t.run.off, layout: layoutOf(t), taken: [...await takenSeats(t.id, from, to)], holdHours: t.hold_hours, most: set.mostSeats } });
     }));
     app.post(`${open}/trips/:tripId/bookings`, limit('book', 20, 60), answer(async (req, res) => {
       const t = await tripRow(req.params.tripId);
@@ -762,6 +768,10 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     const other = kind === 'speedboat' ? 'cargo' : 'speedboat';
     await sql`UPDATE organizations SET owner_type = 'both' WHERE id = ${organizationId} AND owner_type = ${other}`;
     if(kind !== 'speedboat') return;
+    if((await switches.all()).autoSales){ // switched on: nobody has to wait
+      await sql`UPDATE organizations SET sells = 'yes' WHERE id = ${organizationId} AND sells = 'no'`;
+      return;
+    }
     const now = await sql`UPDATE organizations SET sells = 'waiting' WHERE id = ${organizationId} AND sells = 'no' RETURNING boat_name, owner_name`;
     if(now.length) await notifyAdmin('sales_request', `${now[0].owner_name} (${now[0].boat_name}) has a speedboat. Allow them to sell tickets to the public?`, { type:'organization', id: organizationId });
   }

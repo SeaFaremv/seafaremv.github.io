@@ -133,7 +133,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
 
   const cargoSent = (organizationId, boatId, s, ids) => tell(async () => {
     const [boat] = await sql`SELECT name FROM boats WHERE id = ${boatId}`;
-    await send([...await leadsOf(organizationId, boatId), ...ids.map(personOf)], { title: 'Cargo to accept', body: `${s.name} to ${s.receiverName}, ${s.island}. ${boat.name}.`, url: `/fleet/#go/${boatId}` });
+    await send([...await leadsOf(organizationId, boatId), ...ids.map(personOf)], { title: s.asked ? 'Cargo to accept' : 'New cargo from a customer', body: `${s.name} to ${s.receiverName}, ${s.island}. ${boat.name}.`, url: `/fleet/#go/${boatId}` });
   });
 
   return { dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };

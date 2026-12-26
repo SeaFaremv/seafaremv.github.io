@@ -7,7 +7,7 @@
 
 const ADMIN_TABS = [['', 'home', 'Home'], ['companies', 'fleet', 'Companies'], ['trips', 'route', 'Trips'], ['tickets', 'seat', 'Tickets'], ['more', 'more', 'More']];
 // The tab a page belongs to.
-const ADMIN_UNDER = { company: 'companies', boat: 'companies', usage: '', notes: '', people: 'more', blocked: 'more', log: 'more', settings: 'more', requests: 'more', proRequests: 'more', payments: 'more' };
+const ADMIN_UNDER = { company: 'companies', boat: 'companies', usage: '', notes: '', people: 'more', blocked: 'more', log: 'more', settings: 'more', rules: 'more', requests: 'more', proRequests: 'more', payments: 'more' };
 const ADMIN_NOTES = {
   new_signup: 'New company', resignup_after_deletion: 'Signed up again after being deleted', new_boat: 'New boat', boat_deleted: 'Boat deleted', sales_request: 'Wants to sell tickets', pending_request: 'Asks for a boat',
   speedboat_interest: 'Speedboat interest', pro_request: 'Asks for Pro', pro_paid_via_swipe: 'Paid with Swipe', pro_paid_via_redotpay: 'Paid with crypto',
@@ -62,6 +62,7 @@ function adHome(d){
     !h.phones && ['Notifications on phones', 'Off'], !h.encrypted && ['Encryption', 'Off: APP_DATA_ENCRYPTION_KEY is missing in Render'],
   ].filter(Boolean);
   return `<h2>Home</h2>${adLines()}
+    ${(d.off || []).length ? sfGroup('Switched off for everyone') + sfList(d.off.map(k => sfLine(adRuleOf(k)[1], 'Off. Tap to change', '', arGo('rules', adRulePage(k))))) : ''}
     ${sfGroup('Waiting for you')}${sfList(todo) || sfEmpty('Nothing is waiting for you.')}
     ${sfGroup('Today')}${sfList([sfLine(countOf(tr.all, '1 trip', '{n} trips'), tr.all ? `${tr.open} not left yet, ${tr.sea} on the way, ${tr.done} arrived` : 'No boat has a trip today', '', arGo('trips')),
       tr.hidden ? sfLine(countOf(tr.hidden, 'Customers can\u2019t see 1 trip', 'Customers can\u2019t see {n} trips'), 'Tap to see why', '', arGo('trips')) : ''].filter(Boolean))}
@@ -262,8 +263,40 @@ const adLog = d => `${adBack('more', 'More')}<h2>What was done here</h2><p class
   ${d.devices > 1 ? `<div class="fl-stack">${sfBtn('Sign out the other devices', arDo('others'))}</div>` : ''}
   ${sfList(d.log.map(x => sfLine(x.what, [x.about, adWhen(x.at)].filter(Boolean).join(', ')))) || sfEmpty('Nothing yet.')}`;
 const AD_TELL = [['notifyNewSignups', 'New companies'], ['notifyNewBoats', 'New boats'], ['notifyBoatRequests', 'Boats to approve'], ['notifyProRequests', 'Asked for Pro', true], ['notifyProPayments', 'Paid for Pro', true]];
+// What can be switched for the whole app (app-switches.js on the server).
+// A switch: [key, title, while it is on, while it is off]. A number: [key, title, choices, word].
+const AD_RULES = {
+  tickets: ['Ticketing settings', [
+    ['Customers', [['customerTickets', 'Customers can book tickets', 'Customers can find trips and book seats, on every allowed boat.', 'Nobody can book as a customer. Boats can still sell tickets, and booked tickets still work.'],
+      ['slips', 'Customers can send payment slips', 'They pay by bank transfer and add a photo of the slip.', 'No slips. Customers have to call the boat.'],
+      ['cancels', 'Customers can cancel unpaid bookings', 'They can do it on their ticket page.', 'Only the boat can cancel.']]],
+    ['Limits for customers', [['mostSeats', 'Most seats in one booking', [1, 2, 4, 6, 8, 10], n => countOf(n, '1 seat', '{n} seats')], ['closesMins', 'Booking closes before leaving', [0, 15, 30, 60, 120, 180], n => !n ? 'When it leaves' : n < 60 ? `${n} minutes` : countOf(n / 60, '1 hour', '{n} hours')]]],
+    ['Boats', [['boatTickets', 'Boats can sell tickets', 'Owners, managers and allowed staff book seats for customers.', 'No boat can sell a ticket.'],
+      ['autoSales', 'Allow new speedboat companies at once', 'Their trips are on sale to customers right away.', 'You allow each new company first.']]]]],
+  cargo: ['Cargo settings', [
+    ['Customers', [['customerCargo', 'Customers can send cargo', 'They fill in their cargo on the boat\u2019s page.', 'Only boats can add cargo.'],
+      ['tracking', 'Customers can find their cargo', 'With a tracking code or a mobile number.', 'Customers have to call the boat.']]],
+    ['Boats', [['cargoAccept', 'Boats accept customers\u2019 cargo first', 'It waits until somebody of the boat accepts it.', 'It goes on the list to load right away.'],
+      ['startLoading', 'Boats can start loading', 'They tap Start loading and the trip takes cargo.', 'No new trip can start loading. Trips already loading go on.']]]]],
+  accounts: ['New accounts', [
+    ['', [['newCompanies', 'New companies can sign up', 'Anyone with boats can create an account.', 'Nobody can create a company. Those already here can sign in.'],
+      ['newBoats', 'Companies can add boats', 'Also a new company\u2019s first boat.', 'No boats can be added.'],
+      ['newCustomers', 'New customers can create an account', 'With a code sent to their mobile number.', 'Those already here can sign in.']]]]],
+};
+const adRuleOf = key => Object.values(AD_RULES).flatMap(r => r[1]).flatMap(g => g[1]).find(x => x[0] === key);
+const adRulePage = key => Object.keys(AD_RULES).find(p => AD_RULES[p][1].some(g => g[1].some(x => x[0] === key)));
+function adRules(d, page){
+  const [title, groups] = AD_RULES[page] || AD_RULES.tickets, now = d.switches;
+  const row = ([key, name, a, b]) => typeof a === 'string'
+    ? `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${now[key]}" ${arDo('rule', key)}><div><b>${name}</b><small>${now[key] ? a : b}</small></div><i></i></button>`
+    : `<label class="fl-line ad-number"><div><b>${name}</b></div><select data-rule="${key}">${a.map(n => `<option value="${n}" ${n === now[key] ? 'selected' : ''}>${b(n)}</option>`).join('')}</select></label>`;
+  return `${adBack('settings', 'Settings')}<h2>${title}</h2><p class="sub">These work for the whole app, for every company.</p>
+    ${groups.map(([words, rows]) => `${words ? sfGroup(words) : ''}<div class="fl-list">${rows.map(row).join('')}</div>`).join('')}`;
+}
+const adRuleLine = (page, now, hint) => { const off = AD_RULES[page][1].flatMap(g => g[1]).filter(x => typeof x[2] === 'string' && x[0] !== 'autoSales' && !now[x[0]]); return sfLine(AD_RULES[page][0], off.length ? `Off: ${off.map(x => x[1].toLowerCase()).join(', ')}` : hint, '', arGo('rules', page)); };
 const adSettings = d => `${adBack('more', 'More')}<h2>Settings</h2>
-  ${sfList([sfLine('Username and password', d.settings.username, '', arDo('login')), sfLine('Your bank accounts', d.settings.bankAccountNumber || d.settings.mibAccountNumber ? 'For what companies pay you' : 'Not added', '', arDo('bank'))])}
+  ${sfGroup('The whole app')}${(now => sfList([adRuleLine('tickets', now, 'Booking, payment slips and limits'), adRuleLine('cargo', now, 'Sending, accepting and loading'), adRuleLine('accounts', now, 'Who can sign up')]))(adminArea.get('/api/admin/switches').switches)}
+  ${sfGroup('Your account')}${sfList([sfLine('Username and password', d.settings.username, '', arDo('login')), sfLine('Your bank accounts', d.settings.bankAccountNumber || d.settings.mibAccountNumber ? 'For what companies pay you' : 'Not added', '', arDo('bank'))])}
   ${sfGroup('Tell me about')}<div class="fl-list">${AD_TELL.filter(x => PRO_ON || !x[2]).map(([key, words]) => `<label class="fl-line"><div><b>${words}</b></div><input type="checkbox" class="ad-check" data-tell="${key}" ${d.settings[key] ? 'checked' : ''}></label>`).join('')}</div>
   <p class="fl-hint ad-under">You are always told when a company wants to sell tickets.</p>`;
 
@@ -348,6 +381,10 @@ const adminDo = {
       submit: v => adminSend('POST', '/api/admin/settings/bank', v),
     });
   },
+  async rule(key, button){
+    const [, name, on, off] = adRuleOf(key), next = !adminArea.get('/api/admin/switches').switches[key];
+    if(await askChoice(`${next ? 'Switch on' : 'Switch off'}: ${name}?`, `${next ? on : off}\n\nThis is for the whole app and works right away.`, [{ label: next ? 'Yes, switch it on' : 'Yes, switch it off', value: true, main: true }], '', 'No')) adminArea.act('POST', '/api/admin/switches', { [key]: next }, { button, say: next ? 'Switched on' : 'Switched off' });
+  },
   async phone(arg, button){
     button.disabled = true;
     const on = state.adminPushSubscribed, ok = on ? await unsubscribeAdminFromPush() : await subscribeAdminToPush();
@@ -371,10 +408,10 @@ const adminArea = createArea({
   source: (view, arg) => ({
     '': ['/api/admin/overview', adLinesPath()], companies: '/api/admin/organizations', company: ['/api/admin/organizations', `/api/admin/organizations/${encodeURIComponent(arg)}/more`], usage: `/api/admin/usage${arg ? `?month=${encodeURIComponent(arg)}` : ''}`, boat: ['/api/admin/organizations', `/api/admin/boats/${encodeURIComponent(arg)}/usage`], trips: `/api/admin/trips${arg ? `?day=${encodeURIComponent(arg)}` : ''}`,
     tickets: `/api/admin/tickets?q=${encodeURIComponent(arg || '')}`, people: `/api/admin/people?q=${encodeURIComponent(arg || '')}`, notes: '/api/admin/notifications', blocked: '/api/admin/blocked-numbers', requests: '/api/admin/boat-requests',
-    proRequests: '/api/admin/pro-requests', payments: '/api/admin/pro-payments', log: '/api/admin/log', settings: '/api/admin/settings',
+    proRequests: '/api/admin/pro-requests', payments: '/api/admin/pro-payments', log: '/api/admin/log', settings: ['/api/admin/settings', '/api/admin/switches'], rules: '/api/admin/switches',
   }[view]),
   soft: path => path.startsWith('/api/admin/usage-lines'),
-  screens: { '': adHome, companies: adCompanies, company: adCompany, boat: adBoatPage, usage: adUsage, trips: adTrips, tickets: adTickets, people: adPeople, more: adMore, notes: adNotes, blocked: adBlocked, requests: adRequests, proRequests: adProRequests, payments: adPayments, log: adLog, settings: adSettings },
+  screens: { '': adHome, companies: adCompanies, company: adCompany, boat: adBoatPage, usage: adUsage, trips: adTrips, tickets: adTickets, people: adPeople, more: adMore, notes: adNotes, blocked: adBlocked, requests: adRequests, proRequests: adProRequests, payments: adPayments, log: adLog, settings: adSettings, rules: adRules },
   on: adminDo,
   reset: () => Object.assign(adminLook, { filter: 'all', find: '', from: 'companies', fromArg: null, boatFrom: 'company', boatArg: null, range: '30', dates: [], lines: null, asked: '', secret: null }),
 });
@@ -397,6 +434,7 @@ adminArea.draw = () => { // the tabs, and what a page needs beside its buttons
     };
     find.addEventListener('input', look); look();
   }
+  root.querySelectorAll('[data-rule]').forEach(x => x.addEventListener('change', () => adDo('POST', '/api/admin/switches', 'Saved', { [x.dataset.rule]: Number(x.value) })));
   root.querySelectorAll('[data-tell]').forEach(x => x.addEventListener('change', () => adDo('POST', '/api/admin/settings/notifications', 'Saved', Object.fromEntries(AD_TELL.map(([k]) => [k, root.querySelector(`[data-tell="${k}"]`)?.checked ?? adminArea.get('/api/admin/settings').settings[k]])))));
 };
 const adminUnread = () => (state.adminNotifications || []).filter(x => !x.read).length;

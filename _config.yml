@@ -5,6 +5,7 @@ exclude:
   - "*-rules.js"
   - access.js
   - api-tools.js
+  - app-switches.js
   - auth.js
   - crew-elsewhere.js
   - plans.js

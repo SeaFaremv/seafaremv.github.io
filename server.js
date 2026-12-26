@@ -33,6 +33,8 @@ const auth = require('./auth')(sql);
 const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
 // What the owner lets this person do (staff-rules.js); the parts below ask each other.
 const allowOf = (session, boatId) => staff.allowOf(session, boatId);
+// What the Super Admin has switched off for the whole app.
+const switches = require('./app-switches')({ sql, requireAdmin });
 const notify = require('./notify-api')({ sql, auth, everyone: (...x) => staff.everyone(...x), encryptField, decryptField });
 const elsewhere = require('./crew-elsewhere')({ sql });
 const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
@@ -41,8 +43,8 @@ const tripCrew = require('./trip-crew')({ sql, elsewhere, onTrip: (...x) => staf
 const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), mayAccept: (...x) => staff.mayAccept(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), cargoTrips: cargo, allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days), everyone: id => staff.everyone(id) });
-const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices });
-const admin = require('./admin-api')({ sql, auth, notify, booking, encrypted: !!process.env.APP_DATA_ENCRYPTION_KEY });
+const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices, switches });
+const admin = require('./admin-api')({ sql, auth, notify, booking, switches, encrypted: !!process.env.APP_DATA_ENCRYPTION_KEY });
 const { PRO_ON } = require('./plans');
 const logins = require('./staff-logins')(sql);
 const staff = require('./staff-api')({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, notices, forgetPhones });
@@ -53,7 +55,7 @@ const usedElsewhere = async (mobile, organizationId) => !!(await findActiveNumbe
   || (await sql`SELECT 1 FROM blocked_numbers WHERE status = 'blocked' AND mobile = ${mobile} AND organization_id IS DISTINCT FROM ${organizationId} LIMIT 1`).length > 0;
 const boatNumbers = require('./boat-number-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret, usedElsewhere });
 const company = require('./company-api')({ sql, auth, encryptField, decryptField, account: org => ownerAccount(org) });
-const customers = require('./customer-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret });
+const customers = require('./customer-api')({ sql, auth, switches, staff, staffSignIn, hashSecret, verifySecret });
 const { createNeeds, NOT_ALLOWED } = require('./api-tools');
 const needs = createNeeds(allowOf);
 const { departing, tripNews } = require('./fleet-rules');
@@ -83,6 +85,7 @@ const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes
 authenticator.options = { window: 1 }; // allow 1 step (\u00b130s) of clock drift
 
 app.use(staffGaps.watch);
+app.use(switches.guard);
 
 const ALLOWED_KEYS = new Set(['shipments', 'rates', 'settings', 'trips']);
 
@@ -262,6 +265,8 @@ app.put('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
         storedValue = crewTrips(current, storedValue, (await tripCrew.cargoSeenBy(req.session, boatId)) || (() => true));
         if (!storedValue) return res.status(403).json({ error: 'Only the owner or a manager can change this.' });
       }
+      const loading = new Set((Array.isArray(current) ? current : []).filter(t => t && t.loadingAt).map(t => t.id));
+      if (storedValue.some(t => t && t.loadingAt && !loading.has(t.id)) && !(await switches.all()).startLoading) return switches.refuse(res, 'startLoading');
       storedValue = nextUp(storedValue);
       news = tripNews(current, storedValue);
       // A boat with a "should not sail" fault or in repair can't leave,
@@ -2764,9 +2769,9 @@ app.get('/api/public/boats/:id', limit('boat', 300, 10), publicRoute(async (req,
   if(!boat) return;
   if(boat.kind !== 'speedboat') await cargo.keepFilled(req.params.id);
   const settings = (await readDoc(req.params.id, 'settings')) || {};
-  const contacts = settings.tripDefaults || {};
+  const contacts = settings.tripDefaults || {}, on = await switches.all();
   res.json({
-    ok:true, name: boat.name, kind: boat.kind,
+    ok:true, name: boat.name, kind: boat.kind, sends: on.customerCargo, finds: on.tracking,
     darkTheme: !!(boat.is_pro && settings.darkTheme),
     contacts: { boatContacts: contacts.boatContacts || '', trackingLink: contacts.trackingLink || '', viberLink: contacts.viberLink || '', whatsappLink: contacts.whatsappLink || '' },
     trip: access.publicTrip(await readDoc(req.params.id, 'trips')),
@@ -2786,10 +2791,11 @@ app.post('/api/public/boats/:id/shipments', limit('send', 30, 10), publicRoute(a
   if(!trip || trip.departed || !trip.taking || (b && b.tripId && b.tripId !== trip.id)){
     return res.status(409).json({ ok:false, tripClosed:true, error:'This trip is no longer taking cargo.' });
   }
+  const asks = (await switches.all()).cargoAccept;
   const shipment = {
     id: newTrackingCode(), name: field(b, 'name', 100), mobile: goodMobile(b && b.mobile), island: field(b, 'island', 100),
     receiverName: field(b, 'receiverName', 100), receiverMobile: goodMobile(b && b.receiverMobile), note: field(b, 'note', 500),
-    status: 'pending', items: [], total: 0, tripId: trip.id, createdAt: new Date().toISOString(), asked: true, // until the boat accepts it
+    status: 'pending', items: [], total: 0, tripId: trip.id, createdAt: new Date().toISOString(), ...(asks && { asked: true }), // until the boat accepts it
   };
   if(!shipment.name || !shipment.mobile || !shipment.island || !shipment.receiverName || !shipment.receiverMobile){
     return res.status(400).json({ ok:false, error:'Please fill in every box.' });
@@ -2842,7 +2848,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, money, notify, admin]) part.addRoutes(app);
+for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, money, notify, admin, switches]) part.addRoutes(app);
 security.last(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
@@ -2863,7 +2869,7 @@ async function encryptOldSecrets(){
     if(open(o.google_refresh_token)) await sql`UPDATE organizations SET google_refresh_token = ${encryptField(o.google_refresh_token, o.id)} WHERE id = ${o.id} AND google_refresh_token = ${o.google_refresh_token}`;
   }
 }
-createTables().then(auth.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(admin.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(switches.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(admin.ensureSchema).then(
   () => app.listen(port, () => { console.log(`Cargo API listening on :${port}`); staffGaps.run(); }),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );
