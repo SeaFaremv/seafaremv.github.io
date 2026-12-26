@@ -41,21 +41,42 @@ function createStaffGaps({ sql, notify, onTrip, clock = Date.now }){
     }
     return out;
   }
-  async function tellOf(g, stage, leads){
-    const { trip: t, person: p } = g, on = p && p.on, left = Math.max(1, Math.round((leavesAt(t) - clock()) / MINUTE));
-    const time = [dayWord(t.day), t.leaves].filter(Boolean).join(', '), route = `${t.stops[0]} to ${t.stops[t.stops.length - 1]}, ${time}`;
-    await notify.send(leads, {
-      ref: `gap:${t.boat_id}:${t.id}:${p ? p.id : 'nobody'}:${stage}`, url: `/fleet/#go/${t.boat_id}/${t.id}`,
-      title: stage === 'now' ? `Assign staff: ${t.boat_name}` : `${t.boat_name} leaves in ${left} ${left === 1 ? 'minute' : 'minutes'}: assign staff`,
-      body: p ? `${p.name} (${p.job === 'captain' ? 'captain' : 'crew'}) is on ${on.boatName}${on.to > on.from ? ` until ${dayWord(on.to)}` : `${on.leaves ? ` ${on.leaves}` : ''} that day`}. ${route}. Assign somebody else${stage === 'now' && t.leaves ? ' at least 30 minutes before it leaves' : ' now'}.` : `${g.lacks}. ${route}.`,
-    });
-  }
+  const when = t => [dayWord(t.day), t.leaves].filter(Boolean).join(', ');
+  const whoIs = p => `${p.name} (${p.job === 'captain' ? 'captain' : 'crew'}) is on ${p.on.boatName}`;
+  const urlOf = t => `/fleet/#go/${t.boat_id}/${t.id}`;
+  // One message for all trips somebody misses while with another boat. `some`
+  // is in order of time; it opens the first.
+  const lentNews = some => {
+    const { trip: t, person: p } = some[0], n = some.length;
+    return {
+      ref: `gap:${t.boat_id}:${p.id}:${p.on.boatId}:${p.on.from}:${p.on.to}`, url: urlOf(t), title: `Assign staff: ${t.boat_name}`,
+      body: `${whoIs(p)} ${p.on.to > p.on.from ? `from ${dayWord(p.on.from)} to ${dayWord(p.on.to)}` : `on ${dayWord(p.on.from)}`}. ${n === 1 ? '1 trip needs' : `${n} trips need`} somebody else${n === 1 ? '' : ', the first'}: ${t.stops[0]} to ${t.stops[t.stops.length - 1]}, ${when(t)}.`,
+    };
+  };
+  // One message about a trip that is about to leave, whoever is missing.
+  const soonNews = (some, stage) => {
+    const { trip: t } = some[0], left = Math.max(1, Math.round((leavesAt(t) - clock()) / MINUTE));
+    return {
+      ref: `gap:${t.boat_id}:${t.id}:${stage}`, url: urlOf(t), title: `${t.boat_name} leaves in ${left} ${left === 1 ? 'minute' : 'minutes'}: assign staff`,
+      body: `${some.map(g => g.person ? whoIs(g.person) : g.lacks).join('. ')}. ${t.stops[0]} to ${t.stops[t.stops.length - 1]}, ${when(t)}.`,
+    };
+  };
+  let tidied = false;
   async function round(){
-    const gaps = await find(), leads = {}, now = clock();
+    // Until now there was a message for every trip; one for all takes their place.
+    if(!tidied){ await sql`DELETE FROM notices WHERE ref LIKE 'gap:%:now'`; tidied = true; }
+    const gaps = await find(), leads = {}, now = clock(), groups = new Map();
     for(const g of gaps){
-      const t = g.trip, stage = stageOf(t, now);
-      if(!stage || (stage === 'now' && !g.person)) continue; // they may be busy choosing
-      await tellOf(g, stage, leads[t.boat_id] = leads[t.boat_id] || await notify.leadsOf(t.organization_id, t.boat_id, false));
+      const { trip: t, person: p } = g, stage = stageOf(t, now);
+      if(!stage || (stage === 'now' && !p)) continue; // they may be busy choosing
+      const key = stage === 'now' ? `${t.boat_id}|${p.id}|${p.on.boatId}|${p.on.from}` : `${t.boat_id}|${t.id}`;
+      if(!groups.has(key)) groups.set(key, { stage, some: [] });
+      groups.get(key).some.push(g);
+    }
+    for(const { stage, some } of groups.values()){
+      const t = some[0].trip;
+      leads[t.boat_id] = leads[t.boat_id] || await notify.leadsOf(t.organization_id, t.boat_id, false);
+      await notify.send(leads[t.boat_id], stage === 'now' ? lentNews(some) : soonNews(some, stage));
     }
     return gaps.map(g => nextAt(g.trip, now)).filter(Boolean);
   }
