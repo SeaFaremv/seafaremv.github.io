@@ -179,7 +179,7 @@ const deck = createArea({
       const data = crewNow(), q = data.people.find(x => x.id === id), p = data.here.find(x => x.id === place.personId);
       if(place.personId && !p){ alert(t('Someone else just changed this. Look at it again.')); return; }
       const go = data.goes[id] || [], kindOf = x => (data.boats.find(y => y.id === x.boatId) || {}).kind, more = [
-        go.length ? tf('{name} also goes that day: {trips}.', { name: q.name, trips: go.map(x => `${x.boatName} ${x.leaves}`).join(', ') }) + needsOther(q) : '',
+        go.length ? goesToo(q, go) + needsOther(q) : '',
         !q.boatId ? tf('{name} is on no boat, so they can\u2019t open this trip in the app.', { name: q.name })
           : kindOf(q) !== kindOf(place) ? tf(kindOf(q) === 'cargo' ? '{name} is on a cargo boat, so they can\u2019t open this trip in the app.' : '{name} is on a speedboat, so they can\u2019t open this trip in the app.', { name: q.name }) : ''].filter(Boolean).join('\n');
       const how = await askTrip(p ? tf('{a} in place of {b}?', { a: q.name, b: p.name }) : tf('Put {name} on this trip?', { name: q.name }), more, p ? 'Change' : 'Put on this trip', data, p, q);
@@ -234,17 +234,20 @@ const awayPill = list => list.length ? dayPill(list[0].status) : '';
 // change. Answers {}, { back: its id } or null.
 async function askTrip(title, more, yes, data, p, q){
   const back = data.back, on = id => back.on.includes(id), captain = back && q && q.job === 'captain' && data.people.find(x => x.job === 'captain' && x.id !== q.id && on(x.id));
-  if(!back || !((q && !on(q.id)) || (p && on(p.id)) || captain) || (q && state.role !== 'owner' && q.boatId !== place.boatId && back.goes[q.id])) return (await askChoice(title, [more, t('Other trips stay as they are.')].filter(Boolean).join('\n'), [{ label: t(yes), value: true, main: true }])) ? {} : null;
+  if(!back || !((q && !on(q.id)) || (p && on(p.id)) || captain) || (q && state.role !== 'owner' && q.boatId !== place.boatId && back.goes[q.id])) return (await askChoice(title, [more, more && lent(q) ? '' : t('Other trips stay as they are.')].filter(Boolean).join('\n'), [{ label: t(yes), value: true, main: true }])) ? {} : null;
   const also = (q && back.goes[q.id]) || [];
   const lines = [t('Do the same on the return trip?'), `${sfWay(back.stops)}, ${dayName(back.day)}, ${back.leaves}`,
     captain && (!p || captain.id !== p.id) ? tf('{name} is captain there now.', { name: captain.name }) : '',
-    also.length ? tf('{name} also goes that day: {trips}.', { name: q.name, trips: also.map(x => `${x.boatName} ${x.leaves}`).join(', ') }) : '',
+    also.length ? goesToo(q, also) : '',
+    lent(q) ? tf('{name} is off {boat} until the return trip.', { name: q.name, boat: (data.boats.find(x => x.id === q.boatId) || {}).name || '' }) : '',
     t('After the return trip, the usual staff are back.')].filter(Boolean);
   const which = await askChoice(title, [more, lines.join('\n')].filter(Boolean).join('\n\n'), [{ label: t('Yes, also the return trip'), value: 'both', main: true }, { label: t('No, this trip only'), value: 'one' }]);
   return which ? which === 'both' ? { back: back.id } : {} : null;
 }
 // Put on another boat: their own trips that day need somebody else.
-const needsOther = q => q.boatId && q.boatId !== place.boatId ? ` ${t('Assign somebody else there. The app reminds you 30 and 15 minutes before it leaves.')}` : '';
+const lent = q => !!q && !!q.boatId && q.boatId !== place.boatId;
+const goesToo = (q, list) => tf(lent(q) ? '{name} is then taken off: {trips}.' : '{name} also goes that day: {trips}.', { name: q.name, trips: list.map(x => `${x.boatName} ${x.leaves}`).join(', ') });
+const needsOther = q => lent(q) ? ` ${t('Assign somebody else there. The app reminds you 30 and 15 minutes before it leaves.')}` : '';
 async function tripOnly(change, button){
   const ok = await deck.send('PUT', place.path, change, { button, say: change.back ? 'Changed for this trip and the return trip' : 'Changed for this trip' });
   crewChanged();
@@ -270,7 +273,7 @@ function tripCrew(){
   const others = data.people.filter(x => !here.includes(x) && fits(x) && canSail(x));
   const line = (x, more, attr) => sfLine(x.name, more, awayPill(x.away), attr);
   const goes = x => (data.goes[x.id] || []).map(y => y.leaves).join(', ');
-  const list = (label, some) => some.length ? sfGroup(t(label)) + sfList(some.map(x => line(x, [t(JOB_NAMES[x.job]), x.boatId && !usual(x) ? boat(x) : '', goes(x) && !usual(x) ? tf('goes {time}', { time: goes(x) }) : ''].filter(Boolean).join(', '), arDo('put', x.id)))) : '';
+  const list = (label, some) => some.length ? sfGroup(t(label)) + sfList(some.map(x => line(x, [t(JOB_NAMES[x.job]), x.boatId && !usual(x) ? boat(x) : '', goes(x) ? tf('goes {time}', { time: goes(x) }) : ''].filter(Boolean).join(', '), arDo('put', x.id)))) : '';
   return `<div class="deck-top"><h2>${esc(p ? tf(captain ? 'Change the captain' : 'Change {name}', { name: p.name }) : t(captain ? 'Choose the captain' : 'Add crew'))}</h2><button type="button" class="btn btn-ghost" ${arDo('close')} aria-label="${t('Close')}">\u2715</button></div>
     <p class="sub">${esc([boat({ boatId: place.boatId }), p && captain ? tf('now {name}', { name: p.name }) : '', t('this trip only')].filter(Boolean).join(', '))}</p>
     ${list('Usually on this boat', others.filter(usual))}

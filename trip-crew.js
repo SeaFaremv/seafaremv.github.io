@@ -4,14 +4,16 @@
 // that one trip: { add: [ids], off: [ids] }. A speedboat trip has it in its own
 // row; a cargo trip is part of the boat's saved list, so its crew is in
 // cargo_crews, where saving that list can't change it.
+// `at` in it says when each of those from another boat was put on; they are off
+// their own boat meanwhile (crew-elsewhere.js).
 // The view `sailings` shows the trips of both kinds alike.
-const { sameStop } = require('./booking-rules');
+const { elsewhereAt, goesBack } = require('./crew-elsewhere');
 const { no } = require('./api-tools');
 
-const CREW = ['captain', 'crew', 'engineer'], NOBODY = { id: '', deck: false }, NONE = { add: [], off: [] };
+const CREW = ['captain', 'crew', 'engineer'], NOBODY = { id: '', deck: false, away: [] }, NONE = { add: [], off: [] };
 const SEEN = 'Someone else just changed this. Look at it again.';
 
-module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
+module.exports = function createTripCrew({ sql, elsewhere, onTrip, standInFor, notices }){
   // After the tables of speedboat trips.
   async function ensureSchema(){
     await sql`
@@ -33,6 +35,10 @@ module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
         CROSS JOIN LATERAL jsonb_array_elements(CASE WHEN jsonb_typeof(d.value) = 'array' THEN d.value ELSE '[]'::jsonb END) AS x
         LEFT JOIN cargo_crews c ON c.boat_id = d.boat_id AND c.trip_id = x->>'id'
       WHERE d.key = 'trips' AND jsonb_typeof(x) = 'object' AND x->>'id' IS NOT NULL`;
+    // Those put on a trip before the time was kept: from now on.
+    const since = Date.now();
+    await sql`UPDATE cargo_crews SET crew = crew || jsonb_build_object('at', (SELECT jsonb_object_agg(i, ${since}::bigint) FROM jsonb_array_elements_text(crew->'add') AS i)) WHERE jsonb_array_length(crew->'add') > 0 AND NOT jsonb_exists(crew, 'at')`;
+    await sql`UPDATE speed_trips SET crew = crew || jsonb_build_object('at', (SELECT jsonb_object_agg(i, ${since}::bigint) FROM jsonb_array_elements_text(crew->'add') AS i)) WHERE crew IS NOT NULL AND jsonb_array_length(crew->'add') > 0 AND NOT jsonb_exists(crew, 'at')`;
   }
   const row = r => r && { ...r, run: { stops: r.stops } };
   const sailing = async (boatId, id) => row((await sql`SELECT * FROM sailings WHERE boat_id = ${boatId} AND id = ${id}`)[0]);
@@ -42,16 +48,25 @@ module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
   // Who a staff session is. Captain and crew (`deck`) see only the trips they are
   // on: those of their boat without the ones they were taken off, and the ones on
   // another boat they were put on. Office staff see all trips of their boat.
+  // `away`: the trips of their boat that go while they are with another.
   async function personOf(s){
     if(s.role !== 'staff' || !s.userKey) return NOBODY;
     const [p] = await sql`SELECT id, job FROM staff_people WHERE login_boat = ${s.boatId} AND login_role = 'staff' AND login_key = ${s.userKey} AND left_at IS NULL`;
-    return p ? { id: p.id, deck: CREW.includes(p.job) } : NOBODY;
+    if(!p) return NOBODY;
+    const deck = CREW.includes(p.job);
+    return { id: p.id, deck, away: deck ? await awayTrips(s, p.id) : [] };
+  }
+  async function awayTrips(s, id){
+    const spans = (await elsewhere(s.target.boat_org, [{ id, boatId: s.boatId }], '2000-02-01')).get(id);
+    if(!spans) return [];
+    const first = spans.map(x => x.from).sort()[0];
+    return (await sql`SELECT id, day, leaves, crew FROM sailings WHERE boat_id = ${s.boatId} AND day >= ${first}`).filter(t => !(t.crew && t.crew.add.includes(id)) && elsewhereAt(spans, t)).map(t => t.id);
   }
   async function mayOpen(req, t){
     const s = req.session, same = t && t.organization_id === s.target.boat_org, ok = same && (s.role === 'owner' || t.boat_id === req.boatId);
-    if(!same || !crewChanged(t)) return ok;
-    const me = await personOf(s);
-    return t.crew.add.includes(me.id) || (ok && !(me.deck && t.crew.off.includes(me.id)));
+    if(!same || s.role !== 'staff') return ok;
+    const me = await personOf(s), { add, off } = t.crew || NONE;
+    return add.includes(me.id) || (ok && !(me.deck && (off.includes(me.id) || me.away.includes(t.id))));
   }
   // Which cargo trips of a boat somebody sees: a check by trip id, or null for all.
   async function cargoSeenBy(s, boatId){
@@ -60,7 +75,7 @@ module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
     if(own && !me.deck) return null;
     const rows = me.id ? await sql`SELECT trip_id, jsonb_exists(crew->'add', ${me.id}) AS aboard, jsonb_exists(crew->'off', ${me.id}) AS ashore FROM cargo_crews WHERE boat_id = ${boatId}` : [];
     const by = new Map(rows.map(r => [r.trip_id, r]));
-    return id => { const r = by.get(id); return !!(r && r.aboard) || (own && !(r && r.ashore)); };
+    return id => { const r = by.get(id); return !!(r && r.aboard) || (own && !(r && r.ashore) && !me.away.includes(id)); };
   }
   // On a trip of another cargo boat that is not over yet: they work on that
   // boat's cargo until it is.
@@ -78,18 +93,14 @@ module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
     others.forEach((x, i) => rest[i].forEach(p => { (goes[p.id] = goes[p.id] || []).push({ leaves: x.leaves, boatName: x.boat_name }); }));
     return { aboard, goes };
   }
-  // The boat's next trip the other way: from where this one ends to where it
-  // starts. A cargo boat may start back from any island it called at.
+  // The boat's next trip the other way.
   async function tripBack(t){
     const later = await sql`SELECT * FROM sailings WHERE boat_id = ${t.boat_id} AND status = 'open' AND id <> ${t.id} AND (day, leaves) > (${t.day}, ${t.leaves}) ORDER BY day, leaves LIMIT 200`;
-    const [from, ...to] = t.run.stops, cargo = t.kind === 'cargo';
-    return row(later.find(({ stops: [start, ...ends] }) => cargo
-      ? to.some(x => sameStop(x, start)) && ends.some(x => sameStop(x, from))
-      : sameStop(start, to[to.length - 1]) && sameStop(ends[ends.length - 1], from))) || null;
+    return row(later.find(x => goesBack({ kind: t.kind, stops: t.run.stops }, x))) || null;
   }
   async function show(t, res){
     const [{ aboard, goes }, back] = await Promise.all([thatDay(t), ['open', 'sea'].includes(t.status) ? tripBack(t) : null]), then = back && await thatDay(back);
-    res.json({ ok:true, on: aboard.map(p => p.id), off: t.crew ? t.crew.off : [], goes,
+    res.json({ ok:true, on: aboard.map(p => p.id), off: [...(t.crew ? t.crew.off : []), ...aboard.gone.map(p => p.id)], goes,
       back: back && { id: back.id, stops: back.run.stops, day: back.day, leaves: back.leaves, on: then.aboard.map(p => p.id), goes: then.goes } });
   }
   // Both trips or neither, and only when nobody changed them in between.
@@ -102,7 +113,7 @@ module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
           good AS (SELECT count(*) = ${n}::int AS ok FROM now)
         UPDATE speed_trips x SET crew = w.next FROM want w, good WHERE good.ok AND x.id = w.id RETURNING x.id`;
       // The same change, sent twice at once, is not somebody else's.
-      const there = saved.length ? n : (await sql`SELECT x.id FROM speed_trips x JOIN jsonb_to_recordset(${json}::jsonb) AS w(id text, next jsonb) ON w.id = x.id WHERE x.crew = w.next`).length;
+      const there = saved.length ? n : (await sql`SELECT x.id FROM speed_trips x JOIN jsonb_to_recordset(${json}::jsonb) AS w(id text, next jsonb) ON w.id = x.id WHERE x.crew - 'at' = w.next - 'at'`).length;
       return { ok: there === n, now: saved.length > 0 };
     }
     await sql`INSERT INTO cargo_crews (boat_id, trip_id, crew) SELECT ${t.boat_id}, w.id, ${none}::jsonb FROM jsonb_to_recordset(${json}::jsonb) AS w(id text) ON CONFLICT DO NOTHING`;
@@ -111,7 +122,7 @@ module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
         now AS (SELECT c.trip_id FROM cargo_crews c JOIN want w ON w.id = c.trip_id WHERE c.boat_id = ${t.boat_id} AND c.crew = w.was ORDER BY c.trip_id FOR UPDATE OF c),
         good AS (SELECT count(*) = ${n}::int AS ok FROM now)
       UPDATE cargo_crews c SET crew = w.next FROM want w, good WHERE good.ok AND c.boat_id = ${t.boat_id} AND c.trip_id = w.id RETURNING c.trip_id`;
-    const there = saved.length ? n : (await sql`SELECT c.trip_id FROM cargo_crews c JOIN jsonb_to_recordset(${json}::jsonb) AS w(id text, next jsonb) ON w.id = c.trip_id WHERE c.boat_id = ${t.boat_id} AND c.crew = w.next`).length;
+    const there = saved.length ? n : (await sql`SELECT c.trip_id FROM cargo_crews c JOIN jsonb_to_recordset(${json}::jsonb) AS w(id text, next jsonb) ON w.id = c.trip_id WHERE c.boat_id = ${t.boat_id} AND c.crew - 'at' = w.next - 'at'`).length;
     return { ok: there === n, now: saved.length > 0 };
   }
   // For this trip only: `out` stays ashore, `in` sails. Nobody changes boat.
@@ -131,11 +142,13 @@ module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
     if(!already && ((out && !p) || (inn && on(inn)))) return no(res, 409, SEEN);
     if(p && !CREW.includes(p.job)) return no(res, 400, 'Something went wrong. Try again.');
     if(q && s.role !== 'owner' && q.boatId !== t.boat_id && (goes[q.id] || (then && then.goes[q.id]))) return no(res, 409, 'This person sails another boat that day. Ask the owner.');
+    // Their own boat's trip while they are away with another: put on by name.
+    const named = trip => q && (q.boatId !== t.boat_id || (trip === t ? aboard : then.aboard).gone.some(x => x.id === inn));
     const alter = (trip, leaving) => {
-      const now = trip.crew || NONE, ids = leaving.map(x => x.id), rest = list => list.filter(x => ![...ids, out, inn].includes(x));
+      const now = trip.crew || NONE, ids = leaving.map(x => x.id), rest = list => list.filter(x => ![...ids, out, inn].includes(x)), add = [...rest(now.add), ...(named(trip) ? [inn] : [])];
+      const at = Object.fromEntries(add.map(x => [x, x === inn ? Date.now() : (now.at || {})[x]]).filter(([, ms]) => ms));
       return { id: trip.id, was: now, next: {
-        add: [...rest(now.add), ...(q && q.boatId !== t.boat_id ? [inn] : [])],
-        off: [...rest(now.off), ...leaving.filter(x => !x.standIn).map(x => x.id)] } };
+        add, off: [...rest(now.off), ...leaving.filter(x => !x.standIn).map(x => x.id)], ...(add.length && { at }) } };
     };
     // On the trip back a new captain replaces whoever is captain there.
     const leavesBack = back ? then.aboard.filter(x => x.id !== inn && (x.id === out || (q && q.job === 'captain' && x.job === 'captain'))) : [];
@@ -168,10 +181,9 @@ module.exports = function createTripCrew({ sql, onTrip, standInFor, notices }){
       UPDATE cargo_crews c SET crew = jsonb_set(c.crew, '{add}', (c.crew->'add') - ${person}::text) FROM sailings t
       WHERE t.organization_id = ${organizationId} AND t.boat_id = c.boat_id AND t.id = c.trip_id AND t.status IN ('open', 'sea') AND jsonb_exists(c.crew->'add', ${person}) AND (c.boat_id = ${from}::text OR ${to}::text IS NULL)`;
   }
-  // Trips each boat made in a month, of either kind, and those with other people.
+  // Trips made in a month, of boats of either kind.
   async function tripsDone(organizationId, m){
-    const rows = await sql`SELECT boat_id, crew FROM sailings WHERE organization_id = ${organizationId} AND status IN ('sea', 'done') AND day LIKE ${m + '-%'}`;
-    return { boats: rows.reduce((o, r) => ({ ...o, [r.boat_id]: (o[r.boat_id] || 0) + 1 }), {}), changed: rows.filter(r => r.crew) };
+    return sql`SELECT boat_id, day, leaves, crew FROM sailings WHERE organization_id = ${organizationId} AND status IN ('sea', 'done') AND day LIKE ${m + '-%'}`;
   }
 
   return { ensureSchema, sailing, crewChanged, personOf, mayOpen, cargoSeenBy, standsIn, show, change, placesChanged, leftBoat, tripsDone, CREW };

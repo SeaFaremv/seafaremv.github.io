@@ -108,7 +108,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
     const tripsOf = b => b.kind === 'speedboat' ? trips[b.id] || { status: 'free', trip: null, trips: [] } : rules.tripStatus((docs.find(d => d.boat_id === b.id && d.key === 'trips') || {}).value, day);
     const going = Object.fromEntries(boats.map(b => [b.id, tripsOf(b)]));
     // Who sails each cargo trip; speedStatus says it for speedboats.
-    const cargo = boats.filter(b => b.kind !== 'speedboat').flatMap(b => going[b.id].trips.map(t => ({ boatId: b.id, id: t.id, day: t.day, t }))), aboard = await cargoTrips.crewsOf(organizationId, cargo);
+    const cargo = boats.filter(b => b.kind !== 'speedboat').flatMap(b => going[b.id].trips.map(t => ({ boatId: b.id, id: t.id, day: t.day, leaves: t.leaves, t }))), aboard = await cargoTrips.crewsOf(organizationId, cargo);
     cargo.forEach(({ t }, i) => Object.assign(t, { otherCrew: aboard[i].otherCrew, crew: aboard[i].people.filter(p => ['captain', 'crew', 'engineer'].includes(p.job)).map(p => ({ name: p.name, job: p.job, away: p.away })) }));
     // Who is on each boat, and who of them is away on the days it goes.
     const crews = await crewOf(organizationId, Object.fromEntries(ids.map(id => { const days = going[id].trips.map(t => t.sea || !t.day || t.day < day ? day : t.day); return [id, days.length ? days : [day]]; })));

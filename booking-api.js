@@ -301,11 +301,11 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         sql`SELECT id, data FROM speed_routes WHERE organization_id = ${org} AND NOT gone ORDER BY created_at`,
         sql`SELECT * FROM speed_schedules WHERE organization_id = ${org} AND (${isOwner(s)}::boolean OR boat_id = ${boatId}) AND (to_day IS NULL OR to_day >= ${now}) ORDER BY leaves`,
         sql`SELECT t.*, b.name AS boat_name, b.seats, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold FROM speed_trips t JOIN boats b ON b.id = t.boat_id
-            WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR (t.boat_id = ${boatId} AND NOT (${me.deck}::boolean AND COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false))) OR jsonb_exists(t.crew->'add', ${me.id})) AND (t.day = ${show} OR (t.status = 'sea' AND ${show} = ${now})) ORDER BY t.day, t.leaves, b.name`,
-        sql`SELECT b.id, b.code, b.name, b.total::float8 AS total, b.total_usd::float8 AS "totalUsd", b.trip_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR (t.boat_id = ${boatId} AND NOT (${me.deck}::boolean AND COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false))) OR jsonb_exists(t.crew->'add', ${me.id})) AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.slip IS NOT NULL ORDER BY b.created_at LIMIT 50`,
+            WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR (t.boat_id = ${boatId} AND NOT (${me.deck}::boolean AND (COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false) OR t.id = ANY(${me.away}::text[])))) OR jsonb_exists(t.crew->'add', ${me.id})) AND (t.day = ${show} OR (t.status = 'sea' AND ${show} = ${now})) ORDER BY t.day, t.leaves, b.name`,
+        sql`SELECT b.id, b.code, b.name, b.total::float8 AS total, b.total_usd::float8 AS "totalUsd", b.trip_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR (t.boat_id = ${boatId} AND NOT (${me.deck}::boolean AND (COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false) OR t.id = ANY(${me.away}::text[])))) OR jsonb_exists(t.crew->'add', ${me.id})) AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.slip IS NOT NULL ORDER BY b.created_at LIMIT 50`,
         sql`SELECT b.id, b.code, b.name, b.refund::float8 AS refund, b.refund_usd::float8 AS "refundUsd", b.trip_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND (${isOwner(s)}::boolean OR t.boat_id = ${boatId}) AND b.status = 'cancelled' AND b.refund + b.refund_usd > 0 AND b.refunded_at IS NULL ORDER BY b.created_at LIMIT 50`,
         me.deck ? sql`SELECT t.id, t.day, t.leaves, t.run, b.name AS boat_name FROM speed_trips t JOIN boats b ON b.id = t.boat_id WHERE t.organization_id = ${org} AND t.status = 'open' AND t.day >= ${now} AND t.day <> ${show}
-            AND ((t.boat_id = ${boatId} AND NOT COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false)) OR jsonb_exists(t.crew->'add', ${me.id})) ORDER BY t.day, t.leaves LIMIT 10` : [],
+            AND ((t.boat_id = ${boatId} AND NOT COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false) AND NOT t.id = ANY(${me.away}::text[])) OR jsonb_exists(t.crew->'add', ${me.id})) ORDER BY t.day, t.leaves LIMIT 10` : [],
       ]);
       res.json({
         ok:true, today: now, day: show, can, canSell: can.sell, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins,
@@ -588,7 +588,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const me = await personOf(s);
       const rows = await sql`
         SELECT b.*, b.slip IS NOT NULL AS has_slip, t.day, t.leaves, t.run, x.name AS boat_name FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats x ON x.id = t.boat_id
-        WHERE t.organization_id = ${orgOf(s)} AND (${isOwner(s)}::boolean OR (t.boat_id = ${req.boatId} AND NOT (${me.deck}::boolean AND COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false))) OR jsonb_exists(t.crew->'add', ${me.id}))
+        WHERE t.organization_id = ${orgOf(s)} AND (${isOwner(s)}::boolean OR (t.boat_id = ${req.boatId} AND NOT (${me.deck}::boolean AND (COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false) OR t.id = ANY(${me.away}::text[])))) OR jsonb_exists(t.crew->'add', ${me.id}))
           AND (b.code = ${code} OR lower(b.name) LIKE ${like} OR (${digits.length >= 5}::boolean AND regexp_replace(b.mobile, '\\D', '', 'g') LIKE ${`%${digits}%`}) OR EXISTS (SELECT 1 FROM speed_passengers p WHERE p.booking_id = b.id AND lower(p.name) LIKE ${like}))
         ORDER BY t.day DESC, b.created_at DESC LIMIT 30`;
       const shown = await bookingsWhere(rows, null);

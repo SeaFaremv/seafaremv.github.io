@@ -10,8 +10,9 @@ const access = require('./access');
 const rules = require('./staff-rules');
 const { maldivesDay, day: dateOf } = require('./fleet-rules');
 const { LEADS, EVERYONE, answer, no, goodId, photoOf, createNames } = require('./api-tools');
+const { elsewhereAt } = require('./crew-elsewhere');
 
-module.exports = function createStaff({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat, notices, forgetPhones }){
+module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone, placesChanged, leftBoat, notices, forgetPhones }){
   const { requireBoat } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -221,17 +222,22 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
   const JOBS = ['captain', 'engineer', 'crew', 'office', 'other'], byJob = (x, y) => JOBS.indexOf(x.job) - JOBS.indexOf(y.job);
   // For the Fleet cards: { boatId: [days] } -> { boatId: its people }.
   async function crewOf(organizationId, days){
-    const people = (await everyone(organizationId)).filter(p => !p.leftAt && days[p.boatId]), away = await awayOf(people.map(p => p.id), Object.values(days).flat());
-    return Object.fromEntries(Object.keys(days).map(id => [id, people.filter(p => p.boatId === id).sort(byJob).map(p => ({ id: p.id, name: p.name, job: p.job, away: away(p.id, days[id]) }))]));
+    const people = (await everyone(organizationId)).filter(p => !p.leftAt && days[p.boatId]), now = today(), [away, spans] = await Promise.all([awayOf(people.map(p => p.id), Object.values(days).flat()), elsewhere(organizationId, people, now)]);
+    const lent = id => { const s = (spans.get(id) || []).find(x => x.to >= now); return s && { boatName: s.boatName, from: s.from, to: s.to }; }; // away with another boat now or next
+    return Object.fromEntries(Object.keys(days).map(id => [id, people.filter(p => p.boatId === id).sort(byJob).map(p => ({ id: p.id, name: p.name, job: p.job, away: away(p.id, days[id]), lent: lent(p.id) }))]));
   }
   // The people of each of these trips: those of the boat, without the ones taken
-  // off that trip and with the ones put on it. `days`: also who is away then.
+  // off that trip or with another boat then, and with the ones put on it. `gone`
+  // on each list has those who are with another boat, and `on`: where.
   async function onTrip(organizationId, trips){
-    const people = (await everyone(organizationId)).filter(p => !p.leftAt).sort(byJob), away = await awayOf(people.map(p => p.id), trips.map(t => t.day));
+    const people = (await everyone(organizationId)).filter(p => !p.leftAt).sort(byJob), days = trips.map(t => t.day).filter(Boolean).sort();
+    const [away, spans] = await Promise.all([awayOf(people.map(p => p.id), trips.map(t => t.day)), elsewhere(organizationId, people, days[0])]);
     return trips.map(t => {
       const { add, off } = t.crew || { add: [], off: [] };
-      return people.filter(p => add.includes(p.id) || (p.boatId === t.boat_id && !off.includes(p.id)))
+      const usual = people.filter(p => p.boatId === t.boat_id && !add.includes(p.id) && !off.includes(p.id) && CREW.includes(p.job)), gone = usual.map(p => ({ id: p.id, name: p.name, job: p.job, on: elsewhereAt(spans.get(p.id), t) })).filter(p => p.on);
+      const aboard = people.filter(p => add.includes(p.id) || (p.boatId === t.boat_id && !off.includes(p.id) && !gone.some(x => x.id === p.id)))
         .map(p => ({ id: p.id, name: p.name, job: p.job, standIn: p.boatId !== t.boat_id, away: away(p.id, [t.day]) }));
+      return Object.assign(aboard, { gone });
     });
   }
   // Somebody this owner or manager may put on one trip of the boat.
@@ -393,7 +399,7 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       const { session: s, boatId } = req, now = dateOf(req.query.day) ? req.query.day : today(), people = (await everyone(orgOf(s))).filter(p => p.boatId === boatId ? sees(s, boatId, p) : maySwap(s, p)).sort(byJob);
       const away = await awayOf(people.map(p => p.id), [now]);
       res.json({
-        ok:true, today: now, boats: await sql`SELECT id, name FROM boats WHERE organization_id = ${orgOf(s)} AND (status <> 'suspended' OR id = ${boatId}) ORDER BY created_at`,
+        ok:true, today: now, boats: await sql`SELECT id, name, kind FROM boats WHERE organization_id = ${orgOf(s)} AND (status <> 'suspended' OR id = ${boatId}) ORDER BY created_at`,
         people: people.map(p => ({ id: p.id, name: p.name, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p), canMove: p.loginRole !== 'manager', swapOnly: (p.boatId !== boatId && !mayTake(s, p)) || undefined, away: away(p.id, [now]) })),
       });
     }));
@@ -600,16 +606,14 @@ module.exports = function createStaff({ sql, auth, logins, encryptField, decrypt
       sql`SELECT * FROM staff_leave WHERE person_id = ANY(${ids}::text[]) AND status = 'approved' AND from_day <= ${to} AND to_day >= ${from}`,
       sql`SELECT * FROM staff_pay WHERE person_id = ANY(${ids}::text[]) AND month = ${m}`,
       tripsDone(organizationId, m),
-    ]);
-    // Trips of their boat, without those they were taken off, and those on another boat.
-    const tripsOf = p => done.changed.reduce((n, t) => {
-      const added = t.crew.add.includes(p.id), own = t.boat_id === p.boatId;
-      return n + (added && !own ? 1 : 0) - (own && !added && t.crew.off.includes(p.id) ? 1 : 0);
-    }, done.boats[p.boatId] || 0);
+    ]), spans = await elsewhere(organizationId, all, from);
+    // Trips of their boat, without those they were taken off or that went while
+    // they were with another boat, and those on another boat.
+    const tripsOf = p => done.filter(t => t.crew && t.crew.add.includes(p.id) || (t.boat_id === p.boatId && !(t.crew && t.crew.off.includes(p.id)) && !(CREW.includes(p.job) && elsewhereAt(spans.get(p.id), t)))).length;
     return all.filter(p => !p.leftAt || saved.some(x => x.person_id === p.id)).map(p => {
       const kept = saved.find(x => x.person_id === p.id), paid = kept && kept.paid_at;
       const count = rules.countMonth(m, days.filter(d => d.person_id === p.id), leave.filter(l => l.person_id === p.id).map(showLeave));
-      const extra = kept ? kept.extra : { trips: p.pay && p.pay.type !== 'monthly' ? Math.max(0, tripsOf(p)) : 0, allowance: 0, advance: 0, note: '' };
+      const extra = kept ? kept.extra : { trips: p.pay && p.pay.type !== 'monthly' ? tripsOf(p) : 0, allowance: 0, advance: 0, note: '' };
       return { id: p.id, name: p.name, job: p.job, boatId: p.boatId, terms: p.pay, count, extra, slip: paid ? kept.slip : p.pay ? rules.payslip(p.pay, count, extra, set) : null, paidAt: paid || null };
     });
   }

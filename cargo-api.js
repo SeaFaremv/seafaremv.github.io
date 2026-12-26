@@ -54,11 +54,11 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, tripCrew, no
   }
 
   const showTrip = (t, more) => ({ id: t.id, day: t.date || '', loading: t.loadingTime || '', leaves: t.departureTime || '', stops: [t.origin, ...(t.destinations || [])], location: t.location || '', active: !!t.active, sea: !!t.departed, plan: t.plan || null, ...more });
-  // The people of each of these cargo trips: [{ boatId, id, day }].
+  // The people of each of these cargo trips: [{ boatId, id, day, leaves }].
   async function crewsOf(organizationId, trips){
     if(!trips.length) return [];
     const rows = await sql`SELECT boat_id, trip_id, crew FROM cargo_crews WHERE boat_id = ANY(${[...new Set(trips.map(t => t.boatId))]}::text[])`;
-    const list = trips.map(t => ({ boat_id: t.boatId, day: t.day, crew: (rows.find(r => r.boat_id === t.boatId && r.trip_id === t.id) || {}).crew || null })), aboard = await onTrip(organizationId, list);
+    const list = trips.map(t => ({ boat_id: t.boatId, day: t.day, leaves: t.leaves || '', crew: (rows.find(r => r.boat_id === t.boatId && r.trip_id === t.id) || {}).crew || null })), aboard = await onTrip(organizationId, list);
     return list.map((t, i) => ({ people: aboard[i], otherCrew: tripCrew.crewChanged(t) }));
   }
 
@@ -69,7 +69,7 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, tripCrew, no
       await keepFilled(boatId);
       const [can, plans, [doc], cargo, sees, me] = await Promise.all([allowOf(s, boatId), lead ? plansOf(boatId) : [], sql`SELECT value FROM app_data WHERE boat_id = ${boatId} AND key = 'trips'`, cargoOn(boatId), tripCrew.cargoSeenBy(s, boatId), tripCrew.personOf(s)]);
       const open = rules.soonest((doc && Array.isArray(doc.value) ? doc.value : []).filter(t => t && !t.finished && (!sees || sees(t.id))));
-      const crews = await crewsOf(org, open.map(t => ({ boatId, id: t.id, day: t.date || '' })));
+      const crews = await crewsOf(org, open.map(t => ({ boatId, id: t.id, day: t.date || '', leaves: t.departureTime || '' })));
       const mine = me.id ? await sql`SELECT id, boat_id, boat_name, day, leaves, stops FROM sailings WHERE organization_id = ${org} AND kind = 'cargo' AND boat_id <> ${boatId} AND status IN ('open', 'sea') AND jsonb_exists(crew->'add', ${me.id}) ORDER BY day, leaves LIMIT 20` : [];
       res.json({ ok:true, today: today(), can, plans: plans.filter(p => !p.to || p.to >= today()),
         trips: open.map((t, i) => showTrip(t, { cargo: cargo.get(t.id) || 0, otherCrew: crews[i].otherCrew, ...(lead && { people: crews[i].people }) })),

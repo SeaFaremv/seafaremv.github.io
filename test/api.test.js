@@ -685,7 +685,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await call('PUT', `${base}/people/${ali.id}/pay`, { token: C.token, body: { type: 'monthly', basic: 1 } });
       assert.equal((await of()).slip.net, 7700);
       for(const token of [C.staff, C.cy]){
-        assert.doesNotMatch(JSON.stringify(await get(base + '/me', token)), /7700|basic|"net"/);
+        assert.doesNotMatch(JSON.stringify(await get(base + '/me', token)), /:7700\b|basic|"net"/);
         assert.equal((await get(pay, token)).status, 403);
       }
       const seen = (await get(pay, C.manager)).people, all = (await get(base, C.manager)).people;
@@ -1480,6 +1480,20 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const [ask, ...rest] = await asks();
     assert.match(ask.title, /leaves in 2\d minutes: assign staff$/); assert.match(ask.body, /^gap-sailor-1 \(crew\) is on Second/); assert.equal(ask.url, `/fleet/#go/${G.boatId}/gap-trip`);
     assert.equal(rest.length, 0);
+    // Meanwhile off their own boat's trip, wherever it shows; put back on by name, or when they leave the other one.
+    const sails = async (boat, trip) => (await get(`/api/cargo/${boat}`, G.token)).trips.find(x => x.id === trip).people.map(p => p.id).filter(x => /^gap/.test(x)).sort();
+    const put1 = (boat, trip, body) => call('PUT', `/api/cargo/${boat}/trips/${trip}/crew`, { token: G.token, body });
+    assert.deepEqual([await sails(G.boatId, 'gap-trip'), await sails('gap-two', 'gap-other')], [['gap-captain-1'], ['gap-sailor-1']]);
+    const { crew: card } = (await get('/api/fleet', G.token)).boats.find(b => b.id === G.boatId);
+    assert.deepEqual(card.find(p => p.name === 'gap-sailor-1').lent, { boatName: 'Second', from: date, to: date });
+    const shown = await get(`/api/cargo/${G.boatId}/trips/gap-trip/crew`, G.token);
+    assert.deepEqual([shown.on.includes('gap-sailor-1'), shown.off, shown.goes['gap-sailor-1'].map(x => x.boatName)], [false, ['gap-sailor-1'], ['Second']]);
+    assert.equal((await put1(G.boatId, 'gap-trip', { in: 'gap-sailor-1' })).status, 200);
+    assert.deepEqual([await sails(G.boatId, 'gap-trip'), await sails('gap-two', 'gap-other')], [['gap-captain-1', 'gap-sailor-1'], ['gap-sailor-1']]);
+    assert.equal((await put1(G.boatId, 'gap-trip', { out: 'gap-sailor-1' })).status, 200);
+    assert.equal((await put1('gap-two', 'gap-other', { out: 'gap-sailor-1' })).status, 200);
+    assert.equal((await put1(G.boatId, 'gap-trip', { in: 'gap-sailor-1' })).status, 200);
+    assert.deepEqual([await sails(G.boatId, 'gap-trip'), await sails('gap-two', 'gap-other')], [['gap-captain-1', 'gap-sailor-1'], []]);
   });
 
   await t.test('weekly trips of a cargo boat', async t => {

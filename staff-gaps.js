@@ -1,14 +1,13 @@
-// Trips that need somebody else, because one of their people was put on another
-// boat's trip that day. The owner and the managers of the boat hear it at once,
+// Trips that need somebody else, because one of their people is with another
+// boat then (crew-elsewhere.js). The owner and the managers of the boat hear it at once,
 // 30 minutes before it leaves and again 15 minutes before. The last two also
 // when people were taken off a trip and it has no captain or no crew.
 //
 // There is no list of reminders to keep right: each time, the trips themselves
 // say what is missing. One timer waits for the next moment something is due.
-const { dayWord } = require('./trip-notices');
+const { dayWord } = require('./trip-notices'), { leavesAt } = require('./crew-elsewhere');
 
 const MINUTE = 60000, REMIND = [30, 15], LONGEST = 6 * 60 * MINUTE, PING = 10 * MINUTE, SOON = 1500;
-const leavesAt = t => Date.parse(`${t.day}T${t.leaves}:00+05:00`); // NaN when it has no time
 // Which message a trip is due at `now`: 'now', '30', '15', or null once it should have left.
 function stageOf(t, now){
   const left = leavesAt(t) - now;
@@ -17,46 +16,38 @@ function stageOf(t, now){
 }
 // When the next message about it is due, or null.
 const nextAt = (t, now) => REMIND.map(m => leavesAt(t) - m * MINUTE).find(at => at > now) || null;
-// `trips`: [{ ...trip, aboard }] of one company on one day. Answers what is missing: [{ trip, person, on } or { trip, lacks }].
-function gapsOf(trips){
-  const deck = p => ['captain', 'crew', 'engineer'].includes(p.job), out = [];
-  for(const t of trips.filter(x => x.status === 'open')){
-    const people = t.aboard.filter(deck), gone = [];
-    for(const p of people.filter(x => !x.standIn)){
-      const on = trips.find(x => x.boat_id !== t.boat_id && x.aboard.some(y => y.id === p.id && y.standIn));
-      if(on) gone.push({ trip: t, person: p, on });
-    }
-    const captain = people.some(p => p.job === 'captain'), crew = people.some(p => p.job !== 'captain');
-    if(gone.length) out.push(...gone);
-    else if(t.crew && t.crew.off.length && !(captain && crew)) out.push({ trip: t, lacks: captain ? 'No crew assigned' : crew ? 'No captain assigned' : 'No captain or crew assigned' });
-  }
-  return out;
+// What trip `t` with these people lacks: [{ trip, person }] for each one who is
+// with another boat and has nobody in their place, or [{ trip, lacks }].
+function gapsOf(t, aboard){
+  const captain = aboard.some(p => p.job === 'captain'), crew = aboard.filter(p => ['crew', 'engineer'].includes(p.job)), added = (t.crew || {}).add || [];
+  const gone = [...aboard.gone.filter(p => p.job === 'captain' && !captain), ...aboard.gone.filter(p => p.job !== 'captain').slice(crew.filter(p => added.includes(p.id)).length)];
+  if(gone.length) return gone.map(person => ({ trip: t, person }));
+  return t.crew && t.crew.off.length && !(captain && crew.length) ? [{ trip: t, lacks: captain ? 'No crew assigned' : crew.length ? 'No captain assigned' : 'No captain or crew assigned' }] : [];
 }
 
 function createStaffGaps({ sql, notify, onTrip, clock = Date.now }){
   let timer = null, soon = null, ping = null, running = null, again = false;
   const dayAt = ms => new Date(ms + 5 * 60 * MINUTE).toISOString().slice(0, 10);
-  // Every gap from today on, in all companies. Only days on which somebody
-  // sails for another boat, or was taken off a trip, are looked at.
+  // Every gap from today on, in all companies where somebody was put on a trip
+  // or taken off one.
   async function find(){
+    const today = dayAt(clock()), out = [];
     const rows = await sql`
-      WITH days AS (SELECT DISTINCT organization_id, day FROM sailings WHERE status IN ('open', 'sea') AND day >= ${dayAt(clock())} AND crew IS NOT NULL AND jsonb_array_length(crew->'add') + jsonb_array_length(crew->'off') > 0)
-      SELECT s.* FROM sailings s JOIN days d ON d.organization_id = s.organization_id AND d.day = s.day WHERE s.status IN ('open', 'sea') ORDER BY s.day, s.leaves`;
-    const out = [];
+      WITH changed AS (SELECT DISTINCT organization_id FROM sailings WHERE status <> 'cancelled' AND day >= ${dayAt(clock() - 31 * 1440 * MINUTE)} AND crew IS NOT NULL AND jsonb_array_length(crew->'add') + jsonb_array_length(crew->'off') > 0)
+      SELECT * FROM sailings WHERE organization_id IN (SELECT organization_id FROM changed) AND status = 'open' AND day >= ${today} ORDER BY day, leaves`;
     for(const org of new Set(rows.map(r => r.organization_id))){
       const trips = rows.filter(r => r.organization_id === org), aboard = await onTrip(org, trips);
-      trips.forEach((t, i) => { t.aboard = aboard[i]; });
-      for(const day of new Set(trips.map(t => t.day))) out.push(...gapsOf(trips.filter(t => t.day === day)));
+      trips.forEach((t, i) => out.push(...gapsOf(t, aboard[i])));
     }
     return out;
   }
   async function tellOf(g, stage, leads){
-    const { trip: t, person: p, on } = g, left = Math.max(1, Math.round((leavesAt(t) - clock()) / MINUTE));
+    const { trip: t, person: p } = g, on = p && p.on, left = Math.max(1, Math.round((leavesAt(t) - clock()) / MINUTE));
     const time = [dayWord(t.day), t.leaves].filter(Boolean).join(', '), route = `${t.stops[0]} to ${t.stops[t.stops.length - 1]}, ${time}`;
     await notify.send(leads, {
       ref: `gap:${t.boat_id}:${t.id}:${p ? p.id : 'nobody'}:${stage}`, url: `/fleet/#go/${t.boat_id}/${t.id}`,
       title: stage === 'now' ? `Assign staff: ${t.boat_name}` : `${t.boat_name} leaves in ${left} ${left === 1 ? 'minute' : 'minutes'}: assign staff`,
-      body: p ? `${p.name} (${p.job === 'captain' ? 'captain' : 'crew'}) is on ${on.boat_name}${on.leaves ? ` ${on.leaves}` : ''} that day. ${route}. Assign somebody else${stage === 'now' && t.leaves ? ' at least 30 minutes before it leaves' : ' now'}.` : `${g.lacks}. ${route}.`,
+      body: p ? `${p.name} (${p.job === 'captain' ? 'captain' : 'crew'}) is on ${on.boatName}${on.to > on.from ? ` until ${dayWord(on.to)}` : `${on.leaves ? ` ${on.leaves}` : ''} that day`}. ${route}. Assign somebody else${stage === 'now' && t.leaves ? ' at least 30 minutes before it leaves' : ' now'}.` : `${g.lacks}. ${route}.`,
     });
   }
   async function round(){

@@ -36,16 +36,17 @@ const { requireBoat, requireOwner, requireAdmin, startAttempt, limit } = auth;
 // What the owner lets this person do (staff-rules.js); the parts below ask each other.
 const allowOf = (session, boatId) => staff.allowOf(session, boatId);
 const notify = require('./notify-api')({ sql, auth, everyone: (...x) => staff.everyone(...x), encryptField, decryptField });
+const elsewhere = require('./crew-elsewhere')({ sql });
 const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
 const staffGaps = require('./staff-gaps')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
-const tripCrew = require('./trip-crew')({ sql, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
+const tripCrew = require('./trip-crew')({ sql, elsewhere, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
 const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), cargoTrips: cargo, allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days) });
 const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices });
 const { PRO_ON } = require('./plans');
 const logins = require('./staff-logins')(sql);
-const staff = require('./staff-api')({ sql, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, notices, forgetPhones });
+const staff = require('./staff-api')({ sql, elsewhere, auth, logins, encryptField, decryptField, hashSecret, verifySecret, tripsDone: tripCrew.tripsDone, placesChanged: tripCrew.placesChanged, leftBoat: tripCrew.leftBoat, notices, forgetPhones });
 const money = require('./money-api')({ sql, auth });
 const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, hashSecret, verifySecret, forgetPhones });
 // Blocked numbers of other companies count as used.
