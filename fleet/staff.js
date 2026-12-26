@@ -110,7 +110,7 @@ function leaveRequest(data, l){
 // The switches for one person. Seats are for speedboats; payment for cargo, and
 // moving a cargo trip on, need the cargo.
 const ALLOW_NAMES = {
-  sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Board the passengers', 'Scan tickets or tap a name, on every boat they are put on'], sail: ['Move the trip on', 'Mark when the boat leaves and arrives'],
+  sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Board the passengers', 'Scan tickets or tap a name, on every boat they are put on'], sail: ['Mark the trip status', 'When the boat leaves, arrives and is finished'],
   cargo: ['Cargo and parcels', 'See, add, load and deliver'], pay: ['Take payment for cargo', 'Cash or bank transfer'], fuel: ['Fuel and engine hours', 'Log fuel and read the meter'],
 };
 const canBoard = (data, p) => !!p.allow && p.allow.board && (data.boats.find(b => b.id === p.boatId) || {}).kind !== 'cargo' && data.boats.some(b => b.kind === 'speedboat');

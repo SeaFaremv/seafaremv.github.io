@@ -111,12 +111,12 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ...['settings', 'rates', 'trips', 'shipments'].map(k => ['GET', `/api/data/${id}/${k}`, undefined, [O, M, S]]),
     ['PUT', `/api/data/${id}/shipments`, { value: [] }, [O, M, S]],
     ['PUT', `/api/data/${id}/rates`, { value: [] }, [O, M, S]],
-    ['PUT', `/api/data/${id}/trips`, { value: [] }, [O, M, S]], // for staff: what they may change is under 'weekly trips'
+    ['PUT', `/api/data/${id}/trips`, { value: [] }, [O, M]], // and the captain: see 'weekly trips'
     ['GET', `/api/google/status?boatId=${id}`, undefined, [O]],
     ['GET', `/api/google/auth-url?boatId=${id}`, undefined, [O]],
     ['POST', '/api/google/disconnect', { boatId: id }, [O]],
     ['POST', '/api/google/sheets/create', { boatId: id }, [O, M]],
-    ['POST', '/api/google/sheets/finalize', { boatId: id, sheetId: 'x' }, [O, M, S]],
+    ['POST', '/api/google/sheets/finalize', { boatId: id, sheetId: 'x' }, [O, M]],
     ['POST', '/api/google/sheets/sync-row', { boatId: id, sheetId: 'x', shipment: { id: 'x' } }, [O, M, S]],
     ['GET', `/api/fleet/${id}`, undefined, [O, M, S]],
     ['POST', `/api/fleet/${id}/entries`, { id: 'role-test-1', kind: 'fault', data: { what: 'x' } }, [O, M, S]],
@@ -779,7 +779,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
     await t.test('the owner turns things on and off for one person', async () => {
       const who = (await get(`/api/staff/${S1.boatId}`, S1.token)).people.find(x => x.name === 'Bee'), path = `/api/staff/${S1.boatId}/people/${who.id}`;
-      assert.deepEqual(who.allow, { sell: false, board: false, sail: true, cargo: true, pay: true, fuel: true });
+      assert.deepEqual(who.allow, { sell: false, board: false, sail: false, cargo: true, pay: true, fuel: true });
       const allow = (body, token = S1.token) => call('PUT', path + '/allow', { token, body });
       for(const token of [S1.manager, S1.staff, bee]) assert.equal((await allow({ sell: true }, token)).status, 403);
       // A manager decides who boards, and nothing else.
@@ -1218,9 +1218,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await leaves('23:59'); await send('PUT', '/sales', { boardMins: 30 });
       // A stopped boat stays in.
       await post(`/api/fleet/${S1.boatId}/entries`, { id: 'fault-speed-1', kind: 'fault', data: { what: 'Leak', stops: true } }, S1.staff);
-      assert.equal((await send('POST', '/trips/trip-now-xx/next', { step: 0 }, S1.staff)).stopped, 'Leak');
+      assert.equal((await send('POST', '/trips/trip-now-xx/next', { step: 0 }, S1.staff)).status, 403); // the captain does this, not the crew
+      assert.equal((await send('POST', '/trips/trip-now-xx/next', { step: 0 }, bee)).stopped, 'Leak');
       await post(`/api/fleet/${S1.boatId}/entries/fault-speed-1/close`, {}, S1.token);
-      const twice = await Promise.all([1, 2].map(() => send('POST', '/trips/trip-now-xx/next', { step: 0 }, S1.staff)));
+      const twice = await Promise.all([1, 2].map(() => send('POST', '/trips/trip-now-xx/next', { step: 0 }, bee)));
       assert.deepEqual(twice.map(r => r.status).sort(), [200, 409]);
       assert.equal((await get('/api/fleet', S1.token)).boats[0].status, 'sea');
       // From the next stop there is still room: seat 1 gets free there.
@@ -1560,6 +1561,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const list = await docs(C.staff), save = async (change, token = C.staff) => { const now = await get(C.data + 'trips', token); change(now.value.find(x => x.id === list[0].id), now.value); return (await put(C.data + 'trips', now.value, token, now.version)).status; };
       const first = list.find(x => x.active);
       assert.equal(first.id, list[0].id);
+      // Only the captain does this, until the owner turns it on for somebody else.
+      const me = (await get(`/api/staff/${C.boatId}/crew`, C.token)).people.find(p => p.name === 'Ali');
+      assert.equal(await save(x => { x.departed = true; }), 403);
+      assert.equal((await call('PUT', `/api/staff/${C.boatId}/people/${me.id}/allow`, { token: C.token, body: { sail: true } })).status, 200);
       assert.equal(await save(x => { x.date = day(1); }), 403);
       assert.equal(await save((x, all) => { all.pop(); }), 403);
       assert.equal(await save(x => { x.finished = true; }), 403);
