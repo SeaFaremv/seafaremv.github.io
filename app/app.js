@@ -290,7 +290,7 @@ function wireMobileValidation(inputId, extraCheck){
   if(!errorEl){
     errorEl = document.createElement('div');
     errorEl.id = inputId + '-error';
-    errorEl.style.cssText = 'color:var(--red);font-size:calc(12px * var(--en-scale));margin-top:-8px;margin-bottom:8px;display:none;';
+    errorEl.style.cssText = 'color:var(--red);font-size:max(10.5px,calc(12px * var(--en-scale)));margin-top:-8px;margin-bottom:8px;display:none;';
     input.insertAdjacentElement('afterend', errorEl);
   }
   const check = () => {
@@ -541,7 +541,7 @@ function openPreferencesPopup(){
           ${FONT_SCALE_STEPS.map(s => prefChipHtml('data-pref-font', s.key, s.label, fsKey === s.key)).join('')}
         </div>
       </div>
-      <button type="button" id="preferences-close-btn" style="margin:6px 18px 18px;width:calc(100% - 36px);background:var(--paper-dark);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px;cursor:pointer;font-family:'Figtree',sans-serif;font-size:calc(12px * var(--en-scale));">${t('Close')}</button>
+      <button type="button" id="preferences-close-btn" style="margin:6px 18px 18px;width:calc(100% - 36px);background:var(--paper-dark);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px;cursor:pointer;font-family:'Figtree',sans-serif;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t('Close')}</button>
     `;
     menu.querySelectorAll('[data-pref-dark]').forEach(b => b.addEventListener('click', () => {
       if(!isProAccount()){
@@ -1037,7 +1037,7 @@ function buildInvoiceImageNode(s){
   node.innerHTML = `
     <div style="text-align:center;margin-bottom:18px;">
       <div style="font-family:'Figtree',sans-serif;font-size:calc(18px * var(--en-scale));font-weight:500;color:#08645F;">${escapeHtml(boatName)}</div>
-      <div style="font-size:calc(12px * var(--en-scale));color:#8A8A8A;">Invoice</div>
+      <div style="font-size:max(10.5px,calc(12px * var(--en-scale)));color:#8A8A8A;">Invoice</div>
     </div>
     <div style="border-top:2px solid #2FD1C5;padding-top:14px;font-size:calc(13px * var(--en-scale));line-height:1.7;">
       <div style="font-family:'Figtree',sans-serif;font-weight:500;font-size:calc(15px * var(--en-scale));color:#08645F;">${escapeHtml(s.invoiceId || s.id)}</div>
@@ -1070,15 +1070,15 @@ function buildInvoiceImageNode(s){
       <span style="font-family:'Figtree',sans-serif;font-size:calc(15px * var(--en-scale));">Total Due</span>
       <span style="font-family:'Figtree',sans-serif;font-weight:500;font-size:calc(18px * var(--en-scale));">${fmtMoney(s.total)}</span>
     </div>
-    <div style="margin-top:10px;font-size:calc(12px * var(--en-scale));font-weight:500;color:${s.paid ? '#15803D' : '#C62828'};">${s.paid ? 'PAID' : 'UNPAID'}</div>
+    <div style="margin-top:10px;font-size:max(10.5px,calc(12px * var(--en-scale)));font-weight:500;color:${s.paid ? '#15803D' : '#C62828'};">${s.paid ? 'PAID' : 'UNPAID'}</div>
     ${(!s.paid && (state.settings.bankAccountName || state.settings.bankAccountNumber)) ? `
-      <div style="margin-top:16px;border-top:1px dashed #CFE3F5;padding-top:12px;font-size:calc(12px * var(--en-scale));">
-        <div style="color:#8A8A8A;font-size:calc(11.5px * var(--en-scale));margin-bottom:4px;">Pay by bank transfer to</div>
+      <div style="margin-top:16px;border-top:1px dashed #CFE3F5;padding-top:12px;font-size:max(10.5px,calc(12px * var(--en-scale)));">
+        <div style="color:#8A8A8A;font-size:max(10.5px,calc(11.5px * var(--en-scale)));margin-bottom:4px;">Pay by bank transfer to</div>
         ${state.settings.bankAccountName ? `<div style="font-weight:500;">${escapeHtml(state.settings.bankAccountName)}</div>` : ''}
         ${state.settings.bankAccountNumber ? `<div style="font-family:'Figtree',sans-serif;">${escapeHtml(state.settings.bankAccountNumber)}</div>` : ''}
       </div>
     ` : ''}
-    <div style="margin-top:20px;text-align:center;font-size:calc(11.5px * var(--en-scale));color:#B8C4CE;">seePlan by viyafaari.app</div>
+    <div style="margin-top:20px;text-align:center;font-size:max(10.5px,calc(11.5px * var(--en-scale)));color:#B8C4CE;">seePlan by viyafaari.app</div>
   `;
   document.body.appendChild(node);
   return node;
@@ -1277,7 +1277,7 @@ function renderInvoicePopupContent(s){
         `}
       </div>
     ` : (state.role === 'owner' ? `
-      <button class="btn btn-ghost" id="invoice-popup-mark-undelivered-btn" style="width:100%;margin-bottom:14px;font-size:calc(12px * var(--en-scale));">${t("Wrong tap? Mark as Undelivered")}</button>
+      <button class="btn btn-ghost" id="invoice-popup-mark-undelivered-btn" style="width:100%;margin-bottom:14px;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t("Wrong tap? Mark as Undelivered")}</button>
     ` : '')}
     ${(s.items||[]).length ? `
       <div style="border-top:1.5px dashed var(--line);padding-top:10px;">
@@ -1293,7 +1293,7 @@ function renderInvoicePopupContent(s){
     <div class="total-line" style="margin-top:10px;"><span>Total</span><span class="amt">${fmtMoney(s.total)}</span></div>
     <div style="margin-top:6px;font-weight:500;color:${s.paid ? '#15803D' : '#C62828'};">${escapeHtml(s.paid ? 'Paid \u2014 ' + (s.paymentMethod||'') : 'Unpaid')}</div>
     ${(s.paid && state.role === 'owner') ? `
-      <button class="btn btn-ghost" id="invoice-popup-mark-unpaid-btn" style="width:100%;margin-top:8px;font-size:calc(12px * var(--en-scale));">${t("Wrong tap? Mark as Unpaid")}</button>
+      <button class="btn btn-ghost" id="invoice-popup-mark-unpaid-btn" style="width:100%;margin-top:8px;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t("Wrong tap? Mark as Unpaid")}</button>
     ` : ''}
     ${(!s.paid && bankBits.length) ? `
       <div class="note" style="margin-top:12px;">Pay by bank transfer to<br><strong>${bankBits.map(escapeHtml).join('<br>')}</strong></div>
@@ -2097,7 +2097,7 @@ function renderInvoiceListPopupContent(title, invoiceList){
       </div>
       <span class="tag-meta" style="margin-top:2px;">${escapeHtml(s.name)} \u2192 ${escapeHtml(s.receiverName||'\u2014')}</span>
       ${(s.status !== 'delivered' && s.photo) ? `
-        <span class="photo-open-link" data-photo-src="${escapeHtml(s.photo)}" data-photo-name="${escapeHtml(photoFilename(s))}" style="display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:calc(12px * var(--en-scale));color:var(--navy);">
+        <span class="photo-open-link" data-photo-src="${escapeHtml(s.photo)}" data-photo-name="${escapeHtml(photoFilename(s))}" style="display:inline-flex;align-items:center;gap:5px;margin-top:6px;font-size:max(10.5px,calc(12px * var(--en-scale)));color:var(--navy);">
           <img src="${escapeHtml(s.photo)}" alt="" style="width:26px;height:26px;object-fit:cover;border-radius:5px;border:1px solid var(--line);">
           ${t("View photo")}
         </span>
@@ -2200,7 +2200,7 @@ function openFinishTripPopup(tripId){
                 <div>${escapeHtml(s.name)} \u2192 ${escapeHtml(s.receiverName || '\u2014')}</div>
                 <div class="tag-meta" style="margin-top:2px;">${escapeHtml(s.island)}</div>
               </span>
-              <span class="status-pill" style="font-size:calc(11px * var(--en-scale));padding:3px 8px;background:${s.paid?'#DFF7EC':'#FCE0E0'};color:${s.paid?'#15803D':'#C62828'};">Not Delivered \u2014 ${escapeHtml(s.paid ? 'Paid' : 'Unpaid')}</span>
+              <span class="status-pill" style="font-size:max(10px,calc(11px * var(--en-scale)));padding:3px 8px;background:${s.paid?'#DFF7EC':'#FCE0E0'};color:${s.paid?'#15803D':'#C62828'};">Not Delivered \u2014 ${escapeHtml(s.paid ? 'Paid' : 'Unpaid')}</span>
             </div>
           `).join('')}
         </div>
@@ -2261,7 +2261,7 @@ function openAnnouncementPopup(tripId){
         <button type="button" class="btn btn-ghost" id="announcement-popup-close-btn" style="padding:8px 14px;">\u2715</button>
       </div>
       <p class="sub" style="margin-bottom:10px;">Edit if needed, then copy. Changes are saved to this trip.</p>
-      <textarea id="announcement-popup-textarea" rows="12" style="font-family:'Figtree',sans-serif;font-size:calc(12.5px * var(--en-scale));">${escapeHtml(currentText)}</textarea>
+      <textarea id="announcement-popup-textarea" rows="12" style="font-family:'Figtree',sans-serif;font-size:max(10.5px,calc(12.5px * var(--en-scale)));">${escapeHtml(currentText)}</textarea>
       <div class="tag-actions" style="margin-top:12px;">
         <button class="btn btn-primary" id="announcement-copy-btn">Copy</button>
         <button class="btn btn-amber" id="announcement-save-btn">Save</button>
@@ -4340,7 +4340,7 @@ function trackInvoiceHtml(s){
     <div class="invoice">
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <div class="display" style="font-size:calc(15px * var(--en-scale));color:var(--navy-deep);">${t('Invoice')} \u2014 ${escapeHtml(s.id)}</div>
-        <button class="btn btn-ghost" data-share-image="${escapeHtml(s.id)}" style="padding:6px 12px;font-size:calc(12px * var(--en-scale));">${t("Share as Image")}</button>
+        <button class="btn btn-ghost" data-share-image="${escapeHtml(s.id)}" style="padding:6px 12px;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t("Share as Image")}</button>
       </div>
       <div class="tag-meta" style="margin-top:6px;">${t('Sender:')} ${escapeHtml(s.name)} \u00b7 ${telLink(s.mobile)} \u2192 ${escapeHtml(s.island)}</div>
       ${s.receiverName ? `<div class="tag-meta">${t('Receiver:')} ${escapeHtml(s.receiverName)} \u00b7 ${telLink(s.receiverMobile)}</div>` : ''}
@@ -4887,7 +4887,7 @@ function photoLinkHtml(s){
   const filename = photoFilename(s);
   return `
     <div class="items-details" style="margin-top:8px;">
-      <a href="#" class="photo-open-link" data-photo-src="${escapeHtml(s.photo)}" data-photo-name="${escapeHtml(filename)}" style="display:block;font-size:calc(12px * var(--en-scale));color:var(--green);text-decoration:underline;">\ud83d\udcf7 ${escapeHtml(filename)}</a>
+      <a href="#" class="photo-open-link" data-photo-src="${escapeHtml(s.photo)}" data-photo-name="${escapeHtml(filename)}" style="display:block;font-size:max(10.5px,calc(12px * var(--en-scale)));color:var(--green);text-decoration:underline;">\ud83d\udcf7 ${escapeHtml(filename)}</a>
     </div>
   `;
 }
@@ -5068,7 +5068,7 @@ function buildTripManifestHTML(trip, shipments){
   table{width:100%;border-collapse:collapse;font-size:calc(13px * var(--en-scale));}
   th,td{border:1px solid #ddd;padding:8px;text-align:left;vertical-align:top;}
   th{background:#0f3d2e;color:#fff;}
-  .muted{color:#888;font-size:calc(12px * var(--en-scale));}
+  .muted{color:#888;font-size:max(10.5px,calc(12px * var(--en-scale)));}
   img{max-width:140px;max-height:140px;border-radius:6px;display:block;}
 </style></head>
 <body>
@@ -5684,7 +5684,7 @@ function renderTripSettings(){
         ${routes.length === 0 ? `<div class="empty">${t("No routes set up yet.")}</div>` : routes.map((r, idx) => `
           <div class="item-result-row" style="display:inline-flex;width:fit-content;max-width:100%;margin-bottom:6px;flex-wrap:wrap;">
             <span>${escapeHtml(r.origin)} \u2192 ${escapeHtml((r.destinations||[]).join(', '))}</span>
-            <button class="btn btn-danger" data-del-route="${idx}" style="padding:6px 10px;font-size:calc(12px * var(--en-scale));">${t("Remove")}</button>
+            <button class="btn btn-danger" data-del-route="${idx}" style="padding:6px 10px;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t("Remove")}</button>
           </div>
         `).join('')}
       </div>
@@ -5723,12 +5723,12 @@ function renderTripSettings(){
                 <div class="tag-meta" data-island-coord-display="${escapeHtml(isl)}">${c ? `${c.lat.toFixed(5)}, ${c.lng.toFixed(5)}` : t('No location set')}</div>
               </div>
               ${c ? `
-                <button class="btn btn-danger" data-clear-island-coord="${escapeHtml(isl)}" style="padding:8px 12px;font-size:calc(12px * var(--en-scale));">${t('Clear')}</button>
+                <button class="btn btn-danger" data-clear-island-coord="${escapeHtml(isl)}" style="padding:8px 12px;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t('Clear')}</button>
               ` : `
-                <a class="btn btn-ghost" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(isl)}" target="_blank" rel="noopener" style="padding:8px 12px;font-size:calc(12px * var(--en-scale));text-decoration:none;">${t('\ud83d\udccd Open Google Maps')}</a>
+                <a class="btn btn-ghost" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(isl)}" target="_blank" rel="noopener" style="padding:8px 12px;font-size:max(10.5px,calc(12px * var(--en-scale)));text-decoration:none;">${t('\ud83d\udccd Open Google Maps')}</a>
                 <div style="display:flex;gap:8px;width:100%;">
                   <input type="text" data-island-coord-input="${escapeHtml(isl)}" placeholder="${t('Paste Google Maps link or lat, lng')}" style="flex:1;min-width:0;margin-bottom:0;">
-                  <button class="btn btn-primary" data-save-island-coord="${escapeHtml(isl)}" style="padding:8px 12px;font-size:calc(12px * var(--en-scale));flex-shrink:0;">${t('Save')}</button>
+                  <button class="btn btn-primary" data-save-island-coord="${escapeHtml(isl)}" style="padding:8px 12px;font-size:max(10.5px,calc(12px * var(--en-scale)));flex-shrink:0;">${t('Save')}</button>
                 </div>
               `}
             </div>
@@ -5982,8 +5982,8 @@ function renderRatesSetup(){
     <div class="settings-block">
       <div style="margin-bottom:14px;">
         <div style="display:flex;gap:8px;margin-bottom:6px;">
-          <button class="btn btn-ghost" id="download-rates-btn" style="flex:0 0 auto;padding:6px 12px;font-size:calc(12px * var(--en-scale));">${t("Download")}</button>
-          <button class="btn btn-ghost" id="upload-rates-btn" style="flex:0 0 auto;padding:6px 12px;font-size:calc(12px * var(--en-scale));">${t("Upload List")}</button>
+          <button class="btn btn-ghost" id="download-rates-btn" style="flex:0 0 auto;padding:6px 12px;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t("Download")}</button>
+          <button class="btn btn-ghost" id="upload-rates-btn" style="flex:0 0 auto;padding:6px 12px;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t("Upload List")}</button>
         </div>
         <input type="file" id="upload-rates-input" accept="application/json,.json,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" style="display:none;">
       </div>
@@ -7489,7 +7489,7 @@ function showAdminNotificationBanner(n){
   el.innerHTML = `
     <div style="flex:1;min-width:0;">
       <div style="font-weight:500;font-size:calc(13px * var(--en-scale));">${escapeHtml(title)}</div>
-      ${n.message ? `<div style="font-size:calc(12px * var(--en-scale));opacity:0.9;margin-top:2px;">${escapeHtml(n.message)}</div>` : ''}
+      ${n.message ? `<div style="font-size:max(10.5px,calc(12px * var(--en-scale)));opacity:0.9;margin-top:2px;">${escapeHtml(n.message)}</div>` : ''}
     </div>
     <button type="button" aria-label="Dismiss" data-admin-banner-dismiss style="background:none;border:none;color:inherit;font-size:calc(16px * var(--en-scale));cursor:pointer;padding:2px 4px;flex-shrink:0;">\u2715</button>
   `;
@@ -8598,7 +8598,7 @@ function renderOrgDashboard(){
           <h2 style="margin:0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             <span>${escapeHtml(org.companyName || org.ownerName || '')}</span>
             <span class="tag-meta" style="font-size:calc(13px * var(--en-scale));font-weight:400;">${org.mobile ? telLink(org.mobile) : ''}</span>
-            ${PRO_ON && isOrgPro() ? `<span class="status-pill status-delivered" style="font-size:calc(11.5px * var(--en-scale));vertical-align:middle;">PRO</span>` : ''}
+            ${PRO_ON && isOrgPro() ? `<span class="status-pill status-delivered" style="font-size:max(10.5px,calc(11.5px * var(--en-scale)));vertical-align:middle;">PRO</span>` : ''}
           </h2>
           <button class="btn btn-ghost" id="org-logout-btn">${t("Log out")}</button>
         </div>
