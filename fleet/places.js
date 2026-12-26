@@ -1,5 +1,5 @@
-// Where from and where to: one list with the atolls, each opening to its
-// islands, and a mark on the island that is chosen. It opens under the two
+// Where from and where to: one list with the atolls as small headings, all
+// closed. One opens at a time, with a mark on the island that is chosen. It opens under the two
 // boxes. The places boats go to right now come first.
 const places = { open: '', group: '', find: '', stops: [] };
 const samePlace = (a, b) => a.toLowerCase().replace(/[^a-z\d]/g, '') === b.toLowerCase().replace(/[^a-z\d]/g, '');
@@ -35,7 +35,7 @@ function wirePlaceFields(root){
       box.innerHTML = seen.join('') || `<p class="place-none">${t('No island with that name.')}</p>`;
     } else box.innerHTML = placeGroups().map(([group, all]) => {
       const open = places.group === group;
-      return `<button type="button" class="place-group" aria-expanded="${open}" data-group="${esc(group)}"><span>${esc(t(group))}</span>${!open && all.some(n => chosen(n, group)) ? '<i aria-hidden="true"></i>' : ''}${uiIcon('chev', 'chev')}</button>${open ? all.map(n => row(n, group)).join('') : ''}`;
+      return `<button type="button" class="place-group" aria-expanded="${open}" data-group="${esc(group)}"><span>${esc(t(group))}</span>${!open && all.some(n => chosen(n, group)) ? `<small>${esc(trip4[places.open])}</small><i aria-hidden="true"></i>` : ''}${uiIcon('chev', 'chev')}</button>${open ? all.map(n => row(n, group)).join('') : ''}`;
     }).join('');
   };
   const close = () => { places.open = ''; list.hidden = true; list.innerHTML = ''; names(); };
@@ -43,20 +43,20 @@ function wirePlaceFields(root){
     const id = b.id.slice(5);
     if(places.open === id){ close(); return; }
     Object.assign(places, { open: id, find: '' });
-    const groups = placeGroups();
-    places.group = (groups.find(([group, all]) => trip4[id] && all.some(n => chosen(n, group))) || (places.stops.length ? groups[0] : ['']))[0];
+    places.group = places.stops.length ? BOATS_GO : '';
     list.hidden = false;
     list.innerHTML = `<input type="search" id="place-find" autocomplete="off" aria-label="${t('Find an island')}" placeholder="${t('Find an island')}"><div class="place-rows" role="listbox" aria-label="${t(id === 'from' ? 'From' : 'To')}"></div>`;
     list.querySelector('input').addEventListener('input', e => { places.find = e.target.value; rows(); });
     list.querySelector('input').addEventListener('keydown', e => { if(e.key === 'Enter') e.preventDefault(); });
     names(); rows();
-    const mark = list.querySelector('[aria-selected="true"]'), box = list.querySelector('.place-rows');
+    const box = list.querySelector('.place-rows'), mark = box.querySelector('[aria-selected="true"], .place-group > i');
     if(mark) box.scrollTop = mark.offsetTop - 60;
   }));
   list.addEventListener('click', e => {
     const group = e.target.closest('[data-group]'), place = e.target.closest('[data-place]'), box = list.querySelector('.place-rows');
     if(group){
       places.group = places.group === group.dataset.group ? '' : group.dataset.group;
+      box.scrollTop = 0; // measured from the top: an open heading sticks there
       rows();
       const now = [...box.querySelectorAll('[data-group]')].find(b => b.dataset.group === group.dataset.group);
       if(places.group) box.scrollTop = now.offsetTop; // its islands come into view
