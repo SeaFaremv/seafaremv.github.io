@@ -554,11 +554,18 @@ function routesScreen(data){
     ${sfBtn(t('Add a route'), `${arDo('route')} style="width:100%;"`, 'btn-primary')}`;
 }
 function stopsForm(){
+  const way = {}, VIA = ['via1', 'via2', 'via3', 'via4'], list = () => [way.first, ...VIA.map(k => way[k]), way.last].filter(Boolean);
+  // One empty box after the last stop. A stop taken out closes the gap.
+  const show = root => {
+    const full = VIA.filter(k => way[k]).map(k => [way[k], way[k + 'In']]);
+    VIA.forEach((k, i) => { [way[k], way[k + 'In']] = full[i] || ['', '']; root.querySelector(`#find-${k}`).parentElement.hidden = i > full.length; });
+  };
   return {
     title: 'Add a route', save: 'Continue', sub: t('The way back is included.'),
-    fields: [{ id: 'first', label: 'Starts at', type: 'text', max: 60 }, { id: 'last', label: 'Ends at', type: 'text', max: 60 }, { id: 'via', label: 'Stops on the way, one on each line (optional)', type: 'lines' }],
-    check: v => !v.first || !v.last ? 'Enter where the route starts and ends.' : v.via.split('\n').filter(s => s.trim()).length > 4 ? 'A route can have up to 6 stops.' : '',
-    submit: async v => [v.first, ...v.via.split('\n').map(s => s.trim()).filter(Boolean), v.last],
+    fields: [{ id: 'way', type: 'html', html: placeFields(way, [[['first', 'Starts at'], ['last', 'Ends at']], 'Stops on the way (optional)', [['via1', 'Stop 1'], ['via2', 'Stop 2']], [['via3', 'Stop 3'], ['via4', 'Stop 4']]]) }],
+    wire: (root, _, fail) => { show(root); wirePlaceFields(root, () => { show(root); fail(''); }, VIA); },
+    check: () => !way.first || !way.last ? 'Choose where the route starts and ends.' : list().some((s, i, all) => all.findIndex(x => samePlace(x, s)) !== i) ? 'The same stop is there twice.' : '',
+    submit: async () => list(),
     done: stops => booking.openForm(pricesForm(null, stops)),
   };
 }
@@ -576,7 +583,7 @@ function pricesForm(r, newStops){
   const age = (k, title, label) => `<button type="button" role="switch" class="fl-line sf-switch fare-switch" id="sf-on-${k}" aria-checked="${!off.includes(k)}"><div><b>${t(title)}</b></div><i></i></button>
     <div data-who="${k}" class="fare-age"><label for="sf-age-${k}">${t(label)}</label><input type="text" inputmode="numeric" autocomplete="off" maxlength="2" id="sf-age-${k}" value="${ages[k]}"></div>`;
   // Islands that share their name with one in another atoll.
-  const twins = stops.map((s, i) => [i, placeOf(s)]).filter(([, p]) => p.atolls);
+  const twins = stops.map((s, i) => [i, placeOf(s)]).filter(([, p]) => p.atolls && (r || !p.atoll));
   const named = () => stops.map((s, i) => { const x = twins.find(([n]) => n === i); return x ? placeName(x[1].name, document.getElementById(`sf-atoll-${i}`).value) : s; });
   const two = (a, b, who) => ({ local: val(`${who}-local-${a}-${b}`), usd: val(`${who}-usd-${a}-${b}`) });
   return {

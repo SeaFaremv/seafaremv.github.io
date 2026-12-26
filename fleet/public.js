@@ -134,7 +134,7 @@ function myTicketList(data){
 function searchScreen(data){
   const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2));
   return `<h2>${t('Book a speedboat')}</h2><p>${t('Pick your seats and pay by bank transfer.')}</p>
-    <form id="public-find" class="sf-card" novalidate>${placeFields(data.stops)}<label for="find-day">${t('Date')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
+    <form id="public-find" class="sf-card" novalidate>${placeFields(trip4, [[['from', 'From'], ['to', 'To']]], data.stops)}<label for="find-day">${t('Date')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
       <div class="pin-error" id="find-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg">${t('Search trips')}</button></form>
     <form id="public-code"><label for="code-text">${t('Have a ticket code?')}</label><div class="sf-two"><input type="text" id="code-text" autocapitalize="characters" autocomplete="off" maxlength="14"><button type="submit" class="btn btn-ghost">${t('Open')}</button></div></form>
     ${mine.length ? sfGroup(t('My tickets')) + sfList(mine.map(x => sfLine(x.title.split(', ')[0], `${dayName(x.day)}, ${spaced(x.code)}`, '', arDo('open', `t/${x.code}`)))) : ''}
