@@ -332,6 +332,12 @@ function qrPicture(text){
   const m = qrSquares(text), d = m.flatMap((row, y) => row.map((v, x) => v ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('');
   return `<svg class="sf-qr" viewBox="0 0 33 33" role="img" aria-label="QR"><rect width="33" height="33" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
+// A ticket on one card: the way and the time, what to know, and the QR code.
+// `rows` are [label, words, wide]; `under` stands below the code.
+const ticketCard = ({ way, when, side, rows, qr, code, under }) => `<div class="ticket"><div class="ticket-top"><div><b>${esc(way)}</b><span>${esc(when)}</span></div>${side || ''}</div>
+    <dl class="ticket-rows">${rows.filter(Boolean).map(([a, v, wide]) => `<div${wide ? ' class="wide"' : ''}><dt>${esc(a)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    <div class="ticket-code">${qr}<b>${esc(code)}</b>${under.filter(Boolean).map(x => `<small>${esc(x)}</small>`).join('')}</div></div>`;
+const seatsWord = people => `${countOf(people.length, '1 seat', '{n} seats')}: ${people.map(p => p.seat).join(', ')}`;
 // An island with its jetty, when the owner has written it down.
 const leavesFrom = (stop, place) => place ? `${stop}, ${place}` : stop;
 const spaced = code => code.replace(/(.{5})(?=.)/, '$1 ');

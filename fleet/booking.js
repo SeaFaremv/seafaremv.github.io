@@ -468,13 +468,16 @@ function ticketScreen(data, arg){
 // once paid, the ticket with the code for boarding.
 const ticketPicture = { name: '', html: '', qr: '', file: null, making: null };
 function drawTicketPicture(b, data){
-  const x = data.trip, bank = data.bank || {}, paid = !!b.paidAt, link = pageLink('t/' + b.code), row = ([a, v, sum]) => `<div${sum ? ' class="sum"' : ''}><dt>${esc(a)}</dt><dd>${esc(v)}</dd></div>`;
-  const both = b.total && b.totalUsd, seats = b.people.map(p => p.seat).join(', ');
+  const x = data.trip, bank = data.bank || {}, paid = !!b.paidAt, link = pageLink('t/' + b.code), both = b.total && b.totalUsd;
   const accounts = paid ? [] : [[b.total, bank.number, 'Account number', fmtMoney(b.total)], [b.totalUsd, bank.usd, 'USD account number', usdWord(b.totalUsd)]].filter(([n, account]) => n && account);
-  const html = `<div class="payslip-top"><div><h3>${t(paid ? 'Ticket' : 'Booking to pay')}</h3><span>${esc(b.name)}</span></div><b>${esc(state.orgData?.companyName || '')}</b></div>
-    <dl>${[[t('Boat'), x.boatName], [t('Leaves from'), leavesFrom(x.stops[b.from], (data.places || [])[b.from])], [t('To'), x.stops[b.to]], [t('Day'), dayName(x.day)], [tf('Leaves {place} at', { place: x.stops[0] }), x.leaves], [countOf(b.people.length, '1 seat', '{n} seats'), seats], [t(paid ? 'Paid' : 'To pay'), bothWord(b.total, b.totalUsd), 1]].map(row).join('')}</dl>
-    ${accounts.length ? `<dl class="payslip-rows">${[bank.name ? [t('Account name'), bank.name] : null, ...accounts.map(([, account, label, amount]) => [t(label), both ? `${account} (${amount})` : account])].filter(Boolean).map(row).join('')}</dl>` : ''}
-    <div class="picture-qr"><img data-qr alt=""><b>${paid ? spaced(b.code) : t('Scan this to pay and send the slip')}</b><span>${paid ? t('Show this when you board.') : esc(link)}</span>${!paid && b.status === 'held' && b.keepUntil ? `<span>${esc(tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }))}</span>` : ''}${data.tracking ? `<span>${t('Track the boat:')} ${esc(data.tracking)}</span>` : ''}${data.contact ? `<span>${t('Questions? Call the boat:')} ${esc(data.contact)}</span>` : ''}</div>`;
+  const html = ticketCard({
+    way: sfWay([x.stops[b.from], x.stops[b.to]]), when: `${dayName(x.day)}, ${x.leaves}`, side: `<i>${t(paid ? 'Paid' : 'Not paid')}</i>`,
+    rows: [[t('Name'), b.name], [t('Boat'), x.boatName], [t('Leaves from'), leavesFrom(x.stops[b.from], (data.places || [])[b.from])], [t('Seats'), seatsWord(b.people)],
+      ...(paid ? [[t('Paid'), bothWord(b.total, b.totalUsd), 1]] : [[t('To pay'), bothWord(b.total, b.totalUsd), !accounts.length || !bank.name], accounts.length && bank.name ? [t('Account name'), bank.name] : null]),
+      ...accounts.map(([, account, label, amount]) => [t(label), both ? `${account} (${amount})` : account, 1])],
+    qr: '<img data-qr alt="">', code: paid ? spaced(b.code) : t('Scan this to pay and send the slip'),
+    under: [paid ? t('Show this when you board.') : link, !paid && b.status === 'held' && b.keepUntil ? tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }) : '', data.tracking ? `${t('Track the boat:')} ${data.tracking}` : '', data.contact ? `${t('Questions? Call the boat:')} ${data.contact}` : ''],
+  });
   if(html === ticketPicture.html && (ticketPicture.file || ticketPicture.making)) return;
   Object.assign(ticketPicture, { html, name: `seePlan ${t(paid ? 'Ticket' : 'Booking')} ${b.code}`, qr: paid ? 'SEAFARE:' + b.code : link });
   makePicture(ticketPicture);

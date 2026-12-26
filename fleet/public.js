@@ -189,15 +189,26 @@ function publicTicket(data, code){
   const accounts = [[b.total, data.bank.number, 'Account number', 'Amount, MVR'], [b.totalUsd, data.bank.usd, 'USD account number', 'Amount, USD']].filter(x => x[0]);
   const seats = b.people.map(p => p.seat).join(', '), many = countOf(b.people.length, '1 seat', '{n} seats');
   const known = accounts.filter(x => x[1]), ask = accounts.filter(x => !x[1]).map(x => x[3] === 'Amount, USD' ? usdWord(x[0]) : fmtMoney(x[0])).join(' + ');
+  const track = live && x.status !== 'done' && data.tracking ? `<a class="btn btn-ghost btn-track" href="${esc(data.tracking)}" target="_blank" rel="noopener noreferrer">${uiIcon('pin')}${t('Track the boat')}</a>` : '';
+  const under = sea || x.status === 'done' ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(x.status === 'done' ? t('This trip is finished.') : x.step % 2 ? tf('The boat has left {place}.', { place: x.stops[(x.step - 1) / 2] }) : tf('The boat is at {place}.', { place: x.stops[x.step / 2] }))}</p>` : '';
+  const people = sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), p.infant ? t('infant') : p.child ? t('child') : '', p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(', '), p.boarded ? fleetPill('in_transit', t('On board')) : '')));
+  // The ticket fits one screen: a card, and what can be done with it.
+  if(live && b.paid) return `${back}${under}${ticketCard({
+      way: sfWay([x.stops[b.from], x.stops[b.to]]), when: `${dayName(x.day)}, ${x.leaves}`, side: pill,
+      rows: [[t('Name'), b.name], [t('Boat'), x.boatName], [t('Leaves from'), leavesFrom(x.stops[b.from], data.place)], [t('Seats'), seatsWord(b.people)],
+        x.boards && x.status === 'open' && b.from === 0 ? [t('Boarding starts'), `${x.boards.day === x.day ? '' : `${dayName(x.boards.day)}, `}${x.boards.time}`] : null, [t('Paid'), bothWord(b.total, b.totalUsd)]],
+      qr: qrPicture('SEAFARE:' + b.code), code: spaced(b.code), under: [t('Show this when you board.')],
+    })}
+    <div class="fl-pair" style="margin:0 0 12px;">${track}${sfBtn(t('Send the ticket'), arDo('share', b.code))}</div>
+    <details class="sf-details"><summary>${t('Passengers')} (${b.people.length})</summary>${people}</details>${contact}`;
   return `${back}
     <div class="fl-top" style="margin-bottom:12px;"><div><h2 style="margin:0;">${esc(sfWay([x.stops[b.from], x.stops[b.to]]))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${pill}</div>
-    ${sea || x.status === 'done' ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(x.status === 'done' ? t('This trip is finished.') : x.step % 2 ? tf('The boat has left {place}.', { place: x.stops[(x.step - 1) / 2] }) : tf('The boat is at {place}.', { place: x.stops[x.step / 2] }))}</p>` : ''}
-    ${live && x.status !== 'done' && (data.place || data.tracking) ? `${data.place ? sfSums([[t('Leaves from'), leavesFrom(x.stops[b.from], data.place)]]) : ''}${data.tracking ? `<a class="btn btn-ghost" style="display:flex;align-items:center;justify-content:center;gap:8px;margin-bottom:12px;text-decoration:none;" href="${esc(data.tracking)}" target="_blank" rel="noopener noreferrer">${uiIcon('pin')}${t('Track the boat')}</a>` : ''}` : ''}
+    ${under}
+    ${live && data.place ? sfSums([[t('Leaves from'), leavesFrom(x.stops[b.from], data.place)]]) : ''}${track}
     ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${b.ended === 'late' ? t('It was not paid in time.') : b.refund + b.refundUsd ? esc(tf(b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>` : ''}
-    ${live && b.paid ? `<div class="fl-card ticket-qr">${qrPicture('SEAFARE:' + b.code)}<b>${spaced(b.code)}</b><small>${t('Show this when you board.')}</small></div>${sfSums([x.boards && x.status === 'open' && b.from === 0 ? [t('Boarding starts'), `${x.boards.day === x.day ? '' : `${dayName(x.boards.day)}, `}${x.boards.time}`] : null, [t('Seats'), seats], [t('Total seats'), b.people.length], [t('Paid'), bothWord(b.total, b.totalUsd)]])}` : ''}
     ${live && !b.paid ? toPay(b, { data, seats, many, known, ask, copyRow }) : ''}
-    ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), p.infant ? t('infant') : p.child ? t('child') : '', p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(', '), p.boarded ? fleetPill('in_transit', t('On board')) : '')))}
-    ${contact}<div class="fl-stack">${live && b.paid ? sfBtn(t('Send the ticket'), arDo('share', b.code)) : ''}${live && !b.paid && !b.hasSlip && !data.signIn ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}</div>`;
+    ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + people}
+    ${contact}<div class="fl-stack">${live && !b.paid && !b.hasSlip && !data.signIn ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}</div>`;
 }
 // Why a slip was not taken. Nothing of it was uploaded.
 function slipRefusal(wrong){
