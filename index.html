@@ -1526,7 +1526,9 @@ header.app-head #header-settings-btn{ color:var(--ink);width:48px !important;hei
 /* Bottom navigation */
 nav.tabs{ background:var(--card);border:0;border-top:1px solid var(--line);padding:6px 8px;gap:4px;border-radius:0;flex-wrap:nowrap;margin:0; }
 nav.tabs button{ flex-direction:column;gap:3px;min-width:0;min-height:56px;padding:6px 4px;border-radius:12px;color:var(--ink-soft);font-size:calc(12px * var(--en-scale));font-weight:500;position:relative; }
-nav.tabs button svg{ width:24px;height:24px; }
+nav.tabs button svg{ width:24px;height:24px;flex:none; }
+/* Long names take two lines; the icons stay on one line. */
+nav.tabs button{ justify-content:flex-start;line-height:1.2;text-align:center; }
 nav.tabs button.active{ background:var(--brand-soft);color:var(--brand);font-weight:500; }
 nav.tabs button:not(.active):hover{ background:var(--paper-dark);color:var(--ink); }
 nav.tabs .badge,nav.tabs button.active .badge{ position:absolute;top:4px;inset-inline-start:calc(50% + 8px);background:var(--red);color:var(--card); }
@@ -1832,21 +1834,21 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=35">
-<link rel="stylesheet" href="/fleet/glass.css?v=35">
-<script src="/fleet/fleet.js?v=35"></script>
-<script src="/fleet/area.js?v=35"></script>
-<script src="/fleet/staff.js?v=35"></script>
-<script src="/fleet/crew.js?v=35"></script>
-<script src="/fleet/signin.js?v=35"></script>
-<script src="/fleet/number.js?v=35"></script>
-<script src="/fleet/company.js?v=35"></script>
-<script src="/fleet/booking.js?v=35"></script>
-<script src="/fleet/money.js?v=35"></script>
-<script src="/fleet/places.js?v=35"></script>
-<script src="/fleet/cargo-plan.js?v=35"></script>
-<script src="/fleet/public.js?v=35"></script>
-<script src="/fleet/notices.js?v=35"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=36">
+<link rel="stylesheet" href="/fleet/glass.css?v=36">
+<script src="/fleet/fleet.js?v=36"></script>
+<script src="/fleet/area.js?v=36"></script>
+<script src="/fleet/staff.js?v=36"></script>
+<script src="/fleet/crew.js?v=36"></script>
+<script src="/fleet/signin.js?v=36"></script>
+<script src="/fleet/number.js?v=36"></script>
+<script src="/fleet/company.js?v=36"></script>
+<script src="/fleet/booking.js?v=36"></script>
+<script src="/fleet/money.js?v=36"></script>
+<script src="/fleet/places.js?v=36"></script>
+<script src="/fleet/cargo-plan.js?v=36"></script>
+<script src="/fleet/public.js?v=36"></script>
+<script src="/fleet/notices.js?v=36"></script>
 <script>
 // Startup loading indicator -- the server can take up to ~50s to wake up
 // from an idle sleep on its first request. Without this, the app just
@@ -3392,8 +3394,8 @@ function getRoleTabs(){
   // the day's booking and their cargo side by side; their other pages are in More.
   const tab = (id, label, icon) => ({ id, label: t(label), icon }), hide = (...ids) => ids.map(id => ({ id, hidden: true }));
   const speed = window.isSpeedboat?.(), both = window.ownsBoth?.();
-  const fleetTab = first => tab('fleet', first, speed ? 'speed' : 'fleet'), more = tab('settings', 'More', 'more'), book = tab('booking', 'Booking', 'seat'), cargo = [tab('dashboard', 'Trip', 'trip'), tab('shipments', 'Cargo', 'cargo')];
-  const lead = first => both ? [fleetTab(first), book, cargo[1], more, ...hide('dashboard', 'people', 'work', 'money', 'invoices', 'track')]
+  const fleetTab = first => tab('fleet', first, speed ? 'speed' : 'fleet'), more = tab('settings', 'More', 'more'), book = tab('booking', 'Speedboat booking', 'seat'), cargo = [tab('dashboard', 'Trip', 'trip'), tab('shipments', 'Cargo', 'cargo')];
+  const lead = first => both ? [fleetTab(first), book, { ...cargo[1], label: t('Supply boat') }, more, ...hide('dashboard', 'people', 'work', 'money', 'invoices', 'track')]
     : speed ? [fleetTab(first), book, tab('people', 'Staff', 'people'), more, ...hide('work', 'money')]
     : [fleetTab(first), ...cargo, more, ...hide('people', 'work', 'money', 'invoices', 'track')];
   const customer = [{id:'start',hidden:true},{id:'checkin',label:t('Send cargo'),icon:'cargo'},{id:'track',label:t('Find my cargo'),icon:'search'}];
@@ -8791,13 +8793,13 @@ function settingsParts(){
       owner && trips && moreRow('seat','Boarding time','data-sub="boarding"'),
       !owner && speed && moreRow('route','Tracking and links','data-sub="trip"'),
     ]],
-    ['booking', 'Booking', 'seat', trips ? [
+    ['booking', 'Speedboat booking', 'seat', trips ? [
       owner && moreRow('seat','Seats','data-set="setup"'),
       owner && moreRow('tag','Routes and prices','data-set="routes"'),
       moreRow('route','Times','data-set="times"'),
       owner && moreRow('qr','Booking by passengers','data-set="sales"'),
     ] : []],
-    ['cargo', 'Cargo', 'cargo', speed && !both ? [] : [
+    ['cargo', 'Supply boat', 'cargo', speed && !both ? [] : [
       moreRow('route','Tracking, links and routes','data-sub="trip"'),
       !both && moreRow('route','Weekly trips','data-act="weeks"'),
       owner && moreRow('tag','Item prices','data-sub="rates"'),
@@ -9047,7 +9049,7 @@ renderDashboard = function(){
   else if(state.tab === 'dashboard') _drawTrip();
   // An owner of both kinds has one Cargo tab for these two pages.
   if(window.ownsBoth?.() && !state.addCustomerOpen && !window.planOpen?.() && !panel.querySelector('.cargo-switch')){
-    panel.insertAdjacentHTML('afterbegin', `<div class="mode-toggle cargo-switch"><button type="button" class="${state.tab === 'dashboard' ? 'active' : ''}" data-to="dashboard">${t('Trip')}</button><button type="button" class="${state.tab === 'shipments' ? 'active' : ''}" data-to="shipments">${t('Cargo')}</button></div>`);
+    panel.insertAdjacentHTML('afterbegin', `<h2>${t('Supply boat')}</h2><div class="mode-toggle cargo-switch"><button type="button" class="${state.tab === 'dashboard' ? 'active' : ''}" data-to="dashboard">${t('Trip')}</button><button type="button" class="${state.tab === 'shipments' ? 'active' : ''}" data-to="shipments">${t('Cargo')}</button></div>`);
     panel.querySelectorAll('.cargo-switch button').forEach(b => b.addEventListener('click', () => { location.hash = b.dataset.to; }));
   }
   syncLoadSheet();
@@ -12588,6 +12590,6 @@ applyStaticTranslations();
 
 init();
 </script>
-<script src="/fleet/motion.js?v=35"></script>
+<script src="/fleet/motion.js?v=36"></script>
 </body>
 </html>
