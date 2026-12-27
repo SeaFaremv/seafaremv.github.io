@@ -2597,6 +2597,28 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.deepEqual([(await ticket(a, plain.code)).ticket.totalUsd, (await ticket(a, plain.code)).agent.commissionUsd], [20, 0]);
     assert.equal((await post(`/api/public/speed/tickets/${plain.code}/cancel`, {}, a)).status, 200);
 
+    // Only tickets to or from some islands, or trips that stop there.
+    const long = 'agent-long-trip', p3 = `/api/speed/${boat.boatId}`, fares = Object.fromEntries(['0-1', '1-2', '0-2'].map(k => [k, { local: 100, usd: 20 }]));
+    assert.equal((await call('PUT', p3 + '/routes/agent-long-route', { token: boat.token, body: { stops: ['Male', 'Maafushi', 'Gulhi'], fares, childPct: 100, parcel: 0 } })).status, 200);
+    assert.equal((await post(p3 + '/trips', { id: long, boatId: boat.boatId, routeId: 'agent-long-route', day: far, leaves: '18:00' }, boat.token)).status, 200);
+    const seen3 = async (from, to) => (await get(`/api/agent/trips?from=${from}&to=${to}&day=${far}`, a)).trips.map(x => x.id).sort();
+    const reach = async (r, islands) => assert.equal((await terms({ seats: 3, reach: r, islands })).status, 200);
+    assert.equal((await terms({ reach: 'tickets' })).status, 400);
+    assert.deepEqual((await get(`${list}/${A}`, boat.token)).islands, ['Gulhi', 'Maafushi', 'Male']);
+    await reach('tickets', ['Gulhi']);
+    assert.deepEqual([await seen3('Male', 'Gulhi'), await seen3('Maafushi', 'Gulhi'), await seen3('Male', 'Maafushi')], [[long], [long], []]);
+    assert.deepEqual((await get(`/api/agent/trips?from=Male&to=Maafushi&day=${far}`, a)).next, []);
+    assert.equal((await get(`/api/agent/trips/${long}?from=0&to=1`, a)).status, 404);
+    assert.equal((await book('agent-b-030', [1], {}, a, long)).status, 404); // Male to Maafushi
+    assert.equal((await book('agent-b-030', [1], { to: 2 }, a, long)).status, 200);
+    await reach('trips', ['Gulhi']);
+    assert.deepEqual(await seen3('Male', 'Maafushi'), [long]);
+    assert.equal((await book('agent-b-031', [2], {}, a, trip)).status, 404); // does not go to Gulhi
+    assert.equal((await book('agent-b-031', [2], {}, a, long)).status, 200);
+    await reach('all');
+    assert.equal((await seen3('Male', 'Maafushi')).length, 2);
+    assert.equal((await post(`${at}/trips/${long}/cancel`, {}, boat.token)).status, 200);
+
     // Paying later: the ticket at once, up to the limit, also with two phones together.
     assert.equal((await terms({ commOn: true, pay: 'later', limitUsd: 40, kind: 'seat', commUsd: 5, seats: 3 })).status, 200);
     const both = await Promise.all([book('agent-b-003', [3, 4]), book('agent-b-004', [5, 6])]);

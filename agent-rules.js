@@ -1,13 +1,15 @@
 // What an agent (a guesthouse or a ticket office) earns, owes and may book.
 // The company sets it for each agent; agent-api.js keeps it.
 const { number, text } = require('./fleet-rules');
+const { sameStop } = require('./booking-rules');
 
 const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
-const PAY = ['first', 'later'], KINDS = ['pct', 'seat'], TYPES = ['guesthouse', 'agency'];
+const PAY = ['first', 'later'], KINDS = ['pct', 'seat'], TYPES = ['guesthouse', 'agency'], REACH = ['all', 'trips', 'tickets'];
 
 // `raw`: { type, boats, pay, limit, limitUsd, commOn, kind, comm, commUsd, seats, business }.
 // `boats`: the ids of the speedboats they may sell for, or nothing for the whole
-// fleet. `ofFleet`: the ids of the company's speedboats.
+// fleet. `reach`: every ticket (all), any ticket on a trip that stops at one of
+// `islands` (trips), or only tickets to or from one of them (tickets). `ofFleet`: the ids of the company's speedboats.
 function cleanAgent(raw, ofFleet = []){
   const v = raw || {}, pay = v.pay || 'first', kind = v.kind || 'pct', type = v.type || 'guesthouse', commOn = v.commOn === undefined ? type === 'agency' : v.commOn === true;
   if(!PAY.includes(pay) || !KINDS.includes(kind) || !TYPES.includes(type)) return { error: 'Something went wrong. Try again.' };
@@ -17,9 +19,12 @@ function cleanAgent(raw, ofFleet = []){
   const boats = v.boats === undefined || v.boats === null ? null : Array.isArray(v.boats) ? [...new Set(v.boats)] : [];
   if(boats && !boats.length) return { error: 'Choose at least one boat.' };
   if(boats && boats.some(id => !ofFleet.includes(id))) return { error: 'This boat is no longer here.' };
+  const reach = v.reach || 'all', islands = reach === 'all' ? [] : [...new Set((Array.isArray(v.islands) ? v.islands : []).slice(0, 100).map(x => text(x, 60)).filter(Boolean))];
+  if(!REACH.includes(reach)) return { error: 'Something went wrong. Try again.' };
+  if(reach !== 'all' && !islands.length) return { error: 'Choose at least one island.' };
   if(commOn && !comm && !commUsd) return { error: 'Enter the commission, or switch it off.' };
   if(pay === 'later' && !limit && !limitUsd) return { error: 'Enter how much this agent may owe you.' };
-  return { data: { type, boats, commOn, pay, kind, comm: comm || 0, commUsd: commUsd || 0, limit: limit || 0, limitUsd: limitUsd || 0, seats: seats || 10, business: text(v.business, 80) || '' } };
+  return { data: { type, boats, reach, islands, commOn, pay, kind, comm: comm || 0, commUsd: commUsd || 0, limit: limit || 0, limitUsd: limitUsd || 0, seats: seats || 10, business: text(v.business, 80) || '' } };
 }
 // The agent's share of a booking, never more than the seat costs. `people`: [{ fare, usd }].
 function commission(link, people){
@@ -33,6 +38,13 @@ function commission(link, people){
 // Is this still within what the agent may owe? A currency without a limit is paid at once.
 const fits = (link, owed, due) => (!due.mvr || owed.mvr + due.mvr <= link.limit + 0.001) && (!due.usd || owed.usd + due.usd <= link.limitUsd + 0.001);
 
+// May they sell the ticket from stop `from` to stop `to` of a trip? Without
+// `from`: is there any ticket on this trip they may sell?
+function reaches(link, stops, from, to){
+  if(link.reach === 'all') return true;
+  const has = s => link.islands.some(x => sameStop(x, s));
+  return link.reach === 'trips' || from === undefined ? stops.some(has) : [from, to].some(i => stops[i] !== undefined && has(stops[i]));
+}
 // An account for bank transfers: { name, number, usd }, digits only.
 function cleanBank(raw){
   const v = raw || {}, digits = x => String(x === undefined || x === null ? '' : x).replace(/[\s-]/g, ''), name = text(v.name, 80) || '', num = digits(v.number), usd = digits(v.usd);
@@ -53,4 +65,4 @@ function openTickets(rows, owed){
   return open;
 }
 
-module.exports = { cleanBank, openTickets, TYPES, cleanAgent, commission, fits, round };
+module.exports = { reaches, cleanBank, openTickets, TYPES, cleanAgent, commission, fits, round };

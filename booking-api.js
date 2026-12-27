@@ -357,13 +357,14 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     for(const t of trips) for(const s of t.run.stops) if(!names.has(rules.plain(s))) names.set(rules.plain(s), s);
     return [...names.values()].sort((a, b) => a.localeCompare(b));
   }
-  async function findTrips(req, res, trips){
+  // `may(trip, from, to)`: are they allowed to book this part of the trip?
+  async function findTrips(req, res, trips, may = () => true){
     const date = dateOf(req.query.day), a = rules.plain(req.query.from), b = rules.plain(req.query.to);
     if(!date || Number.isNaN(date) || !a || !b) return no(res, 400, 'Choose where you go and the day.');
     await releaseAll();
     const closes = closing(await switches.all());
     const going = list => list.map(t => ({ t, from: t.run.stops.map(rules.plain).indexOf(a), to: t.run.stops.map(rules.plain).indexOf(b) }))
-      .filter(x => x.from >= 0 && x.to > x.from && rules.selling(stepOf(x.t), x.from, true, Date.now(), closes));
+      .filter(x => x.from >= 0 && x.to > x.from && may(x.t, x.from, x.to) && rules.selling(stepOf(x.t), x.from, true, Date.now(), closes));
     const found = going(await trips(date));
     // Nothing that day: the nearest days with this trip.
     const next = found.length ? [] : [...new Set(going(await trips(null)).map(x => x.t.day))].sort((x, y) => Math.abs(Date.parse(x) - Date.parse(date)) - Math.abs(Date.parse(y) - Date.parse(date))).slice(0, 4).sort();

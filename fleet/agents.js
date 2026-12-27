@@ -47,7 +47,7 @@ const agents = createArea({
     } }),
     add: () => agents.openForm({ title: 'Add an agent', save: 'Next', fields: [{ id: 'mobile', label: 'The agent\u2019s mobile number', type: 'tel', hint: 'If they have not signed up yet, you can send them a link after this.' }],
       check: v => isValidMaldivesMobile(v.mobile.replace(/^\s*(\+|00)?960/, '')) ? '' : 'Check the mobile number.', submit: v => findAgent(v.mobile), done: () => {} }),
-    terms: mobile => { const { agent, boats } = agents.get(agentsPath(`/${mobile}`)); agents.openForm(agentTermsForm(agent, false, boats)); },
+    terms: mobile => { const { agent, boats, islands } = agents.get(agentsPath(`/${mobile}`)); agents.openForm(agentTermsForm(agent, false, boats, islands)); },
     paid: mobile => agents.openForm(settleForm(mobile, agents.get(agentsPath(`/${mobile}`)).sums)),
     unpay: async (arg, b) => { const [mobile, id] = arg.split('|'); if(await agents.ask('Delete this payment?', t('The amount goes back on the account.'), 'Delete') && await agents.send('DELETE', agentsPath(`/${mobile}/payments/${id}`), {}, { button: b, say: 'Deleted' })) agents.go('agent', mobile); },
     status: async (arg, b) => {
@@ -64,20 +64,26 @@ const inviteWords = () => `${tf('{name} added you as an agent. Sign up with this
 async function findAgent(mobile){
   const x = await withRetries(signal => api(agentsPath(`/who/${encodeURIComponent(mobile)}`), { signal }), { retries: 1 });
   if(x.added){ showToast(t('This agent is already added')); agents.go('agent', x.mobile); return; }
-  agents.openForm(agentTermsForm({ mobile: x.mobile, signedUp: !!x.agent, business: x.agent ? x.agent.business : '', name: x.agent ? x.agent.name : '', type: x.agent ? x.agent.type : 'guesthouse', boats: null, commOn: !!x.agent && x.agent.type === 'agency', pay: 'first', kind: 'pct', comm: '', commUsd: '', limit: '', limitUsd: '', seats: 10 }, true, x.boats));
+  agents.openForm(agentTermsForm({ mobile: x.mobile, signedUp: !!x.agent, business: x.agent ? x.agent.business : '', name: x.agent ? x.agent.name : '', type: x.agent ? x.agent.type : 'guesthouse', boats: null, reach: 'all', islands: [], commOn: !!x.agent && x.agent.type === 'agency', pay: 'first', kind: 'pct', comm: '', commUsd: '', limit: '', limitUsd: '', seats: 10 }, true, x.boats, x.islands));
 }
-function agentTermsForm(a, isNew, boats){
+function agentTermsForm(a, isNew, boats, islands){
+  const ticks = (id, list) => `<div id="sf-${id}">${list.map(([v, words, on]) => `<label class="fl-tick"><input type="checkbox" value="${esc(v)}" ${on ? 'checked' : ''}><span>${esc(words)}</span></label>`).join('')}</div>`;
+  const ticked = id => [...document.querySelectorAll(`#sf-${id} input:checked`)].map(x => x.value);
+  // An island they were given stays on the list when no trip goes there now.
+  const places = [...islands, ...a.islands.filter(x => !islands.some(y => sameStop(x, y)))];
   const num = v => v || '', isOn = () => document.getElementById('sf-commOn').getAttribute('aria-checked') === 'true';
   return {
     title: isNew ? 'Add an agent' : 'What is agreed', sub: a.signedUp ? [a.business, a.name, a.mobile].filter(Boolean).join(', ') : a.mobile, save: isNew ? 'Add this agent' : 'Save',
     fields: [
       a.signedUp ? null : { id: 'type', label: 'Who is it?', type: 'select', value: a.type, options: AGENT_TYPES.map(([v, w]) => [v, t(w)]) },
       a.signedUp ? null : { id: 'business', label: 'Name of the guesthouse or agency', type: 'text', value: a.business },
-      { id: 'where', label: 'Where can they sell?', type: 'select', value: a.boats ? 'some' : 'all', options: [['all', t('Full speedboat fleet')], ['some', t('Only certain speedboats')]] },
-      { id: 'boats', type: 'html', html: `<div id="sf-boats">${boats.map(b => `<label class="fl-tick"><input type="checkbox" value="${esc(b.id)}" ${a.boats && a.boats.includes(b.id) ? 'checked' : ''}><span>${esc(b.name)}</span></label>`).join('')}</div>` },
+      { id: 'where', label: 'Which boats can they sell?', type: 'select', value: a.boats ? 'some' : 'all', options: [['all', t('Full speedboat fleet')], ['some', t('Only certain speedboats')]] },
+      { id: 'boats', type: 'html', html: ticks('boats', boats.map(b => [b.id, b.name, a.boats && a.boats.includes(b.id)])) },
+      { id: 'reach', label: 'Which tickets can they sell?', type: 'select', value: a.reach, options: [['all', t('All tickets')], ['tickets', t('To or from certain islands')], ['trips', t('Trips that stop at an island')]] },
+      { id: 'where-islands', type: 'html', html: `<div id="sf-places"><p class="fl-hint" id="sf-reach-hint"></p>${places.length ? ticks('islands', places.map(x => [x, x, a.islands.some(y => sameStop(x, y))])) : `<p class="fl-hint">${t('Your speedboats have no trips yet. Add the trips first.')}</p>`}</div>` },
       { id: 'both', type: 'html', html: `<div class="agent-comm"><button type="button" role="switch" class="fl-line sf-switch" id="sf-commOn" aria-checked="${a.commOn}"><div><b>${t('Commission')}</b><small>${t('Off: they pay the full ticket price.')}</small></div><i></i></button></div>
         <div id="sf-comms"><label for="sf-kind">${t('How is it counted?')}</label><select id="sf-kind"><option value="pct">${t('A percentage of the price')}</option><option value="seat" ${a.kind === 'seat' ? 'selected' : ''}>${t('An amount for every seat')}</option></select><div class="sf-two"><div><label for="sf-comm" id="sf-comm-label"></label><input type="text" inputmode="decimal" id="sf-comm" value="${esc(num(a.comm))}" autocomplete="off" placeholder="0"></div><div><label for="sf-commUsd" id="sf-commUsd-label"></label><input type="text" inputmode="decimal" id="sf-commUsd" value="${esc(num(a.commUsd))}" autocomplete="off" placeholder="0"></div></div></div>` },
-      { id: 'pay', label: 'How does this agent pay?', type: 'select', value: a.pay, options: [['first', t('Pays first, then gets the ticket')], ['later', t('Gets the ticket at once, pays later')]] },
+      { id: 'pay', label: 'How does this agent pay?', type: 'select', value: a.pay, options: [['first', t('Pays first, then the ticket')], ['later', t('Ticket first, pays later')]] },
       { id: 'owe', type: 'html', html: `<div id="sf-owe"><p class="fl-hint">${t('The most this agent may owe you. Above this they pay first again.')}</p><div class="sf-two"><div><label for="sf-limit">${t('Limit, MVR')}</label><input type="text" inputmode="decimal" id="sf-limit" value="${esc(num(a.limit))}" autocomplete="off" placeholder="0"></div><div><label for="sf-limitUsd">${t('Limit, USD')}</label><input type="text" inputmode="decimal" id="sf-limitUsd" value="${esc(num(a.limitUsd))}" autocomplete="off" placeholder="0"></div></div></div>` },
       { id: 'seats', label: 'Seats they can keep without paying', type: 'num', value: a.seats, hint: 'They go back on sale when they are not paid in time.' },
     ],
@@ -86,13 +92,15 @@ function agentTermsForm(a, isNew, boats){
         const pct = el('kind').value === 'pct';
         el('comm-label').textContent = t(pct ? 'Locals, %' : 'Locals, MVR'); el('commUsd-label').textContent = t(pct ? 'Tourists, %' : 'Tourists, USD');
         el('comms').hidden = !isOn(); el('boats').hidden = el('where').value !== 'some';
+        const reach = el('reach').value, one = ticked('islands'), name = one.length === 1 ? one[0] : ''; el('places').hidden = reach === 'all';
+        el('reach-hint').textContent = reach === 'tickets' ? (name ? tf('From {place} to any island, and from any island to {place}.', { place: name }) : t('The guest gets on or off at one of these islands.')) : name ? tf('Any ticket on a trip that stops at {place}, also between other islands.', { place: name }) : t('Any ticket on a trip that stops at one of these islands, also between other islands.');
         el('owe').hidden = el('pay').value !== 'later';
       };
       el('commOn').addEventListener('click', e => { e.currentTarget.setAttribute('aria-checked', !isOn()); show(); });
       if(el('type') && isNew) el('type').addEventListener('change', () => { el('commOn').setAttribute('aria-checked', el('type').value === 'agency'); show(); });
-      el('where').addEventListener('change', show); el('kind').addEventListener('change', show); el('pay').addEventListener('change', show); show();
+      el('where').addEventListener('change', show); el('reach').addEventListener('change', show); el('places').addEventListener('change', show); el('kind').addEventListener('change', show); el('pay').addEventListener('change', show); show();
     },
-    submit: v => { const box = id => document.getElementById('sf-' + id).value.replace(/[,\s%]/g, ''); return sfSend('PUT', agentsPath(`/${a.mobile}`), { type: a.type, ...v, where: undefined, boats: v.where === 'some' ? [...document.querySelectorAll('#sf-boats input:checked')].map(x => x.value) : null, commOn: isOn(), kind: box('kind'), comm: box('comm'), commUsd: box('commUsd'), limit: box('limit'), limitUsd: box('limitUsd') }); },
+    submit: v => { const box = id => document.getElementById('sf-' + id).value.replace(/[,\s%]/g, ''); return sfSend('PUT', agentsPath(`/${a.mobile}`), { type: a.type, ...v, where: undefined, boats: v.where === 'some' ? ticked('boats') : null, islands: ticked('islands'), commOn: isOn(), kind: box('kind'), comm: box('comm'), commUsd: box('commUsd'), limit: box('limit'), limitUsd: box('limitUsd') }); },
     done: () => { showToast(t(isNew ? 'Agent added' : 'Saved')); agents.go('agent', a.mobile); },
   };
 }
@@ -136,6 +144,7 @@ function paymentPage(data, id, { back, mobile, slip }){
 }
 // The tickets that are not paid for yet, with how many guests are on each.
 const openTicketLines = (list, attr) => list.length ? sfGroup(tf('Not paid yet: {n}', { n: ticketsFor(countOpen(list)) })) + sfList(list.slice(0, 100).map(b => sfLine(b.name, `${sfWay([b.from, b.to])}, ${dayName(b.day)}, ${b.boatName}, ${countOf(b.seats, '1 guest', '{n} guests')}`, `<span class="end">${esc(bothWord(b.open, b.openUsd))}</span>`, attr && attr(b)))) : '';
+const ticketsWord = a => a.reach === 'all' ? t('All tickets') : tf(a.reach === 'tickets' ? 'To or from {n}' : 'Trips that stop at {n}', { n: a.islands.join(', ') });
 const boatsWord = names => names.length ? names.join(', ') : t('Full speedboat fleet');
 
 /* ---- Paying all that is owed by bank transfer, with a slip that must match ---- */
@@ -191,7 +200,7 @@ function agentScreen(data, mobile){
     ${s.owed < 0 ? sfBtn(tf('Pay {n} to the agent', { n: fmtMoney(-s.owed) }), `${arGo('pay', `${mobile}|mvr`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}${s.owedUsd < 0 ? sfBtn(tf('Pay {n} to the agent', { n: usdWord(-s.owedUsd) }), `${arGo('pay', `${mobile}|usd`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}
     ${owesSome(s) && !waits.length ? sfBtn(t('The agent paid'), `${arDo('paid', mobile)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}
     ${openTicketLines(data.open)}
-    ${sfGroup(t('What is agreed'))}${sfSums([[t('Sells for'), a.boats && !names.length ? t('No boat') : boatsWord(names)], [t('Commission'), commWord(a)], [t('Payment'), t(a.pay === 'later' ? 'Pays later' : 'Pays first')], a.pay === 'later' ? [t('May owe up to'), limitWord(a)] : null, [t('Seats without paying'), a.seats]])}
+    ${sfGroup(t('What is agreed'))}${sfSums([[t('Sells for'), a.boats && !names.length ? t('No boat') : boatsWord(names)], [t('Tickets'), ticketsWord(a)], [t('Commission'), commWord(a)], [t('Payment'), t(a.pay === 'later' ? 'Pays later' : 'Pays first')], a.pay === 'later' ? [t('May owe up to'), limitWord(a)] : null, [t('Seats without paying'), a.seats]])}
     ${sfBtn(t('Change'), `${arDo('terms', mobile)} style="width:100%;margin-bottom:14px;"`)}
     ${data.bookings.length ? sfGroup(t('Bookings')) + sfList(data.bookings.slice(0, 30).map(b => agentBookingLine(b))) : ''}
     ${data.payments.length ? sfGroup(t('Payments')) + sfList(data.payments.map(p => paymentLine(p, 'company', arGo('payment', `${mobile}|${p.id}`)))) : ''}
@@ -241,7 +250,7 @@ function agentCompany(data){
     ${waits ? `<div class="fl-card"><b class="week-name">${t('Thank you. The boat is checking your payment.')}</b></div>` : ''}
     ${can.map(([cur, n, word]) => sfBtn(tf('Pay {n}', { n: word(n) }), `${arGo('agentpay', `${data.id}|${cur}`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg')).join('')}
     ${openTicketLines(data.open, b => arDo('open', `t/${b.code}`))}
-    ${sfGroup(t('What is agreed'))}${sfSums([[t('You sell for'), a.boats && !data.boats.length ? t('No boat') : boatsWord(data.boats)], [t('Commission'), commWord(a)], [t('Payment'), t(a.pay === 'later' ? 'You pay later' : 'You pay for each booking')]])}
+    ${sfGroup(t('What is agreed'))}${sfSums([[t('You sell for'), a.boats && !data.boats.length ? t('No boat') : boatsWord(data.boats)], [t('Tickets'), ticketsWord(a)], [t('Commission'), commWord(a)], [t('Payment'), t(a.pay === 'later' ? 'You pay later' : 'You pay for each booking')]])}
     ${data.payments.length ? sfGroup(t('Payments')) + sfList(data.payments.map(p => paymentLine(p, 'agent', arGo('agentpayment', `${data.id}|${p.id}`)))) : ''}
     ${data.bookings.length ? sfGroup(t('Bookings')) + sfList(data.bookings.slice(0, 30).map(b => agentBookingLine(b, arDo('open', `t/${b.code}`)))) : ''}`;
 }

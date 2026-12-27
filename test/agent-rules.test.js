@@ -13,6 +13,16 @@ test('an agent sells for the whole fleet or for boats of the company', () => {
   assert.deepEqual(r.cleanAgent({ boats: ['a', 'a'] }, ['a', 'b']).data.boats, ['a']);
   for(const boats of [[], ['c'], 'a']) assert.ok(r.cleanAgent({ boats }, ['a', 'b']).error);
 });
+test('an agent sells all tickets, those of some islands, or trips that stop there', () => {
+  const stops = ['Male', 'Dhidhdhoo (Haa Alifu)', 'Gulhi'], pairs = l => [[0, 1], [1, 2], [0, 2]].map(([a, b]) => r.reaches(l, stops, a, b));
+  assert.deepEqual(pairs({ reach: 'all', islands: [] }), [true, true, true]);
+  assert.deepEqual(pairs({ reach: 'tickets', islands: ['Dhidhdhoo (Haa Alifu)'] }), [true, true, false]);
+  assert.deepEqual(pairs({ reach: 'trips', islands: ['Dhidhdhoo'] }), [true, true, true]);
+  assert.deepEqual(pairs({ reach: 'trips', islands: ['Dhidhdhoo (Alifu Dhaalu)'] }), [false, false, false]); // the island of that name in another atoll
+  assert.deepEqual(pairs({ reach: 'trips', islands: ['Nowhere'] }), [false, false, false]);
+  assert.equal(r.reaches({ reach: 'tickets', islands: ['Maafushi'] }, stops, NaN, 9), false);
+  assert.ok(r.cleanAgent({ reach: 'tickets', islands: [] }).error && r.cleanAgent({ reach: 'x' }).error);
+});
 test('commission is off, a percentage or an amount, never more than the price', () => {
   const people = [{ fare: 25, usd: true }, { fare: 100, usd: false }];
   assert.deepEqual(r.commission({ commOn: false, kind: 'pct', comm: 10, commUsd: 10 }, people), { mvr: 0, usd: 0 });
