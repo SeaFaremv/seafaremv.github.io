@@ -55,7 +55,7 @@ const usedElsewhere = async (mobile, organizationId) => !!(await findActiveNumbe
 const boatNumbers = require('./boat-number-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret, usedElsewhere });
 const company = require('./company-api')({ sql, auth, encryptField, decryptField, account: org => ownerAccount(org) });
 const customers = require('./customer-api')({ sql, auth, switches, staff, staffSignIn, hashSecret, verifySecret });
-const agents = require('./agent-api')({ sql, auth, booking, staff, switches, notices });
+const agents = require('./agent-api')({ sql, auth, encryptField, decryptField, booking, staff, switches, notices });
 const { createNeeds, NOT_ALLOWED, answer, no } = require('./api-tools');
 const authenticators = require('./authenticator-api')({ sql, auth, customers, encryptField, decryptField });
 const needs = createNeeds(allowOf);

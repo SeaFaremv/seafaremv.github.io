@@ -45,7 +45,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     issued: b => ['Ticket issued', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it for the QR code.`],
     booked: b => ['Seats booked for you', `${b.trip}. ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay.`],
     refused: b => ['Payment slip not accepted', `${b.trip}. Send another slip to keep your seats.`],
-    cancelled: b => ['Booking cancelled', `${b.trip}. ${b.back ? `${b.back} ${b.on_account ? 'is taken off your account' : 'will be given back'}.` : 'Call the boat if you have a question.'}`],
+    cancelled: b => ['Booking cancelled', `${b.trip}. ${b.back ? `${b.back} ${b.on_account ? 'is taken off your account' : b.agent ? 'is on your account now' : 'will be given back'}.` : 'Call the boat if you have a question.'}`],
     changed: b => ['Your booking has changed', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it to see your seats.`],
   };
   const bookingRow = async id => (await sql`
@@ -76,7 +76,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     const title = leaves ? 'Your trip leaves at another time' : 'Your trip is cancelled';
     for(const b of bookings){
       const trip = `${way(t.run.stops, b.from_stop, b.to_stop)}, ${dayWord(t.day)}, ${t.boat_name}`;
-      const back = b.on_account ? ' It is taken off your account.' : ' The boat gives your money back.';
+      const back = b.on_account ? ' It is taken off your account.' : b.agent ? ' What you paid is on your account now.' : ' The boat gives your money back.';
       if(b.agent && b.mobile !== b.agent && b.paid) await send([`customer:${b.mobile}`], { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.` : `${trip}. Ask the agent who booked it for you.` });
       await send(readersOf(b), { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.` : `${trip}.${b.paid ? back : ''}` });
     }
@@ -144,6 +144,14 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     await send([`customer:${mobile}`], { title: `${o.boat_name} added you as an agent`, body: 'You can book seats on their boats for your guests now.', url: '/fleet/#agent' });
   });
 
-  return { agentAdded, dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
+  // Money between a company and an agent, sent by bank transfer with a slip.
+  const agentSlip = (organizationId, boatId, name, a, b) => tell(async () => send(await leadsOf(organizationId, boatId, false), { title: 'Payment slip from an agent', body: `${name} paid ${money(a, b)}. Check it in Agents.`, url: `/fleet/#go/${boatId}/agents` }));
+  const agentMoney = (organizationId, mobile, what, a, b) => tell(async () => {
+    const [o] = await sql`SELECT boat_name FROM organizations WHERE id = ${organizationId}`, sum = money(a, b);
+    const [title, body] = { out: [`${o.boat_name} paid you ${sum}`, 'You can see the payment slip in the app.'], ok: ['Payment received', `${o.boat_name} got your ${sum}.`], no: ['Your slip was not accepted', `${o.boat_name} did not accept the slip for ${sum}. Check the payment and send the right one.`] }[what];
+    await send([`customer:${mobile}`], { title, body, url: `/fleet/#agent/company/${organizationId}` });
+  });
+
+  return { agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
 };
 module.exports.dayWord = dayWord;

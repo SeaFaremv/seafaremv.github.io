@@ -455,3 +455,5 @@ html[data-theme="dark"]{ --shade-1:.05;--shade-2:.13;--shade-3:.21; }
 html[data-theme="dark"] .ticket-code .sf-qr{ margin:0 auto 8px; }
 .agent-code{ border:0;margin:0;padding:4px 0; }
 .agent-code::before,.agent-code::after{ display:none; }
+.agent-comm{ border:1px solid var(--line);border-radius:12px;padding:2px 12px;margin-bottom:12px; }
+.agent-comm .fl-line{ width:100%;padding:8px 0;border:0;background:none;box-shadow:none; }

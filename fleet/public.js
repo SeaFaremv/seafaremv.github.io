@@ -70,7 +70,7 @@ const passenger = createArea({
     if(view === 'signin') return [];
     return from(`/stops${boat && `?${boat}`}`);
   },
-  screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket, mine: myTicketList, signin: customerSignIn, agent: agentHome, agentbookings: agentBookings, agentcompany: agentCompany },
+  screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket, mine: myTicketList, signin: customerSignIn, agent: agentHome, agentbookings: agentBookings, agentcompany: agentCompany, agentpay: agentPay, agentpayment: agentPayment },
   on: {
     ...agentDoes,
     pick: n => { trip4.seats = trip4.seats.includes(n) ? trip4.seats.filter(x => x !== n) : [...trip4.seats, n]; if(trip4.seats.length > passenger.get(passenger.paths()[0]).trip.most) trip4.seats.shift(); passenger.draw(); },
@@ -219,17 +219,17 @@ function publicTicket(data, code){
     <div class="fl-top" style="margin-bottom:12px;"><div><h2 style="margin:0;">${esc(sfWay([x.stops[b.from], x.stops[b.to]]))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${pill}</div>
     ${under}
     ${live && data.place ? sfSums([[t('Leaves from'), leavesFrom(x.stops[b.from], data.place)]]) : ''}${track}
-    ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${b.ended === 'late' ? t('It was not paid in time.') : g && !mine ? t('Ask the agent who booked it for you.') : b.refund + b.refundUsd ? esc(tf(g && g.onAccount ? '{n} is taken off your account.' : b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>` : ''}
+    ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${b.ended === 'late' ? t('It was not paid in time.') : g && !mine ? t('Ask the agent who booked it for you.') : b.refund + b.refundUsd ? esc(tf(g ? g.onAccount ? '{n} is taken off your account.' : '{n} is on your account now.' : b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>` : ''}
     ${live && !b.paid && g && !mine ? `<div class="fl-card"><b class="week-name">${esc(tf('{name} has not paid for these seats yet', { name: g.name }))}</b><p class="sub" style="margin:4px 0 0;">${t('Your ticket shows here as soon as it is paid.')}</p></div>` : live && !b.paid ? toPay(b, { data, seats, many, known, ask, copyRow }) : ''}
     ${mine ? agentSums(data) : ''}
     ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + people}
     ${contact}<div class="fl-stack">${live && !b.paid && !b.hasSlip && !data.signIn && (!g || mine) ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}</div>`;
 }
 // Why a slip was not taken. Nothing of it was uploaded.
-function slipRefusal(wrong){
+function slipRefusal(wrong, why = 'It was not uploaded, because it does not match this booking.'){
   const title = `<b>${t('This slip was not accepted')}</b>`;
   if(typeof wrong === 'string') return `<div class="slip-no" role="alert">${title}<p>${esc(wrong)}</p></div>`;
-  return `<div class="slip-no" role="alert">${title}<p>${t('It was not uploaded, because it does not match this booking.')}</p>${wrong.map(x => `<div class="slip-row${x.ok ? ' ok' : ''}"><i aria-hidden="true">${x.ok ? '\u2713' : '\u2715'}</i><div><b>${esc(t(x.name))}</b>${x.ok ? `<span>${t('Matches')}</span>` : `${x.seen ? `<span>${esc(tf('On your slip: {n}', { n: x.seen }))}</span>` : `<span>${t('Not found on your slip')}</span>`}<span>${esc(tf('It must be: {n}', { n: x.must }))}</span>`}</div></div>`).join('')}</div>`;
+  return `<div class="slip-no" role="alert">${title}<p>${t(why)}</p>${wrong.map(x => `<div class="slip-row${x.ok ? ' ok' : ''}"><i aria-hidden="true">${x.ok ? '\u2713' : '\u2715'}</i><div><b>${esc(t(x.name))}</b>${x.ok ? `<span>${t('Matches')}</span>` : `${x.seen ? `<span>${esc(tf('On your slip: {n}', { n: x.seen }))}</span>` : `<span>${t('Not found on your slip')}</span>`}<span>${esc(tf('It must be: {n}', { n: x.must }))}</span>`}</div></div>`).join('')}</div>`;
 }
 // Not paid yet: the total and a button; then the account and the slip; then waiting for the boat.
 function toPay(b, { data, seats, many, known, ask, copyRow }){

@@ -2518,22 +2518,28 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await get('/api/agent/me', a)).agent, null);
     assert.equal((await get('/api/agent/bookings', a)).status, 403);
     assert.equal((await call('PUT', '/api/agent/me', { token: a, body: { business: ' ' } })).status, 400);
-    assert.equal((await call('PUT', '/api/agent/me', { token: a, body: { business: 'Sunny Guesthouse' } })).status, 200);
+    assert.equal((await call('PUT', '/api/agent/me', { token: a, body: { business: 'Sunny Guesthouse' } })).status, 400); // no bank account
+    assert.equal((await call('PUT', '/api/agent/me', { token: a, body: { business: 'Sunny Guesthouse', bank: { name: 'Sam', number: '12' } } })).status, 400);
+    assert.equal((await call('PUT', '/api/agent/me', { token: a, body: { business: 'Sunny Guesthouse', type: 'guesthouse', bank: { name: 'Sam Ali', number: '7730 0001 11222', usd: '7730000333444' } } })).status, 200);
+    assert.deepEqual((await get('/api/agent/me', a)).agent.bank, { name: 'Sam Ali', number: '7730000111222', usd: '7730000333444' });
     assert.deepEqual((await get('/api/agent/stops', a)).stops, []);
     assert.equal((await book('agent-b-000', [1])).status, 404);
 
     // The owner or a manager adds them; staff can't, nor another company.
-    assert.deepEqual((await get(`${list}/who/${A}`, boat.token)).agent, { name: 'Sam', business: 'Sunny Guesthouse' });
+    assert.deepEqual((await get(`${list}/who/${A}`, boat.token)).agent, { name: 'Sam', business: 'Sunny Guesthouse', type: 'guesthouse' });
     assert.equal((await get(`${list}/who/7654399`, boat.token)).agent, null);
     const terms = (body, token = boat.token, m = A) => call('PUT', `${list}/${m}`, { token, body });
     assert.equal((await terms({}, boat.staff)).status, 403);
     assert.equal((await terms({}, other.token)).status, 403);
     assert.equal((await terms({ pay: 'later' })).status, 400);
+    assert.equal((await terms({ commOn: true })).status, 400);
     assert.equal((await terms({ comm: '-1' })).status, 400);
+    assert.equal((await terms({ boats: [] })).status, 400);
+    assert.equal((await terms({ boats: [other.boatId] })).status, 400);
     assert.equal((await terms({ comm: '200' })).status, 400);
     assert.equal((await terms({}, boat.token, '7654398')).status, 400); // no name for somebody new
     assert.equal((await terms({ business: 'Later Inn' }, boat.token, '7654398')).status, 200);
-    assert.equal((await terms({ kind: 'pct', comm: 10, commUsd: 10, seats: 3 }, boat.manager)).status, 200);
+    assert.equal((await terms({ commOn: true, kind: 'pct', comm: 10, commUsd: 10, seats: 3 }, boat.manager)).status, 200);
     assert.deepEqual((await get('/api/agent/stops', a)).stops, ['Maafushi', 'Male']);
     const found = await get(`/api/agent/trips?from=Male&to=Maafushi&day=${far}`, a);
     assert.deepEqual(found.trips.map(x => x.id), [trip]);
@@ -2566,8 +2572,33 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await post(`${at}/bookings/${due.id}/cancel`, { refundUsd: 40 }, boat.token)).status, 400);
     assert.equal((await post(`${at}/bookings/${due.id}/cancel`, { refundUsd: 36 }, boat.token)).status, 200);
 
+    // The company owes them that now, and sends it with a slip of exactly that much.
+    const photo = 'data:image/png;base64,AAAA', payout = (body, token = boat.token) => post(`${list}/${A}/payouts`, body, token);
+    account = await get(`${list}/${A}`, boat.token);
+    assert.deepEqual([account.sums.owedUsd, account.bank.usd], [-36, '7730000333444']);
+    assert.equal((await get(at, boat.token)).refunds.some(x => x.id === due.id), false);
+    assert.equal((await payout({ id: 'agent-out-1', usd: true, amount: 36, photo }, boat.staff)).status, 403);
+    assert.equal((await payout({ id: 'agent-out-1', usd: true, amount: 36 })).status, 400);
+    assert.equal((await payout({ id: 'agent-out-1', usd: true, amount: 40, photo })).status, 409);
+    assert.equal((await payout({ id: 'agent-out-1', usd: false, amount: 36, photo })).status, 409);
+    const outs = await Promise.all(['agent-out-1', 'agent-out-2'].map(id => payout({ id, usd: true, amount: 36, photo })));
+    assert.deepEqual(outs.map(x => x.status).sort(), [200, 409]); // two people at once pay it once
+    account = await get(`${list}/${A}`, boat.token);
+    assert.deepEqual([account.sums.owedUsd, account.payments[0].amountUsd, account.payments[0].hasSlip], [0, -36, true]);
+    const slipAt = `/api/agent/companies/${boat.organizationId}/payments/${account.payments[0].id}/slip`;
+    assert.equal((await get(slipAt, a)).photo, photo);
+    assert.equal((await get(slipAt, guest)).status, 403);
+
+    // Only for certain boats, or without commission.
+    await terms({ boats: [boat.boatId], commOn: false, comm: 10, commUsd: 10, seats: 3 });
+    assert.deepEqual((await get(`/api/agent/trips?from=Male&to=Maafushi&day=${far}`, a)).trips.map(x => x.id), [trip]);
+    assert.equal((await get(`/api/agent/trips/${trip}?from=0&to=1`, a)).trip.terms.commOn, false);
+    const plain = await book('agent-b-020', [15]);
+    assert.deepEqual([(await ticket(a, plain.code)).ticket.totalUsd, (await ticket(a, plain.code)).agent.commissionUsd], [20, 0]);
+    assert.equal((await post(`/api/public/speed/tickets/${plain.code}/cancel`, {}, a)).status, 200);
+
     // Paying later: the ticket at once, up to the limit, also with two phones together.
-    assert.equal((await terms({ pay: 'later', limitUsd: 40, kind: 'seat', commUsd: 5, seats: 3 })).status, 200);
+    assert.equal((await terms({ commOn: true, pay: 'later', limitUsd: 40, kind: 'seat', commUsd: 5, seats: 3 })).status, 200);
     const both = await Promise.all([book('agent-b-003', [3, 4]), book('agent-b-004', [5, 6])]);
     assert.deepEqual(both.map(x => x.status).sort(), [200, 409]);
     const sold = both.find(x => x.status === 200);
@@ -2578,6 +2609,23 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await book('agent-b-005', [7], { payNow: true })).status, 200);
     account = await get(`${list}/${A}`, boat.token);
     assert.equal(account.sums.owedUsd, 30);
+    assert.deepEqual(account.open.map(x => [x.code, x.seats, x.openUsd]), [[sold.code, 2, 30]]);
+    assert.deepEqual((await get(list, boat.token)).agents.find(x => x.mobile === A).open, { tickets: 1, guests: 2 });
+    // The agent sends a slip for all of it; it counts once the company has looked.
+    const settle = body => post(`/api/agent/companies/${boat.organizationId}/payments`, { usd: true, amount: 30, photo, ...body }, a);
+    assert.equal((await settle({ id: 'agent-set-1', amount: 20 })).status, 409);
+    assert.equal((await settle({ id: 'agent-set-1' })).status, 200);
+    assert.equal((await settle({ id: 'agent-set-2' })).status, 409); // one at a time
+    assert.equal((await get(list, boat.token)).agents.find(x => x.mobile === A).toCheck, true);
+    const check = (id, ok, token = boat.token) => post(`${list}/${A}/payments/${id}/check`, { ok }, token);
+    assert.equal((await check('agent-set-1', true, boat.staff)).status, 403);
+    assert.equal((await check('agent-set-1', false)).status, 200);
+    assert.equal((await check('agent-set-1', true)).status, 409);
+    assert.equal((await get(`${list}/${A}`, boat.token)).sums.owedUsd, 30);
+    assert.equal((await settle({ id: 'agent-set-3' })).status, 200);
+    assert.equal((await check('agent-set-3', true)).status, 200);
+    assert.equal((await get(`${list}/${A}`, boat.token)).sums.owedUsd, 0);
+    await call('DELETE', `${list}/${A}/payments/agent-set-3`, { token: boat.token });
     const month = async () => get(`/api/money/${boat.boatId}/${new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 7)}`, boat.token);
     let m = await month();
     assert.deepEqual([m.total.usd, m.total.unpaidUsd], [0, 30]);
@@ -2601,7 +2649,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await get(at, boat.token)).refunds.some(x => x.code === again.code), false);
 
     // Another agent sees nothing of this, and a paused one can't sell.
-    await call('PUT', '/api/agent/me', { token: guest, body: { business: 'Other' } });
+    await call('PUT', '/api/agent/me', { token: guest, body: { business: 'Other', bank: { name: 'Sam Ali', number: '7730 0001 11222', usd: '7730000333444' } } });
     assert.deepEqual([(await get('/api/agent/bookings', guest)).bookings, (await get(`/api/agent/companies/${boat.organizationId}`, guest)).status], [[], 404]);
     assert.equal((await get(`/api/agent/companies/${boat.organizationId}`, a)).payments[0].by, undefined);
     assert.equal((await post(`${list}/${A}/status`, { status: 'paused' }, boat.token)).status, 200);

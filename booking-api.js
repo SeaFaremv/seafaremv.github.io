@@ -260,8 +260,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
 
   // What an agent owes now, and how many seats they keep without having paid.
   const agentNow = (organizationId, mobile) => sql`
-    SELECT (SELECT COALESCE(sum(b.total - b.commission - b.refund), 0) FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE b.on_account AND b.agent = ${mobile} AND t.organization_id = ${organizationId})::float8 - (SELECT COALESCE(sum(amount), 0) FROM agent_payments WHERE organization_id = ${organizationId} AND mobile = ${mobile})::float8 AS mvr,
-      (SELECT COALESCE(sum(b.total_usd - b.commission_usd - b.refund_usd), 0) FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE b.on_account AND b.agent = ${mobile} AND t.organization_id = ${organizationId})::float8 - (SELECT COALESCE(sum(amount_usd), 0) FROM agent_payments WHERE organization_id = ${organizationId} AND mobile = ${mobile})::float8 AS usd,
+    SELECT (SELECT COALESCE(sum(mvr), 0) FROM agent_lines WHERE organization_id = ${organizationId} AND mobile = ${mobile})::float8 AS mvr, (SELECT COALESCE(sum(usd), 0) FROM agent_lines WHERE organization_id = ${organizationId} AND mobile = ${mobile})::float8 AS usd,
       (SELECT count(*) FROM speed_passengers p JOIN speed_bookings b ON b.id = p.booking_id JOIN speed_trips t ON t.id = b.trip_id WHERE b.agent = ${mobile} AND t.organization_id = ${organizationId} AND b.status <> 'cancelled' AND b.paid_at IS NULL AND (b.keep_until IS NULL OR b.keep_until > now()))::int AS seats`;
   // Looked at again inside the sale, one sale of this agent at a time, so that
   // two phones together can't go over the limit. Dividing by zero stops it all.
@@ -271,10 +270,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       sql`SELECT pg_advisory_xact_lock(hashtext(${`agent:${org}:${a.mobile}`}))`,
       later ? sql`
         SELECT 1 / (CASE WHEN EXISTS (SELECT 1 FROM agent_links l WHERE l.organization_id = ${org} AND l.mobile = ${a.mobile} AND l.status = 'active' AND l.pay = 'later'
-          AND (${mvr}::numeric <= 0 OR ${mvr}::numeric - (SELECT COALESCE(sum(amount), 0) FROM agent_payments WHERE organization_id = ${org} AND mobile = ${a.mobile})
-            + (SELECT COALESCE(sum(b.total - b.commission - b.refund), 0) FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE b.on_account AND b.agent = ${a.mobile} AND t.organization_id = ${org}) <= l.owe_mvr + 0.001)
-          AND (${usd}::numeric <= 0 OR ${usd}::numeric - (SELECT COALESCE(sum(amount_usd), 0) FROM agent_payments WHERE organization_id = ${org} AND mobile = ${a.mobile})
-            + (SELECT COALESCE(sum(b.total_usd - b.commission_usd - b.refund_usd), 0) FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE b.on_account AND b.agent = ${a.mobile} AND t.organization_id = ${org}) <= l.owe_usd + 0.001)) THEN 1 ELSE 0 END) AS ok`
+          AND (${mvr}::numeric <= 0 OR ${mvr}::numeric + (SELECT COALESCE(sum(mvr), 0) FROM agent_lines WHERE organization_id = ${org} AND mobile = ${a.mobile}) <= l.owe_mvr + 0.001)
+          AND (${usd}::numeric <= 0 OR ${usd}::numeric + (SELECT COALESCE(sum(usd), 0) FROM agent_lines WHERE organization_id = ${org} AND mobile = ${a.mobile}) <= l.owe_usd + 0.001)) THEN 1 ELSE 0 END) AS ok`
       : sql`
         SELECT 1 / (CASE WHEN EXISTS (SELECT 1 FROM agent_links l WHERE l.organization_id = ${org} AND l.mobile = ${a.mobile} AND l.status = 'active' AND ${data.people.length}::int
           + (SELECT count(*) FROM speed_passengers p JOIN speed_bookings b ON b.id = p.booking_id JOIN speed_trips t ON t.id = b.trip_id WHERE b.agent = ${a.mobile} AND t.organization_id = ${org} AND b.status <> 'cancelled' AND b.paid_at IS NULL AND (b.keep_until IS NULL OR b.keep_until > now())) <= l.seats) THEN 1 ELSE 0 END) AS ok`,
@@ -380,7 +377,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     if(!rules.selling(stepOf(t), from, true, Date.now(), closing(set))) return no(res, 409, CLOSED);
     const [now] = agent ? await agentNow(t.organization_id, agent.mobile) : [];
     res.json({ ok:true, trip: { id: t.id, boatName: t.boat_name, day: t.day, leaves: t.leaves, stops: t.run.stops, from, to, fare: t.run.fares[`${from}-${to}`], childPct: t.run.childPct, ages: t.run.ages, off: t.run.off, layout: layoutOf(await tripRow(t.id)), taken: [...await takenSeats(t.id, from, to)], holdHours: t.hold_hours, most: agent ? AGENT_MOST : set.mostSeats,
-      ...(agent && { terms: { pay: agent.pay, kind: agent.kind, comm: agent.comm, commUsd: agent.commUsd, limit: agent.limit, limitUsd: agent.limitUsd, owed: agentRules.round(now.mvr), owedUsd: agentRules.round(now.usd) } }) } });
+      ...(agent && { terms: { pay: agent.pay, commOn: agent.commOn, kind: agent.kind, comm: agent.comm, commUsd: agent.commUsd, limit: agent.limit, limitUsd: agent.limitUsd, owed: agentRules.round(now.mvr), owedUsd: agentRules.round(now.usd) } }) } });
   }
 
   function addRoutes(app){
@@ -580,7 +577,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const booked = await notices.bookedOn(t);
       const [ended] = await sql.transaction([
         sql`UPDATE speed_trips SET status = 'cancelled' WHERE id = ${t.id} AND status = 'open' RETURNING id`,
-        sql`UPDATE speed_bookings SET status = 'cancelled', ended = 'trip', refund = CASE WHEN paid_at IS NULL THEN 0 ELSE total - commission END, refund_usd = CASE WHEN paid_at IS NULL THEN 0 ELSE total_usd - commission_usd END, refunded_at = CASE WHEN on_account THEN now() END WHERE trip_id = ${t.id} AND status <> 'cancelled' AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
+        sql`UPDATE speed_bookings SET status = 'cancelled', ended = 'trip', refund = CASE WHEN paid_at IS NULL THEN 0 ELSE total - commission END, refund_usd = CASE WHEN paid_at IS NULL THEN 0 ELSE total_usd - commission_usd END, refunded_at = CASE WHEN agent IS NOT NULL THEN now() END WHERE trip_id = ${t.id} AND status <> 'cancelled' AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
         sql`DELETE FROM speed_seats WHERE trip_id = ${t.id} AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
       ]);
       if(ended.length) notices.changed(t, booked, req.session);
@@ -853,7 +850,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   // False when it was paid (or a slip was sent) since the caller looked at it.
   async function cancelBooking(b, ended, refund, refundUsd){
     await sql`
-      WITH gone AS (UPDATE speed_bookings SET status = 'cancelled', ended = ${ended}, refund = ${refund}, refund_usd = ${refundUsd}, keep_until = NULL, refunded_at = CASE WHEN on_account THEN now() END
+      WITH gone AS (UPDATE speed_bookings SET status = 'cancelled', ended = ${ended}, refund = ${refund}, refund_usd = ${refundUsd}, keep_until = NULL, refunded_at = CASE WHEN agent IS NOT NULL THEN now() END
         WHERE id = ${b.id} AND status <> 'cancelled' AND (paid_at IS NULL) = ${!b.paid_at}::boolean AND (${ended} = 'staff' OR slip IS NULL) RETURNING id)
       DELETE FROM speed_seats WHERE booking_id IN (SELECT id FROM gone)`;
     return (await sql`SELECT status FROM speed_bookings WHERE id = ${b.id}`)[0].status === 'cancelled';

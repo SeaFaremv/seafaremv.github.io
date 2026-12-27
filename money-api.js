@@ -68,20 +68,21 @@ module.exports = function createMoney({ sql, auth }){
         sql`SELECT e.boat_id, e.kind, sum(CASE WHEN e.kind = 'fuel' THEN (e.data->>'total')::numeric ELSE (e.data->>'cost')::numeric END)::float8 AS n FROM fleet_entries e JOIN boats x ON x.id = e.boat_id
             WHERE x.organization_id = ${org} AND e.kind IN ('fuel', 'repair') AND e.at >= ${a}::timestamptz AND e.at < ${b}::timestamptz GROUP BY e.boat_id, e.kind`,
         sql`SELECT t.id, t.boat_id, sum(b.total - b.commission - b.refund) FILTER (WHERE b.paid_at IS NOT NULL)::float8 AS paid, sum(b.total - b.commission) FILTER (WHERE b.paid_at IS NULL AND b.status = 'booked')::float8 AS unpaid,
-                   sum(b.total - b.commission - b.refund) FILTER (WHERE NOT b.on_account AND b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz)::float8 AS month_paid,
+                   sum(b.total - b.commission - CASE WHEN b.agent IS NULL THEN b.refund ELSE 0 END) FILTER (WHERE NOT b.on_account AND b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz)::float8 AS month_paid,
                    sum(b.total_usd - b.commission_usd - b.refund_usd) FILTER (WHERE b.paid_at IS NOT NULL)::float8 AS usd, sum(b.total_usd - b.commission_usd) FILTER (WHERE b.paid_at IS NULL AND b.status = 'booked')::float8 AS unpaid_usd,
-                   sum(b.total_usd - b.commission_usd - b.refund_usd) FILTER (WHERE NOT b.on_account AND b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz)::float8 AS month_usd
+                   sum(b.total_usd - b.commission_usd - CASE WHEN b.agent IS NULL THEN b.refund_usd ELSE 0 END) FILTER (WHERE NOT b.on_account AND b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz)::float8 AS month_usd
             FROM speed_trips t JOIN speed_bookings b ON b.trip_id = t.id WHERE t.organization_id = ${org} AND ((b.paid_at >= ${a}::timestamptz AND b.paid_at < ${b}::timestamptz) OR (t.day >= ${from} AND t.day <= ${to})) GROUP BY t.id`,
         sql`SELECT t.id, t.boat_id, sum(p.price) FILTER (WHERE p.paid_at IS NOT NULL)::float8 AS paid, sum(p.price) FILTER (WHERE p.paid_at >= ${a}::timestamptz AND p.paid_at < ${b}::timestamptz)::float8 AS month_paid
             FROM speed_trips t JOIN speed_parcels p ON p.trip_id = t.id WHERE t.organization_id = ${org} AND ((p.paid_at >= ${a}::timestamptz AND p.paid_at < ${b}::timestamptz) OR (t.day >= ${from} AND t.day <= ${to})) GROUP BY t.id`,
         sql`SELECT y.boat_id, sum((y.slip->>'cost')::numeric)::float8 AS n FROM staff_pay y JOIN staff_people p ON p.id = y.person_id WHERE p.organization_id = ${org} AND y.month = ${m} AND y.paid_at IS NOT NULL GROUP BY y.boat_id`,
         sql`SELECT id, boat_id, trip_id, day, kind, what, amount::float8 AS amount, made_by FROM costs WHERE organization_id = ${org} AND day >= ${from} AND day <= ${to} ORDER BY day DESC, created_at DESC`,
         sql`SELECT id, boat_id, run->'stops' AS stops, day, leaves, status FROM speed_trips WHERE organization_id = ${org} AND day >= ${from} AND day <= ${to} AND status IN ('sea', 'done') ORDER BY day DESC, leaves DESC`,
-        // Tickets on an agent's account count when the agent pays; what is still open is owed.
-        sql`SELECT (SELECT COALESCE(sum(amount), 0) FROM agent_payments WHERE organization_id = ${org} AND created_at >= ${a}::timestamptz AND created_at < ${b}::timestamptz)::float8 AS mvr,
-                   (SELECT COALESCE(sum(amount_usd), 0) FROM agent_payments WHERE organization_id = ${org} AND created_at >= ${a}::timestamptz AND created_at < ${b}::timestamptz)::float8 AS usd,
-                   (SELECT COALESCE(sum(x.total - x.commission - x.refund), 0) FROM speed_bookings x JOIN speed_trips t ON t.id = x.trip_id WHERE x.on_account AND t.organization_id = ${org})::float8 - (SELECT COALESCE(sum(amount), 0) FROM agent_payments WHERE organization_id = ${org})::float8 AS owed,
-                   (SELECT COALESCE(sum(x.total_usd - x.commission_usd - x.refund_usd), 0) FROM speed_bookings x JOIN speed_trips t ON t.id = x.trip_id WHERE x.on_account AND t.organization_id = ${org})::float8 - (SELECT COALESCE(sum(amount_usd), 0) FROM agent_payments WHERE organization_id = ${org})::float8 AS owed_usd`,
+        // Tickets on an agent's account count when the agent pays, and what an agent
+        // gets back counts when the company pays it.
+        sql`SELECT (SELECT COALESCE(sum(amount), 0) FROM agent_payments WHERE organization_id = ${org} AND status = 'ok' AND created_at >= ${a}::timestamptz AND created_at < ${b}::timestamptz)::float8 AS mvr,
+                   (SELECT COALESCE(sum(amount_usd), 0) FROM agent_payments WHERE organization_id = ${org} AND status = 'ok' AND created_at >= ${a}::timestamptz AND created_at < ${b}::timestamptz)::float8 AS usd,
+                   (SELECT COALESCE(sum(greatest(mvr, 0)), 0) FROM (SELECT sum(mvr) AS mvr FROM agent_lines WHERE organization_id = ${org} GROUP BY mobile) x)::float8 AS owed,
+                   (SELECT COALESCE(sum(greatest(usd, 0)), 0) FROM (SELECT sum(usd) AS usd FROM agent_lines WHERE organization_id = ${org} GROUP BY mobile) x)::float8 AS owed_usd`,
       ]);
       const sum = (rows, key) => round(rows.reduce((n, r) => n + (Number(r[key]) || 0), 0));
       const doc = (id, key) => { const d = docs.find(x => x.boat_id === id && x.key === key); return d ? d.value : null; };
@@ -100,7 +101,7 @@ module.exports = function createMoney({ sql, auth }){
       pay.forEach((r, i) => { pay[i] = lost(r); });
       const lines = boats.map(x => line(x.id, x.name, x.kind)), office = line(null, '', 'office');
       office.agents = round(agents.mvr); office.usd = round(office.usd + agents.usd); office.income = round(office.income + office.agents); office.profit = round(office.profit + office.agents);
-      office.unpaid = round(Math.max(0, agents.owed)); office.unpaidUsd = round(Math.max(0, agents.owed_usd));
+      office.unpaid = round(agents.owed); office.unpaidUsd = round(agents.owed_usd);
       const all = lines.concat(office), total = {};
       for(const k of ['cargo', 'tickets', 'agents', 'parcels', 'income', 'fuel', 'repairs', 'pay', 'other', 'costs', 'profit', 'unpaid', 'usd', 'unpaidUsd']) total[k] = sum(all, k);
       const spent = id => sum(costs.filter(c => c.trip_id === id), 'amount');
