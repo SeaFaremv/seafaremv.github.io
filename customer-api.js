@@ -138,12 +138,12 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
       if(!mobile) return res.status(401).json({ ok:false, signedOut:true, error: 'Sign in again.' });
       const today = maldivesDay(Date.now());
       const rows = await sql`
-        SELECT b.code, b.from_stop, b.to_stop, b.total, b.total_usd, b.status, b.paid_at, b.slip IS NOT NULL AS has_slip, t.day, t.leaves, t.run, n.name AS boat_name,
+        SELECT b.code, b.agent, b.from_stop, b.to_stop, b.total, b.total_usd, b.status, b.paid_at, b.slip IS NOT NULL AS has_slip, t.day, t.leaves, t.run, n.name AS boat_name,
           (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
         FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats n ON n.id = t.boat_id
-        WHERE b.mobile = ${mobile} AND NOT (b.status = 'held' AND b.keep_until IS NOT NULL AND b.keep_until < now())
+        WHERE b.mobile = ${mobile} AND (b.agent IS NULL OR (b.agent <> ${mobile} AND b.paid_at IS NOT NULL)) AND NOT (b.status = 'held' AND b.keep_until IS NOT NULL AND b.keep_until < now())
         ORDER BY t.day < ${today}, CASE WHEN t.day >= ${today} THEN t.day END, t.day DESC, t.leaves LIMIT 50`;
-      res.json({ ok:true, today, tickets: rows.map(b => ({ code: b.code, from: b.run.stops[b.from_stop], to: b.run.stops[b.to_stop], day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, total: Number(b.total), totalUsd: Number(b.total_usd), status: b.status, paid: !!b.paid_at, hasSlip: b.has_slip })) });
+      res.json({ ok:true, today, tickets: rows.map(b => ({ code: b.code, from: b.run.stops[b.from_stop], to: b.run.stops[b.to_stop], day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, ...(!b.agent && { total: Number(b.total), totalUsd: Number(b.total_usd) }), status: b.status, paid: !!b.paid_at, hasSlip: b.has_slip })) });
     }));
   }
   // Somebody signs up a boat with their customer number: the same PIN shows it

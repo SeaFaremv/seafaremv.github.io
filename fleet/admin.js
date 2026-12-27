@@ -270,6 +270,7 @@ const AD_RULES = {
       ['slips', 'Customers can send payment slips', 'They pay by bank transfer and add a photo of the slip.', 'No slips. Customers have to call the boat.'],
       ['cancels', 'Customers can cancel unpaid bookings', 'They can do it on their ticket page.', 'Only the boat can cancel.']]],
     ['Limits for customers', [['mostSeats', 'Most seats in one booking', [1, 2, 4, 6, 8, 10], n => countOf(n, '1 seat', '{n} seats')], ['closesMins', 'Booking closes before leaving', [0, 15, 30, 60, 120, 180], n => !n ? 'When it leaves' : n < 60 ? `${n} minutes` : countOf(n / 60, '1 hour', '{n} hours')]]],
+    ['Agents', [['agentTickets', 'Agents can book tickets', 'Agents book seats on the boats that added them.', 'No agent can book. Their tickets still work.']]],
     ['Boats', [['boatTickets', 'Boats can sell tickets', 'Owners, managers and allowed staff book seats for customers.', 'No boat can sell a ticket.'],
       ['autoSales', 'Allow new speedboat companies at once', 'Their trips are on sale to customers right away.', 'You allow each new company first.']]]]],
   cargo: ['Cargo settings', [

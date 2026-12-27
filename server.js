@@ -55,6 +55,7 @@ const usedElsewhere = async (mobile, organizationId) => !!(await findActiveNumbe
 const boatNumbers = require('./boat-number-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret, usedElsewhere });
 const company = require('./company-api')({ sql, auth, encryptField, decryptField, account: org => ownerAccount(org) });
 const customers = require('./customer-api')({ sql, auth, switches, staff, staffSignIn, hashSecret, verifySecret });
+const agents = require('./agent-api')({ sql, auth, booking, staff, switches, notices });
 const { createNeeds, NOT_ALLOWED, answer, no } = require('./api-tools');
 const authenticators = require('./authenticator-api')({ sql, auth, customers, encryptField, decryptField });
 const needs = createNeeds(allowOf);
@@ -2811,7 +2812,7 @@ app.post('/api/public/boats/:id/staff-requests', limit('staff-request', 10, 60),
 const port = process.env.PORT || 3000;
 // The database is brought up to date first. If that fails the server stops,
 // and the host keeps the previous version running.
-for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, cargo, customers, authenticators, money, notify, admin, switches]) part.addRoutes(app);
+for(const part of [fleet, staff, staffSignIn, boatNumbers, company, booking, agents, cargo, customers, authenticators, money, notify, admin, switches]) part.addRoutes(app);
 security.last(app);
 // An empty database gets all its tables from neon-schema.sql, so a new one
 // only needs its address in DATABASE_URL.
@@ -2831,7 +2832,7 @@ async function encryptOldSecrets(){
     if(open(o.google_refresh_token)) await sql`UPDATE organizations SET google_refresh_token = ${encryptField(o.google_refresh_token, o.id)} WHERE id = ${o.id} AND google_refresh_token = ${o.google_refresh_token}`;
   }
 }
-createTables().then(auth.ensureSchema).then(switches.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(authenticators.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(admin.ensureSchema).then(
+createTables().then(auth.ensureSchema).then(switches.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(agents.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(authenticators.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(admin.ensureSchema).then(
   () => app.listen(port, () => { console.log(`Cargo API listening on :${port}`); staffGaps.run(); }),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

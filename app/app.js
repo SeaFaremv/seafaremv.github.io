@@ -1430,8 +1430,8 @@ function getRoleTabs(){
   const tab = (id, label, icon) => ({ id, label: t(label), icon }), hide = (...ids) => ids.map(id => ({ id, hidden: true }));
   const speed = window.isSpeedboat?.(), both = window.ownsBoth?.();
   const fleetTab = first => tab('fleet', first, speed ? 'speed' : 'fleet'), more = tab('settings', 'More', 'more'), book = tab('booking', 'Speedboat booking', 'seat'), cargo = [tab('dashboard', 'Trip', 'trip'), tab('shipments', 'Cargo', 'cargo')];
-  const lead = first => both ? [fleetTab(first), book, { ...cargo[0], label: t('Supply boat'), icon: 'cargo' }, more, ...hide('shipments', 'people', 'work', 'money', 'invoices', 'track')]
-    : speed ? [fleetTab(first), book, tab('people', 'Staff', 'people'), more, ...hide('work', 'money')]
+  const lead = first => both ? [fleetTab(first), book, { ...cargo[0], label: t('Supply boat'), icon: 'cargo' }, more, ...hide('shipments', 'people', 'work', 'money', 'agents', 'invoices', 'track')]
+    : speed ? [fleetTab(first), book, tab('people', 'Staff', 'people'), more, ...hide('work', 'money', 'agents')]
     : [fleetTab(first), ...cargo, more, ...hide('people', 'work', 'money', 'invoices', 'track')];
   const customer = [{id:'start',hidden:true},{id:'checkin',label:t('Send cargo'),icon:'cargo'},{id:'track',label:t('Find my cargo'),icon:'search'}];
   return {
@@ -6151,7 +6151,7 @@ function render(){
   else if(state.tab === 'invoices') renderInvoices();
   else if(state.tab === 'settings') renderSettings();
   else if(window.areaOf?.(state.tab)) areaOf(state.tab).draw();
-  else if(['fleet', 'booking', 'people', 'work', 'money'].includes(state.tab)){
+  else if(['fleet', 'booking', 'people', 'work', 'money', 'agents'].includes(state.tab)){
     if(state.tab === 'fleet' && window.renderFleet) renderFleet();
     else { // the Fleet file didn't arrive: Trip and Cargo still work
       document.getElementById('panel').innerHTML = `<div class="empty" style="padding:48px 20px;">${t('Could not load. Check your connection and try again.')}<br><button type="button" class="btn btn-primary" id="fleet-reload-btn" style="margin-top:16px;">${t('Try again')}</button></div>`;
@@ -6868,6 +6868,7 @@ function renderMore(){
       !speed && moreRow('money','Invoices','data-go="invoices"', unpaid.length ? `${fmtMoney(sumTotal(unpaid))} ${t('Unpaid')}` : ''),
       !speed && moreRow('report','Reports','data-sub="reports"'),
       owner && !speed && moreRow('qr','Customers and boat QR code','data-sub="customers"'),
+      trips && moreRow('staff','Agents','data-go="agents"'),
       moreRow('seat','Buy a speedboat ticket','data-act="tickets"'),
     ].map(x => x || ''))}
     <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}${owner ? moreRow('check','Setup','data-sub="setup" hidden','<span id="setup-left"></span>') : ''}</div>
@@ -7143,6 +7144,7 @@ function renderCustomerHome(){
       <button type="button" class="sf-choice main" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-tickets-btn"><span class="ic">${uiIcon('staff')}</span><span><b>${t('My tickets')}</b><small>${t('Sign in with your mobile number')}</small></span></button>
+      <button type="button" class="sf-choice" id="landing-agent-btn"><span class="ic">${uiIcon('people')}</span><span><b>${t('I am an agent')}</b><small>${t('Book seats for your guests')}</small></span></button>
       <button type="button" class="btn-link" id="customer-fleet-btn" style="margin-top:14px;">${t('Boat owner or staff? Sign in here')}</button>
       <button type="button" class="btn-link" id="customer-prefs-btn">${t('Text size and dark mode')}</button>
     </div>`;
@@ -7150,6 +7152,7 @@ function renderCustomerHome(){
   document.getElementById('customer-prefs-btn').addEventListener('click', openPreferencesPopup);
   document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
   document.getElementById('landing-tickets-btn').addEventListener('click', () => { location.hash = 'my'; });
+  document.getElementById('landing-agent-btn').addEventListener('click', () => { location.hash = 'agent'; });
   // Loads afresh, so somebody still signed in comes back to their boat.
   document.getElementById('customer-fleet-btn').addEventListener('click', () => { location.href = '/fleet/'; });
 }
@@ -7232,7 +7235,7 @@ async function openQrScanner(o){
       if(code && code.data){
         if(o){
           if(o.onCode(code.data)){ cleanup(); return; }
-          statusEl.textContent = t('That is not a seePlan ticket.');
+          statusEl.textContent = t(o.wrong || 'That is not a seePlan ticket.');
           requestAnimationFrame(tick);
           return;
         }
@@ -8244,11 +8247,12 @@ function renderOrgLogin(){
         <p class="sf-or">${t('New to seePlan?')}</p>
         <button type="button" class="btn btn-ghost btn-lg" id="landing-signup-btn">${t('Create an account')}</button>
       </div>
-      <div class="gate-ways"><button type="button" class="btn btn-ghost" id="landing-staff-btn">${uiIcon('staff')}${t('Staff sign in')}</button><button type="button" class="btn btn-ghost" id="landing-customer-btn">${uiIcon('speed')}${t('I am a customer')}</button></div>
+      <div class="gate-ways"><button type="button" class="btn btn-ghost" id="landing-staff-btn">${uiIcon('staff')}${t('Staff sign in')}</button><button type="button" class="btn btn-ghost" id="landing-customer-btn">${uiIcon('speed')}${t('I am a customer')}</button><button type="button" class="btn btn-ghost" id="landing-agents-btn">${uiIcon('people')}${t('I am an agent')}</button></div>
     </div>
   `;
   document.getElementById('landing-staff-btn').addEventListener('click', () => { location.hash = INTERNAL_HASH; });
   document.getElementById('landing-customer-btn').addEventListener('click', () => { location.hash = 'customer'; });
+  document.getElementById('landing-agents-btn').addEventListener('click', () => { location.hash = 'agent'; });
   autoBlurOnAutofill(document.getElementById('ol-mobile'));
   autoBlurOnAutofill(document.getElementById('ol-passkey'));
   document.getElementById('ol-forgot-link').addEventListener('click', () => {
@@ -8758,7 +8762,7 @@ function handleHash(){
 
   // Passengers: find a trip and book, or open a ticket. A signed-in person
   // comes back to their boat with the Back link or by opening the app again.
-  if(['book', 't', 'my'].includes(h.split('/')[0])){ if(window.openPassengerPage) openPassengerPage(h.split('/')); else renderLandingPage(); return; }
+  if(['book', 't', 'my', 'agent'].includes(h.split('/')[0])){ if(window.openPassengerPage) openPassengerPage(h.split('/')); else renderLandingPage(); return; }
 
   if(state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role)){
     if(getRoleTabs()[state.role].some(t => t.id === h)) state.tab = h;
@@ -8959,7 +8963,7 @@ async function init(){
   // occur mid-session, so they belong to whichever role was last active.
   // Customer links, sign-up and the admin page never use one.
   const linkRole = { [OWNER_HASH]:'owner', org:'owner', [INTERNAL_HASH]:'staff', [MANAGER_HASH]:'manager' }[first];
-  const role = ['c','admin','signup','book','t','my','customer'].includes(first) ? null
+  const role = ['c','admin','signup','book','t','my','agent','customer'].includes(first) ? null
     : linkRole || (rawHash === '' && loadSession('owner') ? 'owner' : loadLastActiveRole());
   if(first === 'admin'){
     state.entryMode = 'admin';

@@ -16,7 +16,7 @@ const signed = n => n ? `\u2212${fmtMoney(n)}` : fmtMoney(0);
 // `kinds` says which lines to show even when they are zero.
 function moneyRows(x, kinds){
   return [
-    x.cargo || kinds.includes('cargo') ? [t('Cargo'), fmtMoney(x.cargo)] : null, x.tickets || kinds.includes('speedboat') ? [t('Tickets'), fmtMoney(x.tickets)] : null, x.parcels ? [t('Parcels'), fmtMoney(x.parcels)] : null, [t('Came in'), fmtMoney(x.income), 'sum'],
+    x.cargo || kinds.includes('cargo') ? [t('Cargo'), fmtMoney(x.cargo)] : null, x.tickets || kinds.includes('speedboat') ? [t('Tickets'), fmtMoney(x.tickets)] : null, x.agents ? [t('From agents'), fmtMoney(x.agents)] : null, x.parcels ? [t('Parcels'), fmtMoney(x.parcels)] : null, [t('Came in'), fmtMoney(x.income), 'sum'],
     [t('Fuel'), signed(x.fuel)], [t('Repairs'), signed(x.repairs)], [t('Salaries'), signed(x.pay)], [t('Other costs'), signed(x.other)], [t('Went out'), signed(x.costs), 'sum'],
     [t(x.profit < 0 ? 'Loss' : 'Profit'), `${x.profit < 0 ? '\u2212' : ''}${fmtMoney(Math.abs(x.profit))}`, 'sum big'],
     x.usd ? [t('Tourist tickets, in USD'), usdWord(x.usd), 'sum big'] : null,
@@ -24,11 +24,11 @@ function moneyRows(x, kinds){
 }
 const moneyBoat = (data, id) => { const b = data.boats.find(x => x.id === id); return b ? b.name : t('All boats'); };
 function moneyHome(data){
-  const m = data.month, x = data.total, office = data.office.costs ? [data.office] : [], left = b => `${b.profit < 0 ? '\u2212' : ''}${fmtMoney(Math.abs(b.profit))}${b.usd ? ` + ${usdWord(b.usd)}` : ''}`;
+  const m = data.month, x = data.total, office = data.office.costs || data.office.agents || data.office.usd ? [data.office] : [], left = b => `${b.profit < 0 ? '\u2212' : ''}${fmtMoney(Math.abs(b.profit))}${b.usd ? ` + ${usdWord(b.usd)}` : ''}`;
   return `${sfBack(arDo('more'), t('More'))}<h2>${t('Money')}</h2>${sfStepper(monthName(m), arDo('month', monthPlus(m, -1)), arDo('month', monthPlus(m, 1)))}
     ${sfSums(moneyRows(x, data.boats.map(b => b.kind)))}
-    ${x.unpaid || x.unpaidUsd ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Not in here yet: {n} that customers still owe you.', { n: bothWord(x.unpaid, x.unpaidUsd) }))}</p>` : ''}
-    ${data.boats.length > 1 || office.length ? sfGroup(t('By boat')) + sfList([...data.boats.map(b => sfLine(b.name, t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat'), `<b class="money-end">${left(b)}</b>`, arGo('boat', `${m}|${b.id}`))), ...office.map(b => sfLine(t('All boats'), t('Costs and salaries for no single boat'), `<b class="money-end">${left(b)}</b>`))]) : ''}
+    ${x.unpaid || x.unpaidUsd ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Not in here yet: {n} that customers and agents still owe you.', { n: bothWord(x.unpaid, x.unpaidUsd) }))}</p>` : ''}
+    ${data.boats.length > 1 || office.length ? sfGroup(t('By boat')) + sfList([...data.boats.map(b => sfLine(b.name, t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat'), `<b class="money-end">${left(b)}</b>`, arGo('boat', `${m}|${b.id}`))), ...office.map(b => sfLine(t('All boats'), t('What belongs to no single boat'), `<b class="money-end">${left(b)}</b>`))]) : ''}
     ${sfBtn(t('Add a cost'), `${arDo('cost', `${m}|`)} style="width:100%;margin-bottom:14px;"`, 'btn-primary')}
     ${sfList([sfLine(t('Trips'), data.trips.length ? countOf(data.trips.length, '1 trip this month', '{n} trips this month') : t('No trips this month'), '', arGo('trips', m)), sfLine(t('Other costs'), data.costs.length ? fmtMoney(x.other) : t('Nothing entered yet.'), '', arGo('costs', m))])}
     <p class="fl-hint" style="margin:0 0;">${t('Money counts when it is paid. Fuel and repairs come from Fleet, salaries from Staff once they are marked as paid.')}${x.usd ? ` ${t('USD is shown by itself and is not in the MVR profit.')}` : ''}</p>`;
@@ -63,4 +63,4 @@ function costForm(data, c, trip){
   };
 }
 // The pages that have a tab of their own, by the tab's name.
-function areaOf(tab){ return { people: staff, work, booking, money }[tab]; }
+function areaOf(tab){ return { people: staff, work, booking, money, agents }[tab]; }
