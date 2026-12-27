@@ -121,7 +121,7 @@ const AGENT_GATE = {
 const AGENT_VIEWS = { '': 'agent', bookings: 'agentbookings', company: 'agentcompany', book: '' };
 const agentSource = (view, arg) => ({ agent: '/api/agent/me', agentbookings: '/api/agent/bookings', agentcompany: `/api/agent/companies/${arg}` })[view];
 function agentHome(data){
-  const a = data.agent, back = sfBack(arDo('open', ''), t('Back')), out = `<button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button>`;
+  const a = data.agent, back = sfBack(arDo('open', 'org'), t('Back')), out = `<button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button>`;
   if(!a) return `${back}<h2>${t('Your business')}</h2><p>${t('Boat owners and your guests see this name.')}</p>
     <form id="agent-name" class="sf-card" novalidate><label for="agent-business">${t('Guesthouse or agency')}</label><input type="text" id="agent-business" maxlength="80" autocomplete="organization"><div class="pin-error" id="agent-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg">${t('Save')}</button></form><div class="fl-stack">${out}</div>`;
   const some = data.companies.some(c => c.status === 'active'), unpaid = data.companies.reduce((n, c) => n + c.unpaid, 0);

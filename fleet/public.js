@@ -105,7 +105,7 @@ const passenger = createArea({
       passenger.draw();
     },
     sendslip: async (code, b) => { if(await passenger.send('POST', openPath(`/tickets/${code}/slip`), { photo: paying.photo }, { button: b, say: 'Sent', slow: true })){ noSlip(); passenger.clear(); } passenger.draw(); },
-    signout: async () => { if(await passenger.ask('Log out?', '', 'Log out')){ api('/api/logout', { method: 'POST' }).catch(e => console.error('sign-out failed', e)); keepCustomer(null); passenger.forget(); location.hash = 'customer'; } },
+    signout: async () => { if(await passenger.ask('Log out?', '', 'Log out')){ api('/api/logout', { method: 'POST' }).catch(e => console.error('sign-out failed', e)); keepCustomer(null); passenger.forget(); location.hash = trip4.agent ? 'org' : 'customer'; } },
     cancel: async (code, b) => { if(await passenger.ask('Cancel this booking?', '', 'Yes, cancel the booking', 'No, keep the booking')) passenger.act('POST', openPath(`/tickets/${code}/cancel`), {}, { button: b, say: 'Booking cancelled' }); },
     share: code => shareText(`${t('Your ticket')}: ${pageLink('t/' + code)}`),
     copy: v => copyText(v),
@@ -129,7 +129,7 @@ function openPassengerPage(parts){
   passenger.stale(); passenger.clear(); passenger.draw();
 }
 function customerSignIn(){
-  if(passenger.arg === 'agent') return `${sfBack(arDo('open', ''), t('Back'))}<h2>${t('Agents')}</h2><p>${t('Guesthouses and ticket offices book seats for their guests here.')}</p><div id="customer-gate"></div>`;
+  if(passenger.arg === 'agent') return `${sfBack(arDo('open', 'org'), t('Back'))}<h2>${t('Agents')}</h2><p>${t('Guesthouses and ticket offices book seats for their guests here.')}</p><div id="customer-gate"></div>`;
   return `${sfBack(passenger.arg ? arGo('ticket', passenger.arg) : arDo('open', ''), t('Back'))}<h2>${t(passenger.arg ? 'Sign in to pay' : 'Sign in')}</h2><p>${t('Use your mobile number.')}</p><div id="customer-gate"></div>`;
 }
 function myTicketList(data){
@@ -223,7 +223,7 @@ function publicTicket(data, code){
     ${live && !b.paid && g && !mine ? `<div class="fl-card"><b class="week-name">${esc(tf('{name} has not paid for these seats yet', { name: g.name }))}</b><p class="sub" style="margin:4px 0 0;">${t('Your ticket shows here as soon as it is paid.')}</p></div>` : live && !b.paid ? toPay(b, { data, seats, many, known, ask, copyRow }) : ''}
     ${mine ? agentSums(data) : ''}
     ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + people}
-    ${contact}<div class="fl-stack">${live && !b.paid && !b.hasSlip && !data.signIn && (!g || mine) ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}${live && !b.paid && g && !mine ? `<button type="button" class="btn-link" ${arDo('open', 'agent')}>${t('Are you this agent? Sign in')}</button>` : ''}</div>`;
+    ${contact}<div class="fl-stack">${live && !b.paid && !b.hasSlip && !data.signIn && (!g || mine) ? sfBtn(t('Cancel the booking'), arDo('cancel', b.code), 'btn-danger') : ''}</div>`;
 }
 // Why a slip was not taken. Nothing of it was uploaded.
 function slipRefusal(wrong){

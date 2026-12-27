@@ -7144,7 +7144,6 @@ function renderCustomerHome(){
       <button type="button" class="sf-choice main" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-tickets-btn"><span class="ic">${uiIcon('staff')}</span><span><b>${t('My tickets')}</b><small>${t('Sign in with your mobile number')}</small></span></button>
-      <button type="button" class="sf-choice" id="landing-agent-btn"><span class="ic">${uiIcon('people')}</span><span><b>${t('I am an agent')}</b><small>${t('Book seats for your guests')}</small></span></button>
       <button type="button" class="btn-link" id="customer-fleet-btn" style="margin-top:14px;">${t('Boat owner or staff? Sign in here')}</button>
       <button type="button" class="btn-link" id="customer-prefs-btn">${t('Text size and dark mode')}</button>
     </div>`;
@@ -7152,7 +7151,6 @@ function renderCustomerHome(){
   document.getElementById('customer-prefs-btn').addEventListener('click', openPreferencesPopup);
   document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
   document.getElementById('landing-tickets-btn').addEventListener('click', () => { location.hash = 'my'; });
-  document.getElementById('landing-agent-btn').addEventListener('click', () => { location.hash = 'agent'; });
   // Loads afresh, so somebody still signed in comes back to their boat.
   document.getElementById('customer-fleet-btn').addEventListener('click', () => { location.href = '/fleet/'; });
 }

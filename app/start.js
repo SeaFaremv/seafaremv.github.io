@@ -9,7 +9,7 @@ const SIDES = ['fleet', 'customer', 'admin'];
 function sideOf(hash, now){
   const first = hash.split('/')[0];
   if(first === 'admin') return 'admin';
-  if(['c', 'book', 't', 'my', 'agent', 'customer'].includes(first)) return 'customer';
+  if(['c', 'book', 't', 'my', 'customer'].includes(first)) return 'customer';
   return first ? 'fleet' : now || 'fleet';
 }
 // What to show: the part after #, or the first page of this side.

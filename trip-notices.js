@@ -141,7 +141,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
 
   const agentAdded = (organizationId, mobile) => tell(async () => {
     const [o] = await sql`SELECT boat_name FROM organizations WHERE id = ${organizationId}`;
-    await send([`customer:${mobile}`], { title: `${o.boat_name} added you as an agent`, body: 'You can book seats on their boats for your guests now.', url: '/customer/#agent' });
+    await send([`customer:${mobile}`], { title: `${o.boat_name} added you as an agent`, body: 'You can book seats on their boats for your guests now.', url: '/fleet/#agent' });
   });
 
   return { agentAdded, dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
