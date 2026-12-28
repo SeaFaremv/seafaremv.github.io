@@ -95,6 +95,8 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
       res.json({ ok:true, today: today(), can, plans: plans.filter(p => !p.to || p.to >= today()),
         trips: open.map((t, i) => showTrip(t, { cargo: cargo.get(t.id) || 0, otherCrew: crews[i].otherCrew, ...(lead && { people: crews[i].people }) })),
         cancelled: lead ? off.map((t, i) => showTrip(t, { cancelled: true, people: offCrews[i].people })) : undefined,
+        // Finished trips, for the days behind today.
+        past: !lead ? undefined : (doc && Array.isArray(doc.value) ? doc.value : []).filter(t => t && t.finished && !t.cancelled && t.date).sort((a, b) => a.date < b.date ? -1 : 1).slice(-200).map(t => showTrip(t, { done: true, cargo: cargo.get(t.id) || 0 })),
         mine: mine.map(t => ({ id: t.id, boatId: t.boat_id, boatName: t.boat_name, day: t.day, leaves: t.leaves, stops: t.stops })) });
     }));
 

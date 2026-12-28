@@ -1691,7 +1691,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await again({}, C.token)).status, 200); // not cancelled: nothing to do
       assert.equal((await send('POST', `/trips/${first.id}/cancel`)).status, 200);
       const off = (await see()).cancelled.find(x => x.id === first.id); assert.deepEqual([off.day, off.people.map(p => p.id)], [first.day, first.people.map(p => p.id)]);
-      assert.equal((await see(C.staff)).cancelled, undefined);
+      const s = await see(C.staff); assert.deepEqual([s.cancelled, s.past], [undefined, undefined]);
       assert.equal((await again({}, C.staff)).status, 403);
       assert.equal((await again({})).status, 200); assert.equal((await again({})).status, 200);
       const now = await see(), x = now.trips.find(y => y.id === first.id);
