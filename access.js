@@ -134,7 +134,7 @@ function publicTrip(trips){
   const trip = (Array.isArray(trips) ? trips : []).find(t => t && t.active && !t.finished);
   if(!trip) return null;
   const out = {};
-  for(const k of ['id', 'origin', 'destinations', 'date', 'loadingTime', 'departureTime', 'location', 'active', 'departed', 'arrivedIsland']){
+  for(const k of ['id', 'origin', 'destinations', 'date', 'loadingDate', 'loadingTime', 'departureTime', 'location', 'active', 'departed', 'arrivedIsland']){
     if(trip[k] !== undefined) out[k] = trip[k];
   }
   out.taking = !!trip.loadingAt && !trip.departed; // loading started

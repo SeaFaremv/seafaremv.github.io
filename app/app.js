@@ -1346,7 +1346,7 @@ Our Next trip is from
 ${t.origin} To ${dests}
 
 Date: ${fmtDMY(t.date)}
-Loading Time: ${t.loadingTime||'--:--'}
+Loading Time: ${t.loadingTime ? loadingWords(t) : '--:--'}
 Departure Time: ${t.departureTime||'--:--'}
 Departure Location: ${t.location||''}
 
@@ -6245,6 +6245,19 @@ function askChoice(title, message, choices, stop, close){
 }
 
 /* ---------------- Trip (home for owner, manager and staff) ---------------- */
+// No trip starts loading before its loading time; without one, before its day.
+// The server says the same (tooEarly in cargo-rules.js).
+const loadingWords = trip => [trip.loadingDate && trip.loadingDate !== trip.date ? fmtDMY(trip.loadingDate) : '', trip.loadingTime].filter(Boolean).join(', ');
+const loadingFrom = trip => trip.loadingDate || trip.date ? Date.parse(`${trip.loadingDate || trip.date}T${trip.loadingTime || '00:00'}:00+05:00`) : 0;
+// Why it can't start yet, or ''. The page is drawn again when the time comes.
+let loadingTimer = 0;
+function loadingEarly(trip){
+  const wait = loadingFrom(trip) - Date.now();
+  if(!(wait > 0)) return '';
+  clearTimeout(loadingTimer);
+  if(wait < 864e5) loadingTimer = setTimeout(() => { if(state.tab === 'dashboard' && !document.querySelector('[data-choice], #sf-form, #plan-form')) renderDashboard(); }, wait + 500);
+  return `${tf('Loading can start on {day} at {time}.', { day: fmtDMY(trip.loadingDate || trip.date), time: trip.loadingTime || '00:00' })} ${t(isTripLead() ? 'To start earlier, change the loading date and time.' : 'To start earlier, ask the owner or a manager to change the loading time.')}`;
+}
 function renderTripCard(trip){
   const mine = state.shipments.filter(s => s.tripId === trip.id);
   const pending = mine.filter(s => s.status === 'pending' && !s.asked).length, asked = mine.filter(s => s.asked).length;
@@ -6252,7 +6265,7 @@ function renderTripCard(trip){
   const stage = !trip.departed ? (trip.loadingAt ? 0 : -1) : (!trip.arrivedIsland ? 1 : 2); // -1: loading has not started
   const steps = ['Loading','At sea','Delivering','Finished'];
   const when = [fmtDMY(trip.date)];
-  if(trip.loadingTime) when.push(`${t('Loading')} ${trip.loadingTime}`);
+  if(trip.loadingTime) when.push(`${t('Loading')} ${loadingWords(trip)}`);
   if(trip.departureTime) when.push(`${t('Departure')} ${trip.departureTime}`);
   const lead = isTripLead(), sails = lead || (mayDo('sail') && mayDo('cargo')); // who moves the trip on
   const leftHere = trip.arrivedIsland ? mine.filter(s => isOnBoard(s) && s.island === trip.arrivedIsland).length : 0;
@@ -6261,8 +6274,10 @@ function renderTripCard(trip){
   // While it is loading, cargo is added above everything else. An empty boat's first step is that.
   const empty = !pending && !aboard, addBtn = mayDo('cargo') ? `<button class="btn ${empty && trip.active ? 'btn-primary' : 'btn-ghost'} btn-lg" data-add-cargo="${escapeHtml(trip.id)}">${uiIcon('cargo')}${t('Add cargo')}</button>` : '';
   if(stage === -1){
-    say = t(sails ? 'Loading has not started. Tap Start loading to take cargo for this trip.' : 'Loading has not started. No cargo is taken for this trip yet.');
-    if(sails) main.push(`<button class="btn btn-primary btn-lg" data-trip-load="${escapeHtml(trip.id)}">${uiIcon('cargo')}${t('Start loading')}</button>`);
+    const early = loadingEarly(trip);
+    say = early || t(sails ? 'Loading has not started. Tap Start loading to take cargo for this trip.' : 'Loading has not started. No cargo is taken for this trip yet.');
+    if(early){ if(lead && window.changeTripTime) main.push(`<button class="btn btn-ghost btn-lg" data-trip-time="${escapeHtml(trip.id)}">${t('Change the loading time')}</button>`); }
+    else if(sails) main.push(`<button class="btn btn-primary btn-lg" data-trip-load="${escapeHtml(trip.id)}">${uiIcon('cargo')}${t('Start loading')}</button>`);
     if(stopped) main.push(`<button class="btn btn-ghost btn-lg" data-trip-fault>${t('See the fault')}</button>`);
   } else if(!trip.active && lead){
     if(stage === 0 && addBtn) main.push(addBtn);
@@ -6315,6 +6330,7 @@ function wireTripCard(root){
     renderDashboard();
     withFreshTrips(l => { l.forEach(x => { x.active = (x.id === id); }); }).then(() => renderDashboard());
   });
+  on('[data-trip-time]', b => changeTripTime(b.dataset.tripTime));
   on('[data-trip-load]', b => startLoading(b.dataset.tripLoad, b));
   on('[data-trip-depart]', async b => { b.disabled = true; await departTrip(b.dataset.tripDepart); b.disabled = false; });
   on('[data-trip-fault]', () => { if(isTripLead()) openFleetBoat(CURRENT_BOAT_ID, 'faults').then(() => { location.hash = 'fleet'; }); else location.hash = 'fleet'; });
@@ -6332,6 +6348,8 @@ function wireTripCard(root){
 async function startLoading(tripId, button){
   const trip = (state.trips||[]).find(x => x.id === tripId);
   if(!trip) return;
+  const early = loadingEarly(trip);
+  if(early){ alert(early); renderDashboard(); return; }
   const other = state.trips.find(x => x.active && x.id !== tripId && x.loadingAt && !x.finished && !x.departed), when = [trip.date && fmtDMY(trip.date), trip.departureTime].filter(Boolean).join(', ');
   const more = `${trip.origin} \u2192 ${(trip.destinations||[]).join(', ')}\n${when}\n\n${t('Cargo can then be added to this trip, by you and by customers.')}${other && isTripLead() ? `\n\n${tf('Customers then send to this trip and not to the one on {date}.', { date: fmtDMY(other.date) })}` : ''}`;
   if(!(await askChoice(t('Start loading now?'), more, [{ label:t('Yes, start loading'), value:true, main:true }]))) return;
@@ -6999,7 +7017,7 @@ function renderCustomerStart(){
   panel.querySelectorAll('[data-c]').forEach(b => b.addEventListener('click', () => { location.hash = customerHash(b.dataset.c); }));
 }
 // On the customer's page, before loading starts.
-const loadingWait = trip => trip.loadingTime ? escapeHtml(tf('Loading starts at {time}. You can send cargo once the boat has started loading.', { time: trip.loadingTime })) : t('You can send cargo once the boat has started loading.');
+const loadingWait = trip => trip.loadingTime ? escapeHtml(tf('Loading starts at {time}. You can send cargo once the boat has started loading.', { time: loadingWords(trip) })) : t('You can send cargo once the boat has started loading.');
 function renderCheckin(){
   const panel = document.getElementById('panel');
   const trip = activeTrip(state.trips);

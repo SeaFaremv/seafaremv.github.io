@@ -62,7 +62,7 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
     try{ await fill(boatId); }catch(e){ filled.delete(key); console.error('planned trips not filled', e); }
   }
 
-  const showTrip = (t, more) => ({ id: t.id, day: t.date || '', loading: t.loadingTime || '', leaves: t.departureTime || '', stops: [t.origin, ...(t.destinations || [])], location: t.location || '', active: !!t.active, taking: rules.takesCargo(t), sea: !!t.departed, plan: t.plan || null, ...more });
+  const showTrip = (t, more) => ({ id: t.id, day: t.date || '', loading: t.loadingTime || '', loadingDay: t.loadingDate || '', leaves: t.departureTime || '', stops: [t.origin, ...(t.destinations || [])], location: t.location || '', active: !!t.active, taking: rules.takesCargo(t), sea: !!t.departed, plan: t.plan || null, ...more });
   // The people of each of these cargo trips: [{ boatId, id, day, leaves }].
   async function crewsOf(organizationId, trips){
     if(!trips.length) return [];
@@ -152,7 +152,7 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
       const { data, error } = rules.cleanMove(req.body, today());
       if(error) return no(res, 400, error);
       const ok = await editOne(t, res, (trips, now) => trips.some(x => x && x !== now && !x.finished && x.date === data.day && x.departureTime === data.leaves) ? { error: BUSY }
-        : trips.map(x => x === now ? { ...x, date: data.day, departureTime: data.leaves, loadingTime: data.loading } : x));
+        : trips.map(x => x === now ? { ...x, date: data.day, departureTime: data.leaves, loadingTime: data.loading, loadingDate: data.loadingDay } : x));
       if(!ok) return;
       await fill(t.boat_id);
       if(t.day !== data.day || t.leaves !== data.leaves) notices.changed(t, [], req.session, t.day === data.day ? data.leaves : `${data.leaves} on ${notices.dayWord(data.day)}`);
@@ -179,7 +179,7 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
       const plans = await plansOf(t.boat_id);
       let on = null;
       const done = await editTrips(t.boat_id, trips => {
-        const now = trips.find(x => x && x.id === t.id), to = data || (now && { day: now.date || '', leaves: now.departureTime || '', loading: now.loadingTime || '' });
+        const now = trips.find(x => x && x.id === t.id), to = data || (now && { day: now.date || '', leaves: now.departureTime || '', loading: now.loadingTime || '', loadingDay: now.loadingDate || '' });
         on = null;
         if(!now) return { error: GONE };
         if(!now.finished && (now.date || '') === to.day && (now.departureTime || '') === to.leaves) return trips; // sent again after the answer was lost
@@ -189,7 +189,7 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
         const { finished, cancelled, finishedAt, picked, loadingAt, plan, ...rest } = now;
         on = to;
         // Its weekly plan may be gone by now: then it stands on its own.
-        return rules.nextUp(trips.map(x => x === now ? { ...rest, ...(plans.some(p => p.id === plan) ? { plan } : { waits: true }), active: false, date: to.day, departureTime: to.leaves, loadingTime: to.loading } : x));
+        return rules.nextUp(trips.map(x => x === now ? { ...rest, ...(plans.some(p => p.id === plan) ? { plan } : { waits: true }), active: false, date: to.day, departureTime: to.leaves, loadingTime: to.loading, loadingDate: to.loadingDay } : x));
       });
       if(done.error) return no(res, 409, done.error);
       if(on){ await fill(t.boat_id); notices.again({ ...t, day: on.day, leaves: on.leaves }, req.session); }
@@ -215,7 +215,7 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
     // Loading starts: this trip takes cargo now, also when it isn't the next one.
     app.post(`${base}/trips/:tripId/use`, requireBoat(...LEADS), answer(async (req, res) => {
       const t = await tripOf(req, res);
-      if(t && await editOne(t, res, (trips, now) => trips.map(x => x === now ? { ...x, active: true, picked: true, loadingAt: x.loadingAt || new Date().toISOString() } : x && x.active ? { ...x, active: false } : x))){
+      if(t && await editOne(t, res, (trips, now) => !now.loadingAt && rules.tooEarly(now) ? { error: rules.tooEarly(now) } : trips.map(x => x === now ? { ...x, active: true, picked: true, loadingAt: x.loadingAt || new Date().toISOString() } : x && x.active ? { ...x, active: false } : x))){
         const [now] = (await sql`SELECT x FROM app_data, jsonb_array_elements(value) AS x WHERE boat_id = ${t.boat_id} AND key = 'trips' AND x->>'id' = ${t.id}`).map(r => r.x);
         if(now) notices.cargo(t.organization_id, t.boat_id, [{ trip: now, what: 'loading' }], req.session);
         res.json({ ok:true });

@@ -95,7 +95,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.ok(boat.staff && boat.manager);
     return boat;
   };
-  const trip = (over = {}) => ({ id: 't1', active: true, loadingAt: '2026-12-01T00:00:00Z', origin: 'Male', destinations: ['Hulhumale'], date: '2026-12-26', googleSheetId: null, ...over });
+  const trip = (over = {}) => ({ id: 't1', active: true, loadingAt: '2026-12-01T00:00:00Z', origin: 'Male', destinations: ['Hulhumale'], date: '2026-12-26', loadingDate: '2026-12-01', googleSheetId: null, ...over });
   const cargo = (over = {}) => ({ name: 'Sender', mobile: '7777777', island: 'Hulhumale', receiverName: 'Receiver', receiverMobile: '9999999', ...over });
 
   await t.test('old accounts and boats read as cargo, starting again is safe', async () => {
@@ -1711,6 +1711,16 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(open + '/shipments', cargo({ island: 'Male' }))).status, 409);
       for(const token of [C.token, C.manager, C.staff]) assert.match((await put(C.data + 'shipments', [...(now.value || []), mine], token, now.version)).error, /Loading has not started/);
       assert.equal((await send('POST', `/trips/${first.id}/use`, {}, C.staff)).status, 403);
+      // Not before the loading time, from nobody and in no way, until the owner or a manager changes it.
+      const time = (body, token) => send('PUT', `/trips/${first.id}/time`, { day: first.day, leaves: first.leaves, loading: '00:01', ...body }, token);
+      assert.equal((await time({})).status, 200);
+      const early = await send('POST', `/trips/${first.id}/use`, {}, C.manager), saved = await get(C.data + 'trips', C.token);
+      assert.equal(early.status, 409); assert.match(early.error, /^Loading can start on .* at 00:01/);
+      for(const token of [C.token, C.manager]) assert.match((await put(C.data + 'trips', saved.value.map(x => x.id === first.id ? { ...x, loadingAt: 'now' } : x), token, saved.version)).error, /^Loading can start on/);
+      for(const bad of [{ loadingDay: day(30) }, { loadingDay: 'x' }, { loadingDay: today, loading: '' }]) assert.equal((await time(bad)).status, 400);
+      assert.equal((await time({ loadingDay: today }, C.staff)).status, 403);
+      assert.equal((await time({ loadingDay: today, loading: '00:00' }, C.manager)).status, 200);
+      assert.deepEqual([(await see()).trips[0].loadingDay, (await get(open)).trip.loadingDate], [today, today]);
       assert.equal((await send('POST', `/trips/${first.id}/use`, {}, C.manager)).status, 200);
       assert.deepEqual([(await see()).trips[0].taking, (await get(open)).trip.taking], [true, true]);
       await new Promise(r => setTimeout(r, 300)); assert.ok((await get('/api/notices', C.token)).list.some(x => /started loading/.test(x.title)));
@@ -1754,9 +1764,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const before = (await get(C.data + 'shipments', C.token)).value, early = await get(C.data + 'shipments', zed);
       assert.match((await put(C.data + 'shipments', [cargo({ id: 'CF-ZED', tripId: on.id })], zed, early.version)).error, /Loading has not started/);
       // They may mark it once allowed to. The trip being loaded stays the one customers send to.
-      const list = await get(C.data + 'trips', zed), start = () => put(C.data + 'trips', list.value.map(x => ({ ...x, loadingAt: 'now' })), zed, list.version);
+      let list = await get(C.data + 'trips', zed);
+      const start = () => put(C.data + 'trips', list.value.map(x => ({ ...x, loadingAt: 'now' })), zed, list.version);
       assert.equal((await start()).status, 403);
       assert.equal((await call('PUT', `/api/staff/${id}/people/${zedId}/allow`, { token: C.token, body: { sail: true } })).status, 200);
+      assert.match((await start()).error, /^Loading can start on/);
+      assert.equal((await send('PUT', `/trips/${on.id}/time`, { day: on.day, leaves: on.leaves, loading: '00:00', loadingDay: today })).status, 200);
+      list = await get(C.data + 'trips', zed);
       assert.equal((await start()).status, 200);
       const state = (await see()).trips; assert.deepEqual([state.find(x => x.id === on.id).taking, state.filter(x => x.active).map(x => x.id)], [true, [state[0].id]]);
       const now = await get(C.data + 'shipments', zed);
@@ -1821,7 +1835,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await get('/api/public/boats/' + C.boatId)).sends, true);
 
     // Loading: neither with the button nor in the saved list; one already loading goes on.
-    const list = `/api/data/${C.boatId}/trips`, trip = { id: 'sw-1', origin: 'Male', destinations: ['Gan'], date: '2099-01-01', departureTime: '10:00', active: true, finished: false, departed: false };
+    const list = `/api/data/${C.boatId}/trips`, trip = { id: 'sw-1', origin: 'Male', destinations: ['Gan'], date: '2099-01-01', loadingDate: '2026-01-01', loadingTime: '08:00', departureTime: '10:00', active: true, finished: false, departed: false };
     const save = value => call('PUT', list, { token: C.token, body: { value } });
     await flip({ startLoading: false });
     assert.equal((await save([trip])).status, 200);

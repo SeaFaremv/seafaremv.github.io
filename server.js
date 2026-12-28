@@ -60,7 +60,7 @@ const { createNeeds, NOT_ALLOWED, answer, no } = require('./api-tools');
 const authenticators = require('./authenticator-api')({ sql, auth, customers, encryptField, decryptField });
 const needs = createNeeds(allowOf);
 const { departing, tripNews } = require('./fleet-rules');
-const { nextUp, crewTrips, takesCargo } = require('./cargo-rules');
+const { nextUp, tooEarly, crewTrips, takesCargo } = require('./cargo-rules');
 // The boat's own people, and staff of another boat while they are on one of its trips.
 const cargoPeople = auth.requireBoatOrGuest(tripCrew.standsIn, 'owner', 'manager', 'staff');
 const app = express();
@@ -266,6 +266,8 @@ app.put('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
       }
       const loading = new Set((Array.isArray(current) ? current : []).filter(t => t && t.loadingAt).map(t => t.id));
       if (storedValue.some(t => t && t.loadingAt && !loading.has(t.id)) && !(await switches.all()).startLoading) return switches.refuse(res, 'startLoading');
+      const early = storedValue.map(t => t && t.loadingAt && !loading.has(t.id) && !t.departed && !t.finished ? tooEarly(t) : '').find(Boolean);
+      if (early) return res.status(400).json({ error: early });
       storedValue = nextUp(storedValue);
       news = tripNews(current, storedValue);
       // A boat with a "should not sail" fault or in repair can't leave,

@@ -19,15 +19,7 @@ const plan = createArea({
       const [id, job, personId] = arg.split('|'), x = planned(id);
       openDeck({ tripId: id, boatId: CURRENT_BOAT_ID, day: x.day, job, personId: personId || '', path: cargoPath(`/trips/${id}/crew`), from: plan });
     },
-    time: id => {
-      const x = planned(id);
-      plan.openForm({
-        title: 'Change the day and time', sub: `${sfWay(x.stops)}. ${t('Only this trip changes.')}`,
-        fields: [{ id: 'day', label: 'Day', type: 'date', value: x.day }, { id: 'loading', label: 'Loading time (optional)', type: 'time', value: x.loading }, { id: 'leaves', label: 'Leaves at', type: 'time', value: x.leaves }],
-        check: v => !v.day ? 'Choose the day.' : !v.leaves ? 'Enter the time it leaves.' : v.loading && v.loading > v.leaves ? 'Departure time cannot be before loading time.' : '',
-        submit: v => { plan.day = v.day; return sfSend('PUT', cargoPath(`/trips/${id}/time`), v); }, done: () => { showToast(t('Saved')); plan.closeForm(); tripsChanged(); },
-      });
-    },
+    time: id => timeForm(id),
     cancel: async (id, b) => {
       const x = planned(id);
       if(!(await plan.ask('Cancel this trip?', `${sfWay(x.stops)}\n${tripWhen(x)}\n\n${x.plan ? `${t('The other weekly trips stay.')} ` : ''}${t('You can reschedule it later.')}`, 'Yes, cancel the trip', 'No, keep the trip'))) return;
@@ -38,7 +30,8 @@ const plan = createArea({
       if(!pick) return;
       const path = cargoPath(`/trips/${id}/reschedule`), open = async () => { plan.closeForm(); await tripsChanged(); plan.draw(); };
       if(pick === 'same'){ if(await plan.send('POST', path, {}, { button: b, say: 'Trip rescheduled' })) await open(); return; }
-      plan.openForm({ ...againForm(x, passed(x), [{ id: 'loading', label: 'Loading time (optional)', type: 'time', value: x.loading }]), submit: v => { plan.day = v.day || plan.day; return sfSend('POST', path, v); }, done: () => { showToast(t('Trip rescheduled')); open(); } });
+      const form = againForm(x, passed(x));
+      plan.openForm({ ...form, fields: [...form.fields, ...loadingFields(passed(x) ? { ...x, day: todayHere(), loadingDay: '' } : x)], check: v => form.check({ ...v, loading: '' }) || loadingWrong(v), wire: loadingFollows, submit: v => { plan.day = v.day || plan.day; return sfSend('POST', path, v); }, done: () => { showToast(t('Trip rescheduled')); open(); } });
     },
     use: async (id, b) => {
       if(!(await plan.ask(planned(id).taking ? 'Let customers send to this trip?' : 'Start loading now?', `${sfWay(planned(id).stops)}\n${tripWhen(planned(id))}\n\n${t('Customers then send their cargo to this trip.')}`, planned(id).taking ? 'Yes' : 'Yes, start loading'))) return;
@@ -51,6 +44,28 @@ const plan = createArea({
 Object.assign(plan, { shown: false, fromFleet: false, home: '', time: 0, at: '', day: '' });
 const planData = () => plan.get(cargoPath());
 const planned = id => [...planData().trips, ...(planData().cancelled || [])].find(x => x.id === id);
+// When loading may start: on the day of the trip, or on an earlier one.
+const loadingFields = x => [{ id: 'loadingDay', label: 'Loading date', type: 'date', value: x.loadingDay || x.day }, { id: 'loading', label: 'Loading time', type: 'time', value: x.loading, hint: 'Nobody can start loading before this.' }];
+const loadingWrong = v => !v.loadingDay ? 'Choose the loading date.' : v.loadingDay > v.day ? 'Loading cannot start after the day it leaves.' : v.loadingDay < v.day && !v.loading ? 'Enter the loading time.'
+  : v.loadingDay === v.day && v.loading && v.leaves && v.loading > v.leaves ? 'Departure time cannot be before loading time.' : '';
+// The loading date goes along when the day of the trip changes.
+function loadingFollows(root, _read, _fail, id = 'day'){
+  const day = document.getElementById('sf-' + id), from = document.getElementById('sf-loadingDay');
+  let was = day.value;
+  day.addEventListener('change', () => { if(day.value){ if(from.value === was) from.value = day.value; was = day.value; } });
+}
+const asTrip = x => ({ date: x.day, loadingDate: x.loadingDay, loadingTime: x.loading });
+function timeForm(id){
+  const x = planned(id);
+  plan.openForm({
+    title: 'Change the day and time', sub: `${sfWay(x.stops)}. ${t('Only this trip changes.')}`,
+    fields: [{ id: 'day', label: 'Day', type: 'date', value: x.day }, { id: 'leaves', label: 'Leaves at', type: 'time', value: x.leaves }, ...loadingFields(x)],
+    check: v => !v.day ? 'Choose the day.' : !v.leaves ? 'Enter the time it leaves.' : loadingWrong(v), wire: loadingFollows,
+    submit: v => { plan.day = v.day; return sfSend('PUT', cargoPath(`/trips/${id}/time`), v); }, done: () => { showToast(t('Saved')); plan.closeForm(); tripsChanged(); },
+  });
+}
+// From the Trip page: the form for the day and time of this trip.
+function changeTripTime(id){ openPlan('trip', id); if(planData() && planned(id)) timeForm(id); }
 const tripWhen = x => [x.day && dayName(x.day), x.leaves].filter(Boolean).join(', ');
 
 /* ---------------- Opening and leaving ---------------- */
@@ -116,7 +131,7 @@ const planDay = data => plan.day || (data.trips.find(x => x.sea || x.day === dat
 function comingTrips(data){
   const lead = isTripLead(), day = planDay(data), all = [...data.trips, ...(data.cancelled || []), ...(data.past || [])];
   const pill = x => x.cancelled ? fleetPill('bad', t('Cancelled')) : x.done ? fleetPill('loaded', t('Finished')) : x.sea ? fleetPill('in_transit', t('At sea')) : x.taking ? fleetPill('delivered', t('Taking cargo')) : '';
-  const card = x => `<button type="button" class="fl-card fl-tap trip-shade" ${lead && !x.done ? arDo('trip', x.id) : 'disabled'}><div class="fl-top"><b class="trip-time">${esc(x.leaves || '--:--')}</b><div><b>${esc(sfWay(x.stops))}</b><small class="trip-boat">${uiIcon('cargo')}${esc(_boatNameCache[CURRENT_BOAT_ID] || '')}</small><small>${esc([x.cargo ? tf('{n} cargo', { n: x.cargo }) : x.done || x.cancelled ? '' : t('No cargo yet'), x.loading ? `${t('Loading')} ${x.loading}` : '', x.otherCrew && !lead ? t('other crew') : ''].filter(Boolean).join(', '))}</small>${lead && x.people && !x.cancelled ? `<small>${esc(sailsWords(x.people))}</small>` : ''}</div>${pill(x)}</div></button>`;
+  const card = x => `<button type="button" class="fl-card fl-tap trip-shade" ${lead && !x.done ? arDo('trip', x.id) : 'disabled'}><div class="fl-top"><b class="trip-time">${esc(x.leaves || '--:--')}</b><div><b>${esc(sfWay(x.stops))}</b><small class="trip-boat">${uiIcon('cargo')}${esc(_boatNameCache[CURRENT_BOAT_ID] || '')}</small><small>${esc([x.cargo ? tf('{n} cargo', { n: x.cargo }) : x.done || x.cancelled ? '' : t('No cargo yet'), x.loading ? `${t('Loading')} ${loadingWords(asTrip(x))}` : '', x.otherCrew && !lead ? t('other crew') : ''].filter(Boolean).join(', '))}</small>${lead && x.people && !x.cancelled ? `<small>${esc(sailsWords(x.people))}</small>` : ''}</div>${pill(x)}</div></button>`;
   const here = all.filter(x => x.day === day).sort((x, y) => x.leaves < y.leaves ? -1 : 1), undated = data.trips.filter(x => !x.day);
   const next = here.length ? null : data.trips.find(x => x.day > day) || data.trips.filter(x => x.day).pop();
   return `${sfBack(arDo('leave'), t('Trip'))}<h2>${t(lead ? 'Coming trips' : 'Your coming trips')}</h2>
@@ -139,17 +154,17 @@ function plannedTrip(data, id){
   if(x.cancelled) return `${back}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc([tripWhen(x), x.location].filter(Boolean).join(', '))}</small></div>${fleetPill('bad', t('Cancelled'))}</div>
     ${againBtn({ status: 'cancelled' }, id)}`;
-  const waits = !x.sea && isTripLead();
+  const waits = !x.sea && isTripLead(), early = waits && !x.taking ? loadingEarly(asTrip(x)) : '';
   return `${back}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc([tripWhen(x), x.location].filter(Boolean).join(', '))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : x.taking ? fleetPill('delivered', t('Taking cargo')) : ''}</div>
     ${x.people ? sfGroup(t('Who sails')) + crewLines(x.people, id) : ''}
     ${sfGroup(t('Departure'))}${sfList([
       sfLine(t('Day and time'), waits ? t('Tap to change it for this trip') : '', `<b>${esc(tripWhen(x) || t('Not set'))}</b>`, waits ? arDo('time', id) : ''),
-      x.loading ? sfLine(t('Loading'), '', `<b>${esc(x.loading)}</b>`) : '',
+      sfLine(t('Loading'), waits && !x.taking ? t('Nobody can start before this') : '', `<b>${esc(x.day ? `${dayName(x.loadingDay || x.day)}, ${x.loading || '00:00'}` : x.loading || t('Not set'))}</b>`, waits && !x.taking ? arDo('time', id) : ''),
       waits ? sfLine(t('Cancel this trip'), x.cargo ? t('Not possible while it has cargo') : '', '', x.cargo ? '' : arDo('cancel', id)) : '',
     ].filter(Boolean))}
     ${sfSums([[t('Cargo'), x.cargo || t('None')]])}
-    ${x.active && (x.taking || x.sea) ? sfBtn(t('Open the trip'), `${arDo('leave')} style="width:100%;"`, 'btn-primary') : waits ? sfBtn(t(x.taking ? 'Let customers send to this trip' : 'Start loading'), `${arDo('use', id)} style="width:100%;"`, x.active || x.taking ? 'btn-primary' : '') : ''}`;
+    ${x.active && (x.taking || x.sea) ? sfBtn(t('Open the trip'), `${arDo('leave')} style="width:100%;"`, 'btn-primary') : early ? `<p class="sub">${esc(early)}</p>` : waits ? sfBtn(t(x.taking ? 'Let customers send to this trip' : 'Start loading'), `${arDo('use', id)} style="width:100%;"`, x.active || x.taking ? 'btn-primary' : '') : ''}`;
 }
 
 /* ---------------- Planning: one trip, or every week ---------------- */
@@ -173,6 +188,7 @@ function planForm(panel, top){
       <div class="dest-chips" id="trip-dest-chips"></div>
       <div data-when="week">${field({ id: 'days', label: 'Days', type: 'days', value: old ? old.days : [] })}</div>
       <div data-when="one">${field({ id: 'date', label: 'Trip date', type: 'date', value: today })}</div>
+      <div data-when="one">${field({ id: 'loadingDay', label: 'Loading date', type: 'date', value: today, hint: 'Nobody can start loading before this date and time.' })}</div>
       <div class="sf-two"><div>${field({ id: 'loading', label: 'Loading time', type: 'time', value: old ? old.loading : '' })}</div><div>${field({ id: 'leaves', label: 'Leaves at', type: 'time', value: old ? old.leaves : '' })}</div></div>
       ${field({ id: 'location', label: 'Loading place or jetty (optional)', type: 'text', max: 120, value: old ? old.location : '' })}
       <div data-when="week" class="sf-two"><div>${field({ id: 'first', label: 'First day', type: 'date', value: old ? old.from : today })}</div><div>${field({ id: 'last', label: 'Last day (optional)', type: 'date', value: old && old.to })}</div></div>
@@ -188,7 +204,7 @@ function planForm(panel, top){
   const kind = () => {
     panel.querySelectorAll('[data-when]').forEach(x => { x.hidden = (x.dataset.when === 'week') !== weekly; });
     panel.querySelectorAll('[data-kind]').forEach(b => { const on = (b.dataset.kind === 'week') === weekly; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
-    el('plan-say').textContent = t(weekly ? 'The trips are made by themselves for the next 30 days.' : 'Customers can send cargo as soon as it is the next trip.');
+    el('plan-say').textContent = t(weekly ? 'The trips are made by themselves for the next 30 days.' : 'Customers can send cargo once loading has started.');
     el('create-trip-btn').textContent = t(weekly ? 'Save' : 'Create trip');
     fail('');
   };
@@ -215,6 +231,7 @@ function planForm(panel, top){
     for(const [box, value] of [['location', last.location || jetties[last.origin]], ['loading', last.loadingTime], ['leaves', last.departureTime]]) el('sf-' + box).value = value || '';
     chips(); fail('');
   });
+  loadingFollows(panel, null, null, 'date');
   el('plan-remove')?.addEventListener('click', async e => {
     if(!(await plan.ask('Remove this weekly trip?', t('Its coming trips are taken off the list. Trips that already have cargo stay.'), 'Remove'))) return;
     if(await plan.send('DELETE', cargoPath(`/plans/${old.id}`), {}, { button: e.target, say: 'Removed' })){ await tripsChanged(); openPlan('weeks'); }
@@ -223,7 +240,7 @@ function planForm(panel, top){
     e.preventDefault();
     const loading = val('loading'), leaves = val('leaves'), days = [...panel.querySelectorAll('.sf-days [aria-pressed="true"]')].map(b => +b.dataset.day), btn = el('create-trip-btn');
     const wrong = !way.from || !islands.length ? 'Choose where the trip starts and where it goes.' : islands.some(x => sameStop(x, way.from)) ? 'The same island is there twice.'
-      : weekly && !days.length ? 'Choose at least one day.' : !weekly && !val('date') ? 'Choose the day.' : weekly && !leaves ? 'Enter the time it leaves.' : loading && leaves && leaves < loading ? 'Departure time cannot be before loading time.' : '';
+      : weekly && !days.length ? 'Choose at least one day.' : !weekly && !val('date') ? 'Choose the day.' : weekly && !leaves ? 'Enter the time it leaves.' : !weekly ? loadingWrong({ day: val('date'), loadingDay: val('loadingDay'), loading, leaves }) : loading && leaves && leaves < loading ? 'Departure time cannot be before loading time.' : '';
     fail(wrong);
     if(wrong || btn.disabled) return;
     btn.disabled = true;
@@ -234,7 +251,7 @@ function planForm(panel, top){
         await tripsChanged();
         showToast(t('Saved')); openPlan('weeks');
       } else {
-        const date = val('date'), now = await addOneTrip({ origin: way.from, destinations: islands, date, loadingTime: loading, departureTime: leaves, location: val('location') });
+        const date = val('date'), now = await addOneTrip({ origin: way.from, destinations: islands, date, loadingDate: val('loadingDay') < date ? val('loadingDay') : '', loadingTime: loading, departureTime: leaves, location: val('location') });
         btn.remove();
         await tripsChanged();
         if(now) leavePlan(); else { showToast(t('Saved')); plan.day = date; openPlan(''); }

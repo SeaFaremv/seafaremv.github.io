@@ -5,7 +5,7 @@
 // from the weekly plan of that id; `cancelled` keeps it from being made again.
 const crypto = require('crypto');
 const { text, day: dateOf } = require('./fleet-rules');
-const { cleanSchedule, sameStop, clock } = require('./booking-rules');
+const { cleanSchedule, sameStop, clock, leavesAt } = require('./booking-rules');
 
 const DAYS_AHEAD = 30, MOST_ISLANDS = 15;
 const dayPlus = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
@@ -28,8 +28,13 @@ function cleanMove(raw, today){
   if(!date || Number.isNaN(date) || date < today) return { error: 'Choose today or a later day.' };
   if(!clock(v.leaves)) return { error: 'Enter the time it leaves.' };
   if(v.loading && !clock(v.loading)) return { error: 'Check the loading time.' };
-  if(v.loading && v.loading > v.leaves) return { error: 'Departure time cannot be before loading time.' };
-  return { data: { day: date, leaves: v.leaves, loading: v.loading || '' } };
+  // Loading may start on an earlier day; on the day of the trip it isn't kept.
+  const from = v.loadingDay ? dateOf(v.loadingDay) : date;
+  if(!from || Number.isNaN(from)) return { error: 'Choose the loading date.' };
+  if(from > date) return { error: 'Loading cannot start after the day it leaves.' };
+  if(from < date && !v.loading) return { error: 'Enter the loading time.' };
+  if(from === date && v.loading && v.loading > v.leaves) return { error: 'Departure time cannot be before loading time.' };
+  return { data: { day: date, leaves: v.leaves, loading: v.loading || '', loadingDay: from < date ? from : '' } };
 }
 
 const list = v => (Array.isArray(v) ? v : []).filter(t => t && typeof t === 'object');
@@ -39,6 +44,13 @@ const tripId = (planId, day) => `plan-${crypto.createHash('md5').update(planId +
 // A trip takes cargo from when somebody marked that loading started
 // (`loadingAt`) until it leaves.
 const takesCargo = t => !!t && !!t.loadingAt && !t.departed && !t.finished;
+// No trip starts loading before its loading time; without one, before its day.
+// Answers why not, or ''. Only the owner and managers change that time.
+function tooEarly(t, now = Date.now()){
+  const day = t.loadingDate || t.date, at = clock(t.loadingTime) || '00:00';
+  if(!day || !(now < leavesAt({ day, leaves: at }))) return '';
+  return `Loading can start on ${String(day).split('-').reverse().join('/')} at ${at}. To start earlier, the owner or a manager changes the loading date and time.`;
+}
 // Customers send cargo to the one active trip. When that one is over, the next
 // planned trip takes its place.
 function nextUp(trips){
@@ -95,4 +107,4 @@ function crewTrips(stored, sent, sees){
   return now ? out.map(t => t !== now && t.active ? { ...t, active: false } : t) : out;
 }
 
-module.exports = { DAYS_AHEAD, cleanPlan, cleanMove, nextUp, planTrips, crewTrips, soonest, takesCargo };
+module.exports = { DAYS_AHEAD, cleanPlan, cleanMove, nextUp, planTrips, crewTrips, soonest, takesCargo, tooEarly };
