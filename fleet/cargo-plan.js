@@ -20,6 +20,7 @@ const plan = createArea({
       openDeck({ tripId: id, boatId: CURRENT_BOAT_ID, day: x.day, job, personId: personId || '', path: cargoPath(`/trips/${id}/crew`), from: plan });
     },
     time: id => timeForm(id),
+    loading: id => loadingForm(id),
     cancel: async (id, b) => {
       const x = planned(id);
       if(!(await plan.ask('Cancel this trip?', `${sfWay(x.stops)}\n${tripWhen(x)}\n\n${x.plan ? `${t('The other weekly trips stay.')} ` : ''}${t('You can reschedule it later.')}`, 'Yes, cancel the trip', 'No, keep the trip'))) return;
@@ -55,17 +56,28 @@ function loadingFollows(root, _read, _fail, id = 'day'){
   day.addEventListener('change', () => { if(day.value){ if(from.value === was) from.value = day.value; was = day.value; } });
 }
 const asTrip = x => ({ date: x.day, loadingDate: x.loadingDay, loadingTime: x.loading });
-function timeForm(id){
+// One trip: when it leaves, or when loading may start. Each form leaves the
+// other time as it is; loading on the day of the trip goes along to a new day.
+const loadingBlocks = v => v.loadingDay > v.day || (v.loadingDay === v.day && v.loading > v.leaves);
+function openTimeForm(id, title, fields, all, check){
   const x = planned(id);
   plan.openForm({
-    title: 'Change the day and time', sub: `${sfWay(x.stops)}. ${t('Only this trip changes.')}`,
-    fields: [{ id: 'day', label: 'Day', type: 'date', value: x.day }, { id: 'leaves', label: 'Leaves at', type: 'time', value: x.leaves }, ...loadingFields(x)],
-    check: v => !v.day ? 'Choose the day.' : !v.leaves ? 'Enter the time it leaves.' : loadingWrong(v), wire: loadingFollows,
-    submit: v => { plan.day = v.day; return sfSend('PUT', cargoPath(`/trips/${id}/time`), v); }, done: () => { showToast(t('Saved')); plan.closeForm(); tripsChanged(); },
+    title, sub: `${sfWay(x.stops)}. ${t('Only this trip changes.')}`, fields, check: v => check(all(v)),
+    submit: v => { plan.day = all(v).day; return sfSend('PUT', cargoPath(`/trips/${id}/time`), all(v)); }, done: () => { showToast(t('Saved')); plan.closeForm(); tripsChanged(); },
   });
 }
-// From the Trip page: the form for the day and time of this trip.
-function changeTripTime(id){ openPlan('trip', id); if(planData() && planned(id)) timeForm(id); }
+function timeForm(id){
+  const x = planned(id);
+  openTimeForm(id, 'Change the departure', [{ id: 'day', label: 'Day', type: 'date', value: x.day }, { id: 'leaves', label: 'Leaves at', type: 'time', value: x.leaves }],
+    v => ({ ...v, loading: x.loading, loadingDay: x.loadingDay || v.day }),
+    v => !v.day ? 'Choose the day.' : !v.leaves ? 'Enter the time it leaves.' : loadingBlocks(v) ? 'The boat cannot leave before loading starts. Change the loading time first.' : '');
+}
+function loadingForm(id){
+  const x = planned(id);
+  openTimeForm(id, 'Change the loading time', loadingFields(x), v => ({ ...v, day: x.day, leaves: x.leaves }), loadingWrong);
+}
+// From the Trip page: the form for the loading time of this trip.
+function changeTripTime(id){ openPlan('trip', id); if(planData() && planned(id)) loadingForm(id); }
 const tripWhen = x => [x.day && dayName(x.day), x.leaves].filter(Boolean).join(', ');
 
 /* ---------------- Opening and leaving ---------------- */
@@ -159,8 +171,8 @@ function plannedTrip(data, id){
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc([tripWhen(x), x.location].filter(Boolean).join(', '))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : x.taking ? fleetPill('delivered', t('Taking cargo')) : ''}</div>
     ${x.people ? sfGroup(t('Who sails')) + crewLines(x.people, id) : ''}
     ${sfGroup(t('Departure'))}${sfList([
-      sfLine(t('Day and time'), waits ? t('Tap to change it for this trip') : '', `<b>${esc(tripWhen(x) || t('Not set'))}</b>`, waits ? arDo('time', id) : ''),
-      sfLine(t('Loading'), waits && !x.taking ? t('Nobody can start before this') : '', `<b>${esc(x.day ? `${dayName(x.loadingDay || x.day)}, ${x.loading || '00:00'}` : x.loading || t('Not set'))}</b>`, waits && !x.taking ? arDo('time', id) : ''),
+      sfLine(t('Day and time'), waits ? t('When the boat leaves') : '', `<b>${esc(tripWhen(x) || t('Not set'))}</b>`, waits ? arDo('time', id) : ''),
+      sfLine(t('Loading'), waits && !x.taking ? t('Nobody can start before this') : '', `<b>${esc(x.day ? `${dayName(x.loadingDay || x.day)}, ${x.loading || '00:00'}` : x.loading || t('Not set'))}</b>`, waits && !x.taking ? arDo('loading', id) : ''),
       waits ? sfLine(t('Cancel this trip'), x.cargo ? t('Not possible while it has cargo') : '', '', x.cargo ? '' : arDo('cancel', id)) : '',
     ].filter(Boolean))}
     ${sfSums([[t('Cargo'), x.cargo || t('None')]])}
