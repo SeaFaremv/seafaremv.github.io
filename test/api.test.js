@@ -270,6 +270,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const repair = await add(C.manager, 'repair', { what: 'New cable', cost: 3200, stops: true, faultId: fault.id });
       assert.equal((await post(`${base}/entries/${repair.id}/close`, {}, C.manager)).status, 200);
       assert.equal((await see()).boat.stopped, null);
+      // Nor before its departure time, whoever asks.
+      const far = { date: '2099-01-02', departureTime: '10:00' };
+      for(const token of [C.token, C.manager]) assert.match((await leave(token, { ...far, departed: true })).error, /^The boat can leave on 02\/01\/2099 at 10:00\./);
+      assert.match((await leave(C.token, { ...far, departed: true, finished: true })).error, /^The boat can leave/);
       assert.equal((await leave(C.manager, { departed: true })).status, 200);
       // At sea: a new fault doesn't stop this trip, only the next one.
       await add(C.staff, 'fault', { what: 'Pump', stops: true });
@@ -1257,6 +1261,14 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await send('POST', '/trips/trip-now-xx/next', { step: 0 }, S1.staff)).status, 403); // the captain does this, not the crew
       assert.equal((await send('POST', '/trips/trip-now-xx/next', { step: 0 }, bee)).stopped, 'Leak');
       await post(`/api/fleet/${S1.boatId}/entries/fault-speed-1/close`, {}, S1.token);
+      // Not before its departure time, whoever it is. The owner or a manager can change the day and time.
+      const tomorrow = new Date(Date.parse(today) + 864e5).toISOString().slice(0, 10), time = (body, token = S1.manager) => send('PUT', '/trips/trip-now-xx/time', body, token);
+      assert.equal((await time({ day: '2020-01-01', leaves: '10:00' })).status, 400);
+      assert.equal((await time({ day: tomorrow, leaves: '00:01' }, bee)).status, 403);
+      assert.equal((await time({ day: tomorrow, leaves: '00:01' })).status, 200);
+      assert.deepEqual([(await open('trip-now-xx')).trip.day, (await open('trip-now-xx')).trip.leaves], [tomorrow, '00:01']);
+      for(const token of [S1.token, S1.manager, bee]){ const r = await send('POST', '/trips/trip-now-xx/next', { step: 0 }, token); assert.deepEqual([r.status, /^The boat can leave on .* at 00:01\./.test(r.error)], [400, true]); }
+      assert.equal((await time({ day: today, leaves: '00:00' })).status, 200);
       const twice = await Promise.all([1, 2].map(() => send('POST', '/trips/trip-now-xx/next', { step: 0 }, bee)));
       assert.deepEqual(twice.map(r => r.status).sort(), [200, 409]);
       assert.equal((await get('/api/fleet', S1.token)).boats[0].status, 'sea');
@@ -1794,6 +1806,8 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal(await save(x => { x.date = day(1); }), 403);
       assert.equal(await save((x, all) => { all.pop(); }), 403);
       assert.equal(await save(x => { x.finished = true; }), 403);
+      assert.equal(await save(x => { x.departed = true; }), 400); // its day has not come
+      assert.equal((await send('PUT', `/trips/${first.id}/time`, { day: today, leaves: '00:00', loading: '' })).status, 200);
       assert.equal(await save(x => { x.departed = true; }), 200);
       assert.equal(await save(x => { x.arrivedIsland = 'Nowhere'; }), 403);
       assert.equal(await save(x => { x.arrivedIsland = 'Male'; x.arrivedAt = new Date().toISOString(); }), 200);

@@ -542,13 +542,15 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     app.get(`${base}/trips/:tripId/crew`, requireBoat(...LEADS), answer(async (req, res) => { const t = await myTrip(req, req.params.tripId); if(t) await tripCrew.show(t, res); else no(res, 404, GONE); }));
     app.put(`${base}/trips/:tripId/crew`, requireBoat(...LEADS), answer(async (req, res) => { const t = await myTrip(req, req.params.tripId); if(t) await tripCrew.change(t, req, res); else no(res, 404, GONE); }));
     app.put(`${base}/trips/:tripId/time`, requireBoat(...LEADS), answer(async (req, res) => {
-      const t = await myTrip(req, req.params.tripId), leaves = rules.clock(req.body && req.body.leaves);
+      const t = await myTrip(req, req.params.tripId), b = req.body || {}, leaves = rules.clock(b.leaves);
       if(!t) return no(res, 404, GONE);
       if(!leaves) return no(res, 400, 'Enter the time it leaves.');
+      const { data, error } = b.day && b.day !== t.day ? rules.cleanTrip({ day: b.day, leaves }, today()) : { data: { day: t.day } }, day = data && data.day;
+      if(error) return no(res, 400, error);
       if(t.status !== 'open') return no(res, 409, 'This trip has already left.');
-      if((await sql`SELECT id FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${t.day} AND leaves = ${leaves} AND status <> 'cancelled' AND id <> ${t.id}`).length) return no(res, 400, BUSY);
-      const set = await sql`UPDATE speed_trips SET leaves = ${leaves} WHERE id = ${t.id} AND status = 'open' AND leaves = ${t.leaves} RETURNING id`;
-      if(set.length && leaves !== t.leaves) notices.changed(t, await notices.bookedOn(t), req.session, leaves);
+      if((await sql`SELECT id FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${day} AND leaves = ${leaves} AND status <> 'cancelled' AND id <> ${t.id}`).length) return no(res, 400, BUSY);
+      const set = await sql`UPDATE speed_trips SET day = ${day}, leaves = ${leaves} WHERE id = ${t.id} AND status = 'open' AND day = ${t.day} AND leaves = ${t.leaves} RETURNING id`;
+      if(set.length && (day !== t.day || leaves !== t.leaves)) notices.changed(t, await notices.bookedOn(t), req.session, day === t.day ? leaves : `${leaves} on ${notices.dayWord(day)}`);
       res.json({ ok:true });
     }));
     // The boat left a stop or arrived at the next one. `step` is what the phone saw.
@@ -558,9 +560,11 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(!['open', 'sea'].includes(t.status) || t.step !== (req.body && req.body.step)) return no(res, 409, 'Someone else just changed this. Look at it again.');
       const next = rules.nextStep(stepOf(t));
       if(next.leaving){
-        if(t.day > today()) return no(res, 400, 'This trip is on a later day.');
         const stop = await stoppedBy(t.boat_id);
         if(stop) return res.status(423).json({ ok:false, stopped: stop.what, error: 'This boat can\u2019t sail.' });
+        // The times are those of the first stop.
+        const early = t.step === 0 && rules.leavesTooEarly(t.day, t.leaves);
+        if(early) return no(res, 400, early);
         const other = await sql`SELECT id FROM speed_trips WHERE boat_id = ${t.boat_id} AND status = 'sea' AND id <> ${t.id}`;
         if(other.length) return no(res, 409, 'This boat is still on another trip. Finish that one first.');
       }

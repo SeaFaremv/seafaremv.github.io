@@ -2934,7 +2934,7 @@ async function handleGpsUpdate(tripId, pos){
 
   if(!trip.departed){
     const origin = coords[trip.origin];
-    if(!origin) return;
+    if(!origin || leavingEarly(trip.date, trip.departureTime, drawTripPage)) return; // it is marked once its time has come
     const dist = haversineMeters(here.lat, here.lng, origin.lat, origin.lng);
     if(dist > GPS_DEPART_METERS){
       gpsDepartConfirm = gpsDepartConfirm.filter(ts => now - ts < GPS_CONFIRM_GAP_MS * GPS_CONFIRM_READINGS * 2);
@@ -6249,13 +6249,26 @@ function askChoice(title, message, choices, stop, close){
 // The server says the same (tooEarly in cargo-rules.js).
 const loadingWords = trip => [trip.loadingDate && trip.loadingDate !== trip.date ? fmtDMY(trip.loadingDate) : '', trip.loadingTime].filter(Boolean).join(', ');
 const loadingFrom = trip => trip.loadingDate || trip.date ? Date.parse(`${trip.loadingDate || trip.date}T${trip.loadingTime || '00:00'}:00+05:00`) : 0;
+// Draws again when a time has come, unless somebody is busy with a form.
+let drawTimer = 0;
+function drawAgainIn(wait, draw){
+  clearTimeout(drawTimer);
+  if(wait < 864e5) drawTimer = setTimeout(() => { if(!document.querySelector('[data-choice], #sf-form, #plan-form')) draw(); }, wait + 500);
+}
+const drawTripPage = () => { if(state.tab === 'dashboard' && !state.addCustomerOpen) renderDashboard(); };
+// No boat leaves before its departure time (leavesTooEarly in booking-rules.js
+// is the server's). Why not yet, or ''.
+function leavingEarly(day, leaves, draw){
+  const wait = day ? Date.parse(`${day}T${leaves || '00:00'}:00+05:00`) - Date.now() : 0;
+  if(!(wait > 0)) return '';
+  drawAgainIn(wait, draw);
+  return `${tf('The boat can leave on {day} at {time}.', { day: fmtDMY(day), time: leaves || '00:00' })} ${t(isTripLead() ? 'To leave earlier, change the departure date and time.' : 'To leave earlier, ask the owner or a manager to change the departure time.')}`;
+}
 // Why it can't start yet, or ''. The page is drawn again when the time comes.
-let loadingTimer = 0;
 function loadingEarly(trip){
   const wait = loadingFrom(trip) - Date.now();
   if(!(wait > 0)) return '';
-  clearTimeout(loadingTimer);
-  if(wait < 864e5) loadingTimer = setTimeout(() => { if(state.tab === 'dashboard' && !document.querySelector('[data-choice], #sf-form, #plan-form')) renderDashboard(); }, wait + 500);
+  drawAgainIn(wait, drawTripPage);
   return `${tf('Loading can start on {day} at {time}.', { day: fmtDMY(trip.loadingDate || trip.date), time: trip.loadingTime || '00:00' })} ${t(isTripLead() ? 'To start earlier, change the loading date and time.' : 'To start earlier, ask the owner or a manager to change the loading time.')}`;
 }
 function renderTripCard(trip){
@@ -6287,7 +6300,10 @@ function renderTripCard(trip){
     if(addBtn) main.push(addBtn);
     if(stopped) main.push(`<button class="btn btn-primary btn-lg" data-trip-fault>${t('See the fault')}</button>`);
     if(sails && stopped) main.push(`<button class="btn btn-ghost btn-lg" disabled>${uiIcon('trip')}${t('Boat is leaving')}</button>`);
-    else if(sails){
+    else if(sails && leavingEarly(trip.date, trip.departureTime, drawTripPage)){
+      say += ` ${leavingEarly(trip.date, trip.departureTime, drawTripPage)}`;
+      if(lead && window.changeTripTime) main.push(`<button class="btn btn-ghost btn-lg" data-trip-leaves="${escapeHtml(trip.id)}">${t('Change the departure')}</button>`);
+    } else if(sails){
       main.push(`<button class="btn ${pending || (empty && addBtn) ? 'btn-ghost' : 'btn-primary'} btn-lg" data-trip-depart="${escapeHtml(trip.id)}">${uiIcon('trip')}${t('Boat is leaving')}</button>`);
     }
   } else if(stage === 1){
@@ -6331,6 +6347,7 @@ function wireTripCard(root){
     withFreshTrips(l => { l.forEach(x => { x.active = (x.id === id); }); }).then(() => renderDashboard());
   });
   on('[data-trip-time]', b => changeTripTime(b.dataset.tripTime));
+  on('[data-trip-leaves]', b => changeTripTime(b.dataset.tripLeaves, true));
   on('[data-trip-load]', b => startLoading(b.dataset.tripLoad, b));
   on('[data-trip-depart]', async b => { b.disabled = true; await departTrip(b.dataset.tripDepart); b.disabled = false; });
   on('[data-trip-fault]', () => { if(isTripLead()) openFleetBoat(CURRENT_BOAT_ID, 'faults').then(() => { location.hash = 'fleet'; }); else location.hash = 'fleet'; });
@@ -6376,6 +6393,8 @@ async function departTrip(tripId){
   const held = () => { renderDashboard(); alert(`${t('This boat can\u2019t sail')}: ${fleetStop()}`); };
   await window.loadFleetBoat?.();
   if(window.fleetStop?.()){ held(); return; }
+  const early = leavingEarly(trip.date, trip.departureTime, drawTripPage);
+  if(early){ alert(early); renderDashboard(); return; }
   const mine = state.shipments.filter(s => s.tripId === tripId);
   const pending = mine.filter(s => s.status === 'pending' && !s.asked).length;
   const loaded = mine.filter(s => s.status === 'loaded').length;
@@ -6388,7 +6407,7 @@ async function departTrip(tripId){
   catch(e){
     console.error('markTripInTransit failed', e);
     if(e.status === 423 && await window.loadFleetBoat?.() && fleetStop()){ held(); return; }
-    alert(t('Could not mark this trip in transit. Check your connection and try again.'));
+    alert(t(e.status === 400 ? e.message : 'Could not mark this trip in transit. Check your connection and try again.'));
     return;
   }
   downloadTripManifest(trip, mine);

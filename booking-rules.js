@@ -168,6 +168,13 @@ function cleanBooking(raw, run, free, isPublic, most = PUBLIC_MAX){
 const leavesAt = trip => Date.parse(`${trip.day}T${trip.leaves}:00+05:00`);
 /* Where a trip is: step 0 is at the first stop, 1 on the way, 2 at the second */
 const lastStep = trip => 2 * (trip.stops.length - 1);
+// No boat leaves before its departure time; without a time, before its day.
+// Answers why not, or ''. Only the owner and managers change that time.
+function leavesTooEarly(day, leaves, now = Date.now()){
+  const at = clock(leaves) || '00:00';
+  if(!day || !(now < leavesAt({ day, leaves: at }))) return '';
+  return `The boat can leave on ${String(day).split('-').reverse().join('/')} at ${at}. To leave earlier, the owner or a manager changes the departure date and time.`;
+}
 function nextStep(trip){
   const step = trip.step + 1;
   return { step, status: step >= lastStep(trip) ? 'done' : 'sea', leaving: step % 2 === 1 };
@@ -209,6 +216,6 @@ function cleanParcel(raw, run){
 
 module.exports = {
   HOLD_HOURS, BOARD_MINS, boards, boardingOpen, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
-  leavesAt, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
+  leavesAt, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
   TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

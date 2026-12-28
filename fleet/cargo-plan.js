@@ -69,15 +69,15 @@ function openTimeForm(id, title, fields, all, check){
 function timeForm(id){
   const x = planned(id);
   openTimeForm(id, 'Change the departure', [{ id: 'day', label: 'Day', type: 'date', value: x.day }, { id: 'leaves', label: 'Leaves at', type: 'time', value: x.leaves }],
-    v => ({ ...v, loading: x.loading, loadingDay: x.loadingDay || v.day }),
+    v => { const all = { ...v, loading: x.loading, loadingDay: x.loadingDay || v.day }; return x.taking && loadingBlocks(all) ? { ...v, loading: '', loadingDay: '' } : all; }, // loading has started: its time is over
     v => !v.day ? 'Choose the day.' : !v.leaves ? 'Enter the time it leaves.' : loadingBlocks(v) ? 'The boat cannot leave before loading starts. Change the loading time first.' : '');
 }
 function loadingForm(id){
   const x = planned(id);
   openTimeForm(id, 'Change the loading time', loadingFields(x), v => ({ ...v, day: x.day, leaves: x.leaves }), loadingWrong);
 }
-// From the Trip page: the form for the loading time of this trip.
-function changeTripTime(id){ openPlan('trip', id); if(planData() && planned(id)) loadingForm(id); }
+// From the Trip page: the form for the loading time of this trip, or for when it `leaves`.
+function changeTripTime(id, leaves){ openPlan('trip', id); if(planData() && planned(id)) (leaves ? timeForm : loadingForm)(id); }
 const tripWhen = x => [x.day && dayName(x.day), x.leaves].filter(Boolean).join(', ');
 
 /* ---------------- Opening and leaving ---------------- */
