@@ -170,8 +170,8 @@ function plannedTrip(data, id){
   return `${back}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc([tripWhen(x), x.location].filter(Boolean).join(', '))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : x.taking ? fleetPill('delivered', t('Taking cargo')) : ''}</div>
     ${x.people ? sfGroup(t('Who sails')) + crewLines(x.people, id) : ''}
-    ${sfGroup(t('Departure'))}${sfList([
-      sfLine(t('Day and time'), waits ? t('When the boat leaves') : '', `<b>${esc(tripWhen(x) || t('Not set'))}</b>`, waits ? arDo('time', id) : ''),
+    ${sfGroup(t('Times'))}${sfList([
+      sfLine(t('Departure'), waits ? t('Day and time it leaves') : '', `<b>${esc(tripWhen(x) || t('Not set'))}</b>`, waits ? arDo('time', id) : ''),
       sfLine(t('Loading'), waits && !x.taking ? t('Nobody can start before this') : '', `<b>${esc(x.day ? `${dayName(x.loadingDay || x.day)}, ${x.loading || '00:00'}` : x.loading || t('Not set'))}</b>`, waits && !x.taking ? arDo('loading', id) : ''),
       waits ? sfLine(t('Cancel this trip'), x.cargo ? t('Not possible while it has cargo') : '', '', x.cargo ? '' : arDo('cancel', id)) : '',
     ].filter(Boolean))}
