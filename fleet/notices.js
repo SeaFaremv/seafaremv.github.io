@@ -150,14 +150,24 @@ function closeNotices(){
 }
 function openNotices(){
   if(typeof adminArea !== 'undefined' && adminArea.isOpen()){ adminArea.stale(); adminArea.go('notes'); return; }
+  noticesPopup('Notifications', '<div id="notices-list"></div>');
+  drawList();
+  loadNotices().then(seenNotices);
+}
+// Whether this phone gets them: only in the settings, not over the list.
+function openNoticeSettings(){
+  noticesPopup('Notification settings', '<div id="notices-phone"></div>');
+  drawPhone();
+}
+function noticesPopup(title, inside){
   closeNotices();
   const overlay = document.createElement('div');
   overlay.id = 'notices-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:flex-start;justify-content:center;padding:calc(env(safe-area-inset-top) + 56px) 16px 16px;';
   overlay.innerHTML = `
     <div class="panel set-box" role="dialog" aria-modal="true" aria-labelledby="notices-title">
-      <div class="set-head"><h3 id="notices-title">${t('Notifications')}</h3><button type="button" class="set-close" aria-label="${t('Close')}">\u2715</button></div>
-      <div id="notices-phone"></div><div id="notices-list"></div>
+      <div class="set-head"><h3 id="notices-title">${t(title)}</h3><button type="button" class="set-close" aria-label="${t('Close')}">\u2715</button></div>
+      ${inside}
     </div>`;
   lockBodyScroll();
   document.body.appendChild(overlay);
@@ -167,13 +177,11 @@ function openNotices(){
     if(line){ const x = notices.list.find(y => y.id === +line.dataset.notice); closeNotices(); openNotice(x.url); }
     if(e.target.closest('[data-phone]')) phoneState() === 'on' ? turnOffPhone() : turnOnPhone();
   });
-  drawPhone(); drawList();
-  loadNotices().then(seenNotices);
 }
 function drawPhone(){
   const el = document.getElementById('notices-phone');
   if(!el) return;
-  const now = phoneState(), says = { home: `To get notifications on this iPhone: tap${HOME_STEPS.slice(3)}`, blocked: 'Notifications are blocked on this phone. Allow them for seePlan in the settings of the phone or browser.', no: 'This browser can\u2019t show notifications. You still see them here.' }[now];
+  const now = phoneState(), says = { home: `To get notifications on this iPhone: tap${HOME_STEPS.slice(3)}`, blocked: 'Notifications are blocked on this phone. Allow them for seePlan in the settings of the phone or browser.', no: 'This browser can\u2019t show notifications. You still see them behind the bell.' }[now];
   el.innerHTML = says ? `<p class="sub notice-tip">${t(says)}</p>`
     : `<div class="sf-list"><button type="button" role="switch" class="fl-line sf-switch" data-phone aria-checked="${now === 'on'}"><div><b>${t('On this phone')}</b><small>${t('Also when the app is closed')}</small></div><i></i></button></div>`;
 }

@@ -105,6 +105,7 @@ const passenger = createArea({
       passenger.draw();
     },
     sendslip: async (code, b) => { if(await passenger.send('POST', openPath(`/tickets/${code}/slip`), { photo: paying.photo }, { button: b, say: 'Sent', slow: true })){ noSlip(); passenger.clear(); } passenger.draw(); },
+    noticeset: () => openNoticeSettings(),
     signout: async () => { if(await passenger.ask('Log out?', '', 'Log out')){ api('/api/logout', { method: 'POST' }).catch(e => console.error('sign-out failed', e)); keepCustomer(null); passenger.forget(); location.hash = trip4.agent ? 'org' : 'customer'; } },
     cancel: async (code, b) => { if(await passenger.ask('Cancel this booking?', '', 'Yes, cancel the booking', 'No, keep the booking')) passenger.act('POST', openPath(`/tickets/${code}/cancel`), {}, { button: b, say: 'Booking cancelled' }); },
     share: code => shareText(`${t('Your ticket')}: ${pageLink('t/' + code)}`),
@@ -138,7 +139,7 @@ function myTicketList(data){
   const next = data.tickets.filter(b => b.day >= data.today && b.status !== 'cancelled'), old = data.tickets.filter(b => !next.includes(b)), me = customerNow() || {};
   return `${sfBack(arDo('open', ''), t('Back'))}<h2>${t('My tickets')}</h2><p>${esc([me.name, me.mobile].filter(Boolean).join(', '))}</p>
     ${sfList(next.map(line)) || sfEmpty(t('No trips booked with this number.'))}${old.length ? sfGroup(t('Earlier and cancelled')) + sfList(old.map(line)) : ''}
-    <div class="fl-stack">${sfBtn(t('Book a speedboat'), arDo('open', 'book'))}<button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button></div>`;
+    <div class="fl-stack">${sfBtn(t('Book a speedboat'), arDo('open', 'book'))}<button type="button" class="btn-link" ${arDo('noticeset')}>${t('Notification settings')}</button><button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button></div>`;
 }
 const findForm = data => `<form id="public-find" class="sf-card" novalidate>${placeFields(trip4, [[['from', 'From'], ['to', 'To']]], data.stops)}<label for="find-day">${t('Date')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
       <div class="pin-error" id="find-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg">${t('Search trips')}</button></form>`;

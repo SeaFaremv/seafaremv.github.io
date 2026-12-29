@@ -434,6 +434,7 @@ function openAppMenu(){
   }
   const items = [];
   items.push(`<button type="button" class="custom-select-option" data-menu-action="preferences"><span>${t('Text size and dark mode')}</span></button>`);
+  items.unshift(`<button type="button" class="custom-select-option" data-menu-action="notices"><span>${t('Notification settings')}</span></button>`);
   if(isInternal){
     items.push(`<button type="button" class="custom-select-option" data-menu-action="tickets"><span>${t('Buy a speedboat ticket')}</span></button>`);
     items.push(`<button type="button" class="custom-select-option" data-menu-action="logout" style="color:var(--red);"><span>${t('Log out')}</span></button>`);
@@ -444,6 +445,7 @@ function openAppMenu(){
     closeAppMenu();
     openPreferencesPopup();
   });
+  menu.querySelector('[data-menu-action="notices"]')?.addEventListener('mousedown', (e) => { e.preventDefault(); closeAppMenu(); openNoticeSettings(); });
   menu.querySelector('[data-menu-action="tickets"]')?.addEventListener('mousedown', (e) => { e.preventDefault(); closeAppMenu(); openTicketShop(); });
   menu.querySelector('[data-menu-action="logout"]')?.addEventListener('mousedown', (e) => {
     e.preventDefault();
@@ -5263,7 +5265,7 @@ function renderStaffManagement(){
   // trade-off for PINs never being stored or transmitted in a readable
   // form after the moment they're created.
   const justSetPins = {}; // id -> plaintext pin, this screen-open only
-  const icons = { allow:'check', salary:'money', sign:'phone', papers:'report' };
+  const icons = { allow:'check', salary:'money', sign:'phone', papers:'report', captains:'route' };
   const part = (id, name, sub) => `<button type="button" class="sf-row staff-part" data-staff-part="${id}">${uiIcon(icons[id])}<span class="grow">${t(name)}<small>${t(sub)}</small></span>${uiIcon('chev', 'chev')}</button>`;
 
   body.innerHTML = `
@@ -5276,6 +5278,7 @@ function renderStaffManagement(){
       ${isManager ? '' : part('salary', 'Salaries', 'What each person is paid')}
       ${part('sign', 'Sign-in', 'Links and PINs')}
       ${isManager ? '' : `<button type="button" class="sf-row staff-part" id="all-staff-btn">${uiIcon('gear')}<span class="grow">${t('Leave and extra hours')}<small>${t('The same for all staff')}</small></span>${uiIcon('chev', 'chev')}</button>`}
+      ${part('captains', 'Captains\u2019 annual leave', 'Two captains off on the same dates')}
       ${part('papers', 'Papers', 'ID cards, licences, medical checks')}
     </div>
     <div class="sf-group">${t('People')}</div>
@@ -6934,7 +6937,7 @@ function wireMorePages(root){
 function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
 function wireMoreRows(root, before){
   const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
-  const acts = { notices:openNotices, tickets:openTicketShop, prefs:openPreferencesPopup, authenticator:() => openAuthenticator(), roster:() => openRoster('more'), weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { notices:openNoticeSettings, tickets:openTicketShop, prefs:openPreferencesPopup, authenticator:() => openAuthenticator(), roster:() => openRoster('more'), weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
   wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x) && !window.gearLabel?.()) openBoatSetting(x); else navigateToSettingsSubtab(x); });
   wire('set', x => openBookingSetting(x));
   wire('act', x => acts[x]());
@@ -6966,7 +6969,7 @@ function settingsParts(){
     ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
     ['payment', 'Payment', 'card', [owner && moreRow('money','Payment Details','data-sub="owner"')]],
     ['app', 'App', 'phone', [
-      moreRow('bell','Notifications','data-act="notices"'),
+      moreRow('bell','Notification settings','data-act="notices"'),
       moreRow('text','Text size and dark mode','data-act="prefs"'),
       owner && moreRow('phone','Authenticator app','data-act="authenticator"'),
       owner && !isProAccount() && moreRow('star','Upgrade to Pro','data-act="pro"'),
@@ -7193,10 +7196,12 @@ function renderCustomerHome(){
       <button type="button" class="sf-choice main" id="landing-book-btn"><span class="ic">${uiIcon('speed')}</span><span><b>${t('Book a speedboat')}</b><small>${t('Pick your seats, or open your ticket')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-scan-btn"><span class="ic">${uiIcon('qr')}</span><span><b>${t('Send or find cargo')}</b><small>${t('Scan the QR code on the boat')}</small></span></button>
       <button type="button" class="sf-choice" id="landing-tickets-btn"><span class="ic">${uiIcon('staff')}</span><span><b>${t('My tickets')}</b><small>${t('Sign in with your mobile number')}</small></span></button>
-      <button type="button" class="btn-link" id="customer-fleet-btn" style="margin-top:14px;">${t('Boat owner or staff? Sign in here')}</button>
-      <button type="button" class="btn-link" id="customer-prefs-btn">${t('Text size and dark mode')}</button>
+      <button type="button" class="btn-link" id="customer-fleet-btn" style="display:block;margin-top:14px;">${t('Boat owner or staff? Sign in here')}</button>
+      <button type="button" class="btn-link" id="customer-notices-btn" style="display:block;">${t('Notification settings')}</button>
+      <button type="button" class="btn-link" id="customer-prefs-btn" style="display:block;">${t('Text size and dark mode')}</button>
     </div>`;
   document.getElementById('landing-scan-btn').addEventListener('click', () => openQrScanner());
+  document.getElementById('customer-notices-btn').addEventListener('click', openNoticeSettings);
   document.getElementById('customer-prefs-btn').addEventListener('click', openPreferencesPopup);
   document.getElementById('landing-book-btn').addEventListener('click', () => { location.hash = 'book'; });
   document.getElementById('landing-tickets-btn').addEventListener('click', () => { location.hash = 'my'; });
@@ -9227,6 +9232,17 @@ function isEnhanceableDateInput(target){
 function fmtISODate(d){
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
 }
+// The calendar and the time wheel are always shown whole: under the field when
+// there is room, else over it, else as low as the screen allows.
+function placePicker(menu, input, wide){
+  const r = input.getBoundingClientRect(), vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
+  const width = Math.min(wide, window.innerWidth - 16);
+  menu.style.width = width + 'px';
+  menu.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 8 - width)) + 'px';
+  menu.style.maxHeight = (vh - 20) + 'px';
+  const h = menu.offsetHeight, under = r.bottom + 6, over = r.top - 6 - h;
+  menu.style.top = (under + h <= vh - 10 ? Math.max(8, under) : over >= 56 ? over : Math.max(8, vh - 10 - h)) + 'px';
+}
 let _datePickerViewDate = null;
 let _datePickerResizeHandler = null;
 function openDatePicker(input){
@@ -9253,18 +9269,7 @@ function openDatePicker(input){
   // dropdowns, it isn't matched to the (often narrow, native-sized) date
   // field's own width, just anchored under its left edge and clamped to
   // fit the screen.
-  const positionCalendar = () => {
-    const r = input.getBoundingClientRect();
-    const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
-    const width = Math.min(320, window.innerWidth - 16);
-    let left = r.left;
-    if(left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width;
-    if(left < 8) left = 8;
-    menu.style.left = left + 'px';
-    menu.style.width = width + 'px';
-    menu.style.top = (r.bottom + 6) + 'px';
-    menu.style.maxHeight = Math.max(220, vh - (r.bottom + 6) - 10) + 'px';
-  };
+  const positionCalendar = () => placePicker(menu, input, 320);
 
   const redraw = () => {
     const y = _datePickerViewDate.getFullYear(), m = _datePickerViewDate.getMonth();
@@ -9294,8 +9299,8 @@ function openDatePicker(input){
         <button type="button" id="dp-close">Close</button>
       </div>
     `;
-    menu.querySelector('#dp-prev').addEventListener('mousedown', (e) => { e.preventDefault(); _datePickerViewDate = new Date(y, m - 1, 1); redraw(); });
-    menu.querySelector('#dp-next').addEventListener('mousedown', (e) => { e.preventDefault(); _datePickerViewDate = new Date(y, m + 1, 1); redraw(); });
+    menu.querySelector('#dp-prev').addEventListener('mousedown', (e) => { e.preventDefault(); _datePickerViewDate = new Date(y, m - 1, 1); redraw(); positionCalendar(); });
+    menu.querySelector('#dp-next').addEventListener('mousedown', (e) => { e.preventDefault(); _datePickerViewDate = new Date(y, m + 1, 1); redraw(); positionCalendar(); });
     menu.querySelectorAll('[data-date]').forEach(btn => btn.addEventListener('mousedown', (e) => {
       e.preventDefault();
       input.value = btn.dataset.date;
@@ -9360,18 +9365,7 @@ function openTimePicker(input){
   _timePickerHour = h24 % 12; if(_timePickerHour === 0) _timePickerHour = 12;
   _timePickerMinute = m;
 
-  const positionPicker = () => {
-    const r = input.getBoundingClientRect();
-    const vh = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
-    const width = Math.min(260, window.innerWidth - 16);
-    let left = r.left;
-    if(left + width > window.innerWidth - 8) left = window.innerWidth - 8 - width;
-    if(left < 8) left = 8;
-    menu.style.left = left + 'px';
-    menu.style.width = width + 'px';
-    menu.style.top = (r.bottom + 6) + 'px';
-    menu.style.maxHeight = Math.max(220, vh - (r.bottom + 6) - 10) + 'px';
-  };
+  const positionPicker = () => placePicker(menu, input, 260);
 
   // Row/wheel sizing shared between the CSS (via inline custom
   // properties) and the JS scroll math below, so the two never drift

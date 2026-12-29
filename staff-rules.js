@@ -31,7 +31,7 @@ const PAY = { hours: 208, days: 30 };
 // year ('sick' is medical leave), and how many times an extra hour is paid.
 const LIMITED = { annual: 'annual leave', sick: 'medical leave', family: 'family responsibility leave' };
 const STAFF_RULES = { annual: 30, sick: 15, family: 10, overtime: 1.25, holiday: 1.5 };
-const staffRules = saved => ({ ...STAFF_RULES, ...saved });
+const staffRules = saved => Object.fromEntries(Object.entries(STAFF_RULES).map(([k, usual]) => [k, saved && saved[k] !== undefined ? saved[k] : usual]));
 
 const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
 const month = v => typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v) ? v : null;

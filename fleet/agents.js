@@ -232,7 +232,7 @@ const businessFields = a => [
 const businessCheck = v => !v.business ? 'Enter the name of your guesthouse or agency.' : !v.bankName ? 'Enter the name on the bank account.' : !v.number && !v.usd ? 'Enter the account number.' : '';
 const businessSend = v => ({ type: v.type, business: v.business, bank: { name: v.bankName, number: v.number, usd: v.usd } });
 function agentHome(data){
-  const a = data.agent, back = sfBack(arDo('open', 'org'), t('Back')), out = `<button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button>`;
+  const a = data.agent, back = sfBack(arDo('open', 'org'), t('Back')), out = `<button type="button" class="btn-link" ${arDo('noticeset')}>${t('Notification settings')}</button><button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button>`;
   if(!a) return `${back}<h2>${t('Your business')}</h2>
     <form id="agent-name" class="sf-card" novalidate>${businessFields({}).map(formField).join('')}<div class="pin-error" id="agent-error" role="alert"></div><button type="submit" class="btn btn-primary btn-lg">${t('Save')}</button></form><div class="fl-stack">${out}</div>`;
   const some = data.companies.some(c => c.status === 'active'), unpaid = data.companies.reduce((n, c) => n + c.unpaid, 0);

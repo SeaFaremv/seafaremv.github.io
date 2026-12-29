@@ -471,3 +471,14 @@ html[data-theme="dark"] .ticket-code .sf-qr{ margin:0 auto 8px; }
 /* With the keyboard up, or on a phone on its side, there is no room for it. */
 @media (pointer:coarse){ #sf-form:has(input:focus) .sf-foot{ position:static; } }
 @media (max-height:480px){ .sf-foot{ position:static; } }
+
+/* My work: a month, and the day that was tapped under it */
+.week.month-cal{ margin-top:0; }
+.month-cal > span{ text-align:center;font-size:max(10.5px,calc(11.5px * var(--en-scale)));color:var(--ink-soft);padding-bottom:2px; }
+.month-cal button{ justify-content:flex-start;min-height:54px;padding:4px 0;overflow:hidden; }
+.month-cal button.now{ border:1px solid var(--line); }
+.month-cal button > small:first-child{ min-width:20px;padding:0 4px;border-radius:10px;line-height:20px;opacity:1; }
+.month-cal button.now > small:first-child{ background:var(--fill);color:var(--on-fill); }
+.month-cal button.asked{ border:1.5px dashed var(--ink-soft); }
+.month-cal button[aria-pressed="true"]{ outline:2px solid var(--brand);outline-offset:0; }
+@media (max-width:359px){ .month-cal{ gap:3px; } .month-cal b{ font-size:10.5px;letter-spacing:-.2px; } }

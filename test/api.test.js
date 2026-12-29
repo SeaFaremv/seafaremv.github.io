@@ -150,6 +150,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     ['DELETE', `/api/staff/${id}/papers/role-test-paper`, undefined, [O, M]],
     ['GET', `/api/staff/${id}/pay/2026-12`, undefined, [O, M]],
     ['PUT', `/api/staff/${id}/rules`, { annual: 30, sick: 15, family: 10, overtime: 1.25, holiday: 1.5 }, [O]],
+    ['PUT', `/api/staff/${id}/captains-leave`, { together: false }, [O, M]],
     ['PUT', `/api/staff/${id}/pay/2026-12/role-test-p`, { trips: 0 }, [O]],
     ['DELETE', `/api/staff/${id}/people/role-test-p`, undefined, [O, M]],
     ['GET', `/api/speed/${id}`, undefined, [O, M, S]],
@@ -918,6 +919,74 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       // A manager's own request is for the owner.
       assert.equal((await ask('lv-mgr-' + F.boatId, '06-01', '06-02', 'family', F.manager)).status, 200);
       assert.deepEqual([await card(F.manager), (await card(F.token)).count], [undefined, 1]);
+    });
+    await t.test('two captains ask for annual leave on the same dates only when it is allowed', async () => {
+      const F = await crew(await signUp({})), base = `/api/staff/${F.boatId}`, year = Number((await get(base, F.token)).today.slice(0, 4)) + 1, id = x => `cap-${x}-${F.boatId}`;
+      const people = (await get(base, F.token)).people, [ali, bee] = ['Ali', 'Bee'].map(n => people.find(p => p.name === n));
+      const job = (p, j) => call('PUT', `${base}/people/${p.id}`, { token: F.token, body: { name: p.name, mobile: p.mobile, job: j, boatId: F.boatId } });
+      for(const p of [ali, bee]) assert.equal((await job(p, 'captain')).status, 200);
+      const ask = (x, from, to, token, more) => post(base + '/leave', { id: id(x), kind: 'annual', from: `${year}-${from}`, to: `${year}-${to}`, ...more }, token);
+      F.cy = (await post('/api/staff-login/' + F.boatId, { pin: '2222' })).token; assert.ok(F.cy);
+      const allow = (together, token = F.manager) => call('PUT', base + '/captains-leave', { token, body: { together } });
+      assert.equal((await get(base, F.token)).captainsTogether, false);
+      assert.equal((await ask('a', '03-01', '03-05', F.staff)).status, 200);
+      // Bee sees the days that are taken, without a name, and can't ask for one of them.
+      assert.deepEqual((await get(base + '/me', F.cy)).captainsOff, [{ from: `${year}-03-01`, to: `${year}-03-05` }]);
+      assert.deepEqual((await get(base + '/me', F.staff)).captainsOff, []);
+      const no = await ask('b', '03-05', '03-08', F.cy);
+      assert.deepEqual([no.status, no.error], [409, `Another captain has annual leave or asked for it from 01/03/${year} to 05/03/${year}. Choose other dates.`]);
+      assert.equal((await ask('b2', '03-06', '03-08', F.cy)).status, 200); // the day after
+      assert.equal((await ask('b3', '03-02', '03-03', F.cy, { kind: 'family' })).status, 200); // only annual leave
+      assert.equal((await ask('a', '03-01', '03-05', F.staff)).status, 200); // sent twice
+      // The owner is told who, and can't give the same days either.
+      assert.equal((await post(`${base}/leave/${id('a')}/decide`, { approve: true }, F.token)).status, 200);
+      const given = await ask('b4', '03-04', '03-04', F.token, { personId: bee.id });
+      assert.equal(given.status, 409); assert.match(given.error, /^Ali is on annual leave from .* You can allow it in the staff settings\.$/);
+      // A manager allows it; the days of leave the owner sets keep it.
+      assert.equal((await allow('yes')).status, 400);
+      assert.equal((await allow(true, F.staff)).status, 403);
+      assert.equal((await allow(true)).status, 200);
+      assert.equal((await call('PUT', base + '/rules', { token: F.token, body: { annual: 20, sick: 15, family: 10, overtime: 1.25, holiday: 1.5 } })).status, 200);
+      const now = await get(base, F.token); assert.deepEqual([now.captainsTogether, now.rules.annual], [true, 20]);
+      assert.deepEqual((await get(base + '/me', F.cy)).captainsOff, []);
+      assert.equal((await ask('b', '03-05', '03-08', F.cy)).status, 200);
+      // Not allowed again: what overlaps can't be approved, a refused one frees the days.
+      assert.equal((await allow(false)).status, 200);
+      assert.equal((await get(base, F.token)).rules.annual, 20);
+      assert.equal((await post(`${base}/leave/${id('b')}/decide`, { approve: true }, F.token)).status, 409);
+      await call('DELETE', `${base}/leave/${id('a')}`, { token: F.token });
+      assert.equal((await post(`${base}/leave/${id('b')}/decide`, { approve: true }, F.token)).status, 200);
+      // Crew are not captains.
+      assert.equal((await job(ali, 'crew')).status, 200);
+      assert.equal((await ask('c', '03-05', '03-06', F.staff)).status, 200);
+      assert.equal((await get(base + '/me', F.staff)).captainsOff, undefined);
+    });
+    await t.test('my work shows a month: days, leave asked for or given, and only the trips somebody is on', async () => {
+      const F = await crew(await signUp({ ownerType: 'speedboat' })), base = `/api/staff/${F.boatId}`, own = (m, p, body) => call(m, `/api/speed/${F.boatId}${p}`, { token: F.token, body });
+      const { today, people } = await get(base, F.token), ali = people.find(p => p.name === 'Ali'), month = today.slice(0, 7), me = (token, m = month) => get(`${base}/me?month=${m}`, token);
+      await own('PUT', '/seats', { port: { rows: 2, cols: 2 }, star: { rows: 2, cols: 2 }, off: [], passengers: 8 });
+      await own('PUT', '/routes/month-route-' + F.boatId, { stops: ['Male', 'Gulhi'], fares: { '0-1': { local: 100, usd: 20 } }, childPct: 50, parcel: 0 });
+      for(const [id, leaves] of [['month-b', '23:59'], ['month-a', '23:58']]) assert.equal((await own('POST', '/trips', { id: `${id}-${F.boatId}`, boatId: F.boatId, routeId: 'month-route-' + F.boatId, day: today, leaves })).status, 200);
+      assert.equal((await get(base + '/me', F.staff)).month, undefined);
+      assert.equal((await me(F.staff, '2026-13')).month, undefined);
+      const m = (await me(F.staff)).month;
+      assert.deepEqual([m.month, m.trips.map(x => [x.day, x.leaves, x.stops, x.kind, x.status])], [month, ['23:58', '23:59'].map(x => [today, x, ['Male', 'Gulhi'], 'speedboat', 'open'])]);
+      assert.ok(m.trips.every(x => x.boat && !('on' in x) && !('crew' in x)));
+      // Taken off one trip: only the other is left, for them alone.
+      await q(`UPDATE speed_trips SET crew = jsonb_build_object('add', '[]'::jsonb, 'off', jsonb_build_array($1::text)) WHERE id = $2`, [ali.id, 'month-a-' + F.boatId]);
+      const cy = (await post('/api/staff-login/' + F.boatId, { pin: '2222' })).token;
+      assert.deepEqual([(await me(F.staff)).month.trips.length, (await me(cy)).month.trips.length], [1, 2]);
+      assert.deepEqual((await me(F.manager)).month.trips, []); // managers don't sail
+      assert.equal((await own('POST', `/trips/month-b-${F.boatId}/cancel`)).status, 200);
+      assert.deepEqual((await me(F.staff)).month.trips, []);
+      // Their own days and leave, also over the end of the month; refused leave is not on it.
+      const year = Number(month.slice(0, 4)) + 1, day = d => `${year}-${d}`, ask = (x, from, to, token = F.staff) => post(base + '/leave', { id: `mon-${x}-${F.boatId}`, kind: 'family', from: day(from), to: day(to) }, token);
+      await ask('a', '01-30', '02-02'); await ask('b', '02-10', '02-10'); await ask('c', '02-12', '02-12', cy);
+      await post(`${base}/leave/mon-b-${F.boatId}/decide`, { approve: false }, F.token);
+      await call('PUT', `${base}/people/${ali.id}/days/${day('02-05')}`, { token: F.token, body: { status: 'off' } });
+      for(const x of ['01', '02']) assert.deepEqual((await me(F.staff, `${year}-${x}`)).month.leave.map(l => [l.from, l.to, l.status]), [[day('01-30'), day('02-02'), 'waiting']]);
+      assert.deepEqual((await me(F.staff, `${year}-02`)).month.days.map(d => [d.day, d.status]), [[day('02-05'), 'off']]);
+      assert.deepEqual((await me(F.staff, `${year}-03`)).month.leave, []);
     });
     await t.test('people on a boat are at work unless something else was entered', async () => {
       const F = await crew(await signUp({})), base = `/api/staff/${F.boatId}`, ali = async () => (await get(base, F.token)).people.find(x => x.name === 'Ali');
