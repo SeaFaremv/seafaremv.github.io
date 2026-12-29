@@ -117,7 +117,8 @@ function createArea(o){
 
 /* ---------------- Forms ----------------
    { title, sub, fields, save, check(values), submit(values), done(answer), remove: { label, ask, run }, wire(root) }
-   A field: { id, label, type, value, options, hint, more }. submit throws or resolves to the answer. */
+   A field: { id, label, type, value, options, hint, more, foot }. One with `foot`
+   stays in sight at the bottom with the button, while the rest scrolls. submit throws or resolves to the answer. */
 function formField(f){
   const id = `sf-${f.id}`, label = f.label === undefined ? '' : `<label for="${id}">${esc(f.raw ? f.label : t(f.label))}</label>`;
   const hint = f.hint ? `<p class="fl-hint">${esc(t(f.hint))}</p>` : '';
@@ -134,10 +135,10 @@ function formField(f){
 }
 const WEEK = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 function drawForm(area, root){
-  const form = area.form, el = id => document.getElementById('sf-' + id), photos = {};
+  const form = area.form, fields = form.fields.filter(Boolean), foot = fields.filter(f => f.foot), el = id => document.getElementById('sf-' + id), photos = {};
   root.innerHTML = `${sfBack('id="sf-back"', t('Back'))}<h2>${esc(form.raw ? form.title : t(form.title))}</h2>${form.sub ? `<p class="sub">${esc(form.sub)}</p>` : ''}
-    <form id="sf-form" class="sf-card" novalidate>${form.fields.filter(Boolean).map(formField).join('')}<div class="pin-error" id="sf-error" role="alert"></div>
-      <button type="submit" class="btn btn-primary btn-lg" id="sf-save">${esc(t(form.save || 'Save'))}</button></form>
+    <form id="sf-form" class="sf-card" novalidate>${fields.filter(f => !f.foot).map(formField).join('')}${foot.length ? `<div class="sf-foot">${foot.map(formField).join('')}` : ''}<div class="pin-error" id="sf-error" role="alert"></div>
+      <button type="submit" class="btn btn-primary btn-lg" id="sf-save">${esc(t(form.save || 'Save'))}</button>${foot.length ? '</div>' : ''}</form>
     ${form.remove ? `<button type="button" class="btn btn-danger" id="sf-remove" style="width:100%;margin-top:12px;">${esc(t(form.remove.label))}</button>` : ''}`;
   const fail = words => { if(el('error')) el('error').textContent = words ? t(words) : ''; };
   const read = () => Object.fromEntries(form.fields.filter(f => f && f.type !== 'html').map(f => {

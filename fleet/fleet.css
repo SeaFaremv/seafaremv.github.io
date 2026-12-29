@@ -457,3 +457,17 @@ html[data-theme="dark"] .ticket-code .sf-qr{ margin:0 auto 8px; }
 .agent-code::before,.agent-code::after{ display:none; }
 .agent-comm{ border:1px solid var(--line);border-radius:12px;padding:2px 12px;margin-bottom:12px; }
 .agent-comm .fl-line{ width:100%;padding:8px 0;border:0;background:none;box-shadow:none; }
+
+/* A booking form: the total and its button stay in sight, the rest scrolls behind them.
+   The shadow downwards covers what is left of the form under them. */
+.sf-card:has(> .sf-foot){ overflow:clip; }
+.sf-foot{ position:sticky;bottom:max(var(--foot-at,0px),env(safe-area-inset-bottom));z-index:2;margin:6px -14px -14px;padding:0 14px 14px;background:var(--card);border-top:1px solid var(--line);box-shadow:0 160px 0 var(--card),0 -12px 20px -8px rgba(3,40,44,.14);clip-path:inset(-20px 0 -160px); }
+.sf-foot .btn{ margin-bottom:0; }
+:is(#panel,#gate-area):has(.sf-foot){ padding-bottom:0;scroll-padding-bottom:calc(var(--foot-at,0px) + 150px); }
+:is(#panel,#gate-area):has(.sf-foot)::after{ content:'';display:block;height:calc(var(--foot-at,0px) + 28px); }
+@media (max-width:900px){ :root{ --foot-at:var(--nav-h,0px); } }
+/* On a computer the window scrolls, not the body. */
+@media (min-width:901px){ body:has(.sf-foot){ overflow-x:clip; } }
+/* With the keyboard up, or on a phone on its side, there is no room for it. */
+@media (pointer:coarse){ #sf-form:has(input:focus) .sf-foot{ position:static; } }
+@media (max-height:480px){ .sf-foot{ position:static; } }

@@ -441,7 +441,8 @@ function passengersForm(trip, pick, o){
       { id: 'mobile', label: o.guest ? 'Guest\u2019s mobile number (optional)' : 'Mobile number', type: 'tel', value: o.me && o.me.mobile }, { id: 'people', type: 'html', html: first },
       seats.length > 1 ? { id: 'others', type: 'html', html: `<b class="week-name">${t('Other seats')}</b><p class="fl-hint" style="margin:2px 0 10px;">${t('They are booked under the same name. Open a seat to add another passenger\u2019s details.')}</p>${seats.slice(1).map((n, i) => other(n, i + 1)).join('')}` } : null,
       o.method ? { id: 'method', label: 'Payment', type: 'select', value: '', options: [['', t('Not paid yet')], ['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')]], hint: 'If it is not paid yet, you can send the customer a payment link next.' } : null,
-      { id: 'sum', type: 'html', html: `<div class="load-total"><span>${t('Total')}</span><b id="sf-total"></b></div>${o.after ? '<p class="fl-hint" id="sf-after" style="margin-top:0;color:var(--ink);"></p>' : ''}${o.note ? `<p class="fl-hint" style="margin-top:0;">${esc(o.note)}</p>` : ''}` },
+      o.after || o.note ? { id: 'told', type: 'html', html: `${o.after ? '<p class="fl-hint" id="sf-after" style="margin-top:0;color:var(--ink);"></p>' : ''}${o.note ? `<p class="fl-hint" style="margin-top:0;">${esc(o.note)}</p>` : ''}` } : null,
+      { id: 'sum', type: 'html', foot: true, html: `<div class="load-total"><span>${t('Total')}</span><b id="sf-total"></b></div>` },
     ],
     wire: root => {
       const chosen = new Set(); // seats whose kind was picked by hand; the others follow the person booking

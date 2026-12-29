@@ -28,6 +28,7 @@
 
   /* The page */
   body.site #panel{ grid-row:2;overflow-y:auto;margin:0;border-radius:0;padding:28px var(--gut) 64px;scroll-padding:24px 0; }
+  body.site #panel:has(.sf-foot){ padding-bottom:0; }
   body.site #page-gear{ inset-inline-end:max(var(--gut),calc(100% - var(--gut) - var(--read)));top:22px; }
   body.site #page-gear.alone{ margin:-10px 0 2px auto; }
   body.site #panel h2{ font-size:calc(22px * var(--en-scale)); }
