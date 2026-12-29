@@ -1734,7 +1734,7 @@ function renderTabs(){
   el.style.display = state.tab === 'start' ? 'none' : 'flex';
   const waitingStaff = (state.settings.pendingStaff || []).length;
   // Invoices is reached from More, so More stays lit while it's open.
-  const current = (state.tab === 'people' && window.staffFromSettings?.()) || (state.tab === 'fleet' && window.fleetFromSettings?.()) || (state.tab === 'booking' && window.setupFromSettings?.()) ? 'settings' : all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'shipments' ? 'dashboard' : 'settings';
+  const current = (state.tab === 'people' && window.staffFromSettings?.()) || (state.tab === 'fleet' && window.fleetFromSettings?.()) || (state.tab === 'booking' && window.setupFromSettings?.()) || (state.tab === 'dashboard' && window.plansFromSettings?.()) ? 'settings' : all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'shipments' ? 'dashboard' : 'settings';
   el.innerHTML = all.filter(x => !x.hidden).map(x => `<button type="button" class="${x.id === current ? 'active' : ''}"${x.id === current ? ' aria-current="page"' : ''} data-tab="${escapeHtml(x.id)}">${uiIcon(x.icon)}<span>${x.label}</span>${x.id === 'settings' && waitingStaff ? `<span class="badge">${waitingStaff}</span>` : ''}</button>`).join('');
   el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.tab;

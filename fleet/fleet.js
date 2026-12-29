@@ -339,12 +339,12 @@ function oneBoatSettings(panel){
     <div class="fl-list">
       ${speed ? line('seats', 'seat', 'Boat seats', 'Rows, columns and removed seats') : ''}
       ${speed ? line('places', 'pin', 'Where the boat leaves from', 'The jetty or harbour at each island') : ''}
+      ${line(speed ? 'times' : 'weeks', 'route', 'Trip settings', 'Add or remove daily and weekly trips')}
       ${line('number', 'phone', 'Mobile number', state.settings.tripDefaults?.boatContacts || 'Same as the company')}
       ${line('details', speed ? 'speed' : 'fleet', 'Boat details', speed ? 'Registration, length and passengers' : 'Registration and length')}
       ${line('service', 'gear', 'Engines and service', 'Number of engines and when a service is due')}
       ${line('papers', 'check', 'Papers', 'Insurance, licences and the dates they end')}
       ${line('trip', 'pin', speed ? 'Tracking and links' : 'Tracking, links and routes', 'Tracking link and Viber group')}
-      ${speed ? '' : line('weeks', 'route', 'Weekly trips', 'Days, times and islands')}
       ${speed ? '' : line('rates', 'tag', 'Item prices', 'What each kind of cargo costs')}
       ${line('owner', 'card', 'Payment Details', 'The bank account customers pay to')}
       ${line('account', 'people', 'Boat account', 'Your sign-in link, delete this boat')}
@@ -356,8 +356,8 @@ function oneBoatSettings(panel){
   });
   panel.querySelectorAll('[data-one]').forEach(x => x.addEventListener('click', async () => {
     const go = x.dataset.one;
-    if(go === 'weeks'){ leaveBoatSettings(); openPlan('weeks'); return; }
-    if(go === 'seats' || go === 'places'){ openBookingSetting(go, CURRENT_BOAT_ID); return; }
+    if(go === 'weeks'){ openPlan('weeks'); return; }
+    if(['seats', 'places', 'times'].includes(go)){ openBookingSetting(go, CURRENT_BOAT_ID); return; }
     if(!['details', 'service', 'papers'].includes(go)){ panel.scrollTop = 0; navigateToSettingsSubtab(go); return; }
     if(!(await loadFleetBoat()) && !fleetBoat()){ alert(t('Could not load. Check your connection and try again.')); return; }
     Object.assign(fleet, go === 'papers' ? { view: go, form: null } : { view: 'boat', form: { kind: go, fromMore: true } });

@@ -154,8 +154,14 @@ function comingTrips(data){
     ${lead ? `<div class="fl-pair">${sfBtn(t('Weekly trips'), arGo('weeks'))}${sfBtn(t('Add a trip'), arDo('form', 'one'), 'btn-primary')}</div>` : ''}
     ${data.mine.length ? sfGroup(t('On another boat')) + sfTrips(data.mine.map(x => sfLine(sfWay(x.stops), `${tripWhen(x)}, ${x.boatName}`, '', arDo('visit', x.boatId)))) : ''}`;
 }
+// Opened from the settings of the boat.
+const weeksOfBoat = () => !fromSetup && inBoatSettings();
+function plansFromSettings(){ return plan.shown && ['weeks', 'form'].includes(plan.view) && weeksOfBoat(); }
 function weeklyTrips(data){
   const line = p => sfLine(`${p.leaves} ${sfWay([p.origin, ...p.destinations])}`, [daysWords(p.days), p.loading ? `${t('Loading')} ${p.loading}` : '', p.from > data.today ? tf('from {date}', { date: fmtDMY(p.from) }) : '', p.to ? tf('until {date}', { date: fmtDMY(p.to) }) : ''].filter(Boolean).join(', '), '', arDo('form', p.id));
+  if(weeksOfBoat()) return `${sfBack(arDo('setup'), settingsBoatName())}<h2>${t('Trip settings')}</h2><p class="sub">${t(TRIP_SETTINGS)}</p>
+    ${regularTrips(data.plans, line)}
+    <div class="fl-pair">${sfBtn(t('Add a daily trip'), arDo('form', 'day'), 'btn-primary')}${sfBtn(t('Add a weekly trip'), arDo('form', 'week'), 'btn-primary')}</div>`;
   return `${fromSetup || gearReturn ? sfBack(arDo('setup'), fromSetup ? t('Setup') : gearLabel()) : sfBack(arGo(''), t('Coming trips'))}<h2>${t('Weekly trips')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
     ${sfTrips(data.plans.map(line)) || sfEmpty(t('No weekly trips yet.'))}
     ${sfBtn(t('Add a weekly trip'), `${arDo('form', 'week')} style="width:100%;"`, 'btn-primary')}`;
@@ -186,19 +192,19 @@ function planForm(panel, top){
   if(document.getElementById('create-trip-btn')) return; // keeps what has been typed
   const arg = plan.shown && plan.view === 'form' ? plan.arg : 'one', old = (planData()?.plans || []).find(p => p.id === arg), id = old ? old.id : newEntryId();
   const way = { from: old ? old.origin : '', add: '' }, routes = state.settings.routes || [], jetties = state.settings.originLoadingLocations || {}, today = todayHere();
-  let islands = old ? [...old.destinations] : [], weekly = !!old || arg === 'week';
+  let islands = old ? [...old.destinations] : [], daily = arg === 'day', weekly = !!old || daily || arg === 'week';
   const last = !old && (state.trips || []).filter(x => x.finished && !x.cancelled).sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))[0];
   const known = [...new Set([...routes.flatMap(r => [r.origin, ...(r.destinations || [])]), ...(last ? [last.origin, ...(last.destinations || [])] : [])])].filter(Boolean);
   const field = f => formField(f);
-  panel.innerHTML = `${plan.shown ? `<button type="button" class="btn-link sf-back" id="plan-back">${uiIcon('back')}${t(weekly ? 'Weekly trips' : 'Coming trips')}</button>` : ''}${top || ''}
-    <h2>${t(old ? 'Weekly trip' : 'Plan the next trip')}</h2>
-    ${old ? '' : `<div class="mode-toggle plan-kind" role="group" aria-label="${t('How often')}"><button type="button" data-kind="">${t('One trip')}</button><button type="button" data-kind="week">${t('Every week')}</button></div>`}
+  panel.innerHTML = `${plan.shown ? `<button type="button" class="btn-link sf-back" id="plan-back">${uiIcon('back')}${t(weeksOfBoat() ? 'Trip settings' : weekly ? 'Weekly trips' : 'Coming trips')}</button>` : ''}${top || ''}
+    <h2>${t(old ? old.days.length === 7 ? 'Daily trip' : 'Weekly trip' : daily ? 'Add a daily trip' : weeksOfBoat() ? 'Add a weekly trip' : 'Plan the next trip')}</h2>
+    ${old || daily || weeksOfBoat() ? '' : `<div class="mode-toggle plan-kind" role="group" aria-label="${t('How often')}"><button type="button" data-kind="">${t('One trip')}</button><button type="button" data-kind="week">${t('Every week')}</button></div>`}
     <p class="sub" id="plan-say"></p>
     ${last ? `<button type="button" class="btn btn-ghost" id="repeat-trip-btn" style="width:100%;margin-bottom:14px;">${t('Same as last trip')}: ${escapeHtml(last.origin)} \u2192 ${escapeHtml((last.destinations || []).join(', '))}</button>` : ''}
     <form id="plan-form" class="sf-card" novalidate>
       ${placeFields(way, [[['from', 'From'], ['add', 'To which islands?']]], known, 'Your islands')}
       <div class="dest-chips" id="trip-dest-chips"></div>
-      <div data-when="week">${field({ id: 'days', label: 'Days', type: 'days', value: old ? old.days : [] })}</div>
+      <div ${daily ? 'hidden' : 'data-when="week"'}>${field({ id: 'days', label: 'Days', type: 'days', value: old ? old.days : daily ? [0, 1, 2, 3, 4, 5, 6] : [] })}</div>
       <div data-when="one">${field({ id: 'date', label: 'Trip date', type: 'date', value: today })}</div>
       <div data-when="one">${field({ id: 'loadingDay', label: 'Loading date', type: 'date', value: today, hint: 'Nobody can start loading before this date and time.' })}</div>
       <div class="sf-two"><div>${field({ id: 'loading', label: 'Loading time', type: 'time', value: old ? old.loading : '' })}</div><div>${field({ id: 'leaves', label: 'Leaves at', type: 'time', value: old ? old.leaves : '' })}</div></div>
@@ -207,7 +213,7 @@ function planForm(panel, top){
       <div class="pin-error" id="plan-error" role="alert"></div>
       <button type="submit" class="btn btn-primary btn-lg" id="create-trip-btn"></button>
     </form>
-    ${old ? `<button type="button" class="btn btn-danger" id="plan-remove" style="width:100%;margin-top:12px;">${t('Remove this weekly trip')}</button>` : ''}`;
+    ${old ? `<button type="button" class="btn btn-danger" id="plan-remove" style="width:100%;margin-top:12px;">${t(old.days.length === 7 ? 'Remove this daily trip' : 'Remove this weekly trip')}</button>` : ''}`;
   const el = x => document.getElementById(x), val = x => el('sf-' + x).value.trim(), fail = words => { el('plan-error').textContent = words ? t(words) : ''; };
   const chips = () => {
     el('trip-dest-chips').innerHTML = islands.map((d, i) => `<button type="button" data-drop="${i}" aria-label="${t('Remove')} ${escapeHtml(d)}">${escapeHtml(d)} \u2715</button>`).join('');
@@ -245,7 +251,7 @@ function planForm(panel, top){
   });
   loadingFollows(panel, null, null, 'date');
   el('plan-remove')?.addEventListener('click', async e => {
-    if(!(await plan.ask('Remove this weekly trip?', t('Its coming trips are taken off the list. Trips that already have cargo stay.'), 'Remove'))) return;
+    if(!(await plan.ask(old.days.length === 7 ? 'Remove this daily trip?' : 'Remove this weekly trip?', t('Its coming trips are taken off the list. Trips that already have cargo stay.'), 'Remove'))) return;
     if(await plan.send('DELETE', cargoPath(`/plans/${old.id}`), {}, { button: e.target, say: 'Removed' })){ await tripsChanged(); openPlan('weeks'); }
   });
   el('plan-form').addEventListener('submit', async e => {
