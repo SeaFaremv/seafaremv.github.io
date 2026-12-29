@@ -68,6 +68,7 @@ function renderSettingsPage(panel){
 // Signing in, for the boat side: the form next to a picture.
 function markGate(){ document.body.classList.toggle('site-gate', ['org', 'internal'].includes(state.entryMode) && !siteOn() && !!document.querySelector('#gate-area input, #gate-area button')); }
 new MutationObserver(markGate).observe(document.getElementById('gate-area'), { childList: true, subtree: true, attributes: true, attributeFilter: ['style'] });
+markGate(); // it may be on the screen before this file is
 new MutationObserver(drawSite).observe(document.getElementById('tabs'), { childList: true, attributes: true, attributeFilter: ['style'] });
 new MutationObserver(markSite).observe(document.getElementById('panel'), { childList: true });
 siteWide.addEventListener('change', () => { drawSite(); if(state.entryMode === 'internal' && state.role && !document.querySelector('#panel form')) render(); });
