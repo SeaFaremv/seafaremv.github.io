@@ -139,7 +139,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
     // What the owner has filled in, for Setup. Only whether it is there.
     app.get('/api/fleet/setup', requireOwner, answer(async (req, res) => {
       const org = req.session.organizationId, boats = await sql`SELECT id, name, kind, fleet, seats FROM boats WHERE organization_id = ${org} AND status <> 'suspended' ORDER BY created_at`, ids = boats.map(b => b.id);
-      const [[o], docs, papers, plans, times, [routes], staff] = await Promise.all([
+      const [[o], docs, papers, plans, times, [routes], agents, staff] = await Promise.all([
         sql`SELECT company_named, contact_number, bank_account_number, setup_done_at, board_mins FROM organizations WHERE id = ${org}`,
         sql`SELECT boat_id, bool_or(key = 'rates' AND jsonb_typeof(value) = 'array' AND value <> '[]'::jsonb) AS prices, bool_or(key = 'settings' AND COALESCE(value->'tripDefaults'->>'trackingLink', '') <> '') AS tracking,
               bool_or(key = 'settings' AND COALESCE(value->>'bankAccountNumber', '') <> '') AS bank FROM app_data WHERE boat_id = ANY(${ids}::text[]) AND key IN ('rates', 'settings') GROUP BY boat_id`,
@@ -147,11 +147,12 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
         sql`SELECT DISTINCT boat_id FROM cargo_plans WHERE boat_id = ANY(${ids}::text[])`,
         sql`SELECT DISTINCT boat_id FROM speed_schedules WHERE boat_id = ANY(${ids}::text[]) AND (to_day IS NULL OR to_day >= ${today()})`,
         sql`SELECT count(*)::int AS n FROM speed_routes WHERE organization_id = ${org} AND NOT gone`,
+        sql`SELECT COALESCE(a.type, l.type) AS type, COALESCE(NULLIF(a.business, ''), NULLIF(l.business, ''), l.mobile) AS name FROM agent_links l LEFT JOIN agents a ON a.mobile = l.mobile WHERE l.organization_id = ${org} AND l.status <> 'gone' ORDER BY l.created_at`,
         everyone(org),
       ]);
       const has = (rows, id) => rows.some(r => r.boat_id === id), doc = id => docs.find(d => d.boat_id === id) || {};
       res.json({
-        ok:true, closed: !!o.setup_done_at, routes: routes.n, boardMins: o.board_mins,
+        ok:true, closed: !!o.setup_done_at, routes: routes.n, boardMins: o.board_mins, agents,
         people: staff.filter(p => !p.leftAt).map(p => ({ id: p.id, name: p.name, boatId: p.boatId, job: p.loginRole === 'manager' ? 'manager' : p.job, signIn: !!p.loginKey })),
         // Boats without an account of their own use the company's.
         company: { named: !!o.company_named, number: !!o.contact_number, bank: !!o.bank_account_number || (boats.length > 0 && boats.every(b => doc(b.id).bank)) },

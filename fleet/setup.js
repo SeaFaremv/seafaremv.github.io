@@ -48,7 +48,7 @@ const setupArea = createArea({
 // The steps, in the order a fleet is set up. Each line: what it is, whether it
 // is there, what it is for and where it is kept. `optional`: a fleet can do
 // without it. `set`: works already, and can be changed.
-const SETUP_STEPS = { fleet: 'Fleet', staff: 'Staff', assign: 'Assign staff to boats', company: 'Company and payment', rules: 'How you work' };
+const SETUP_STEPS = { fleet: 'Fleet', staff: 'Staff', assign: 'Assign staff to boats', agents: 'Agents and guesthouses', company: 'Company and payment', rules: 'How you work' };
 function setupLines(d){
   const lines = [], put = (step, boat, id, title, done, why, where, more) => lines.push({ step, boatId: boat ? boat.id : '', boat: boat ? boat.name : '', id, title: t(title), done: !!done, why: t(why), where: t(where), ...more });
   const speedboats = d.boats.filter(b => b.kind === 'speedboat'), free = { optional: true };
@@ -75,6 +75,10 @@ function setupLines(d){
   // Everybody's boat is their default job: they sail all of its trips.
   for(const b of d.boats) put('assign', b, 'captain', 'Captain', d.people.some(p => p.boatId === b.id && p.job === 'captain'), 'Who sails this boat', 'Staff');
   if(d.people.some(onDeck)) put('assign', null, 'boats', 'A boat for all crew', !d.people.some(p => onDeck(p) && !p.boatId), 'They sail all trips of that boat', 'Staff');
+  if(speedboats.length) for(const [id, type, title, why] of [['guesthouses', 'guesthouse', 'Guesthouses', 'They book seats for their guests'], ['agencies', 'agency', 'Agents and ticket offices', 'They sell your tickets']]){
+    const names = (d.agents || []).filter(a => a.type === type).map(a => a.name).join(', ');
+    put('agents', null, id, title, names, names ? '' : why, '', { optional: true, ...(names && { set: true, why: names }) });
+  }
   put('company', null, 'company', 'Company name', d.company.named, 'All your boats are under it', 'Company');
   put('company', null, 'contact', 'Company number', d.company.number, 'Customers call this number', 'Company');
   put('company', null, 'bank', 'Bank account', d.company.bank, 'Customers pay into it', 'Company');
@@ -111,13 +115,14 @@ function setupList(d){
   const ashore = d.people.filter(p => !d.boats.some(b => b.id === p.boatId));
   const hasCaptain = b => d.people.some(p => p.boatId === b.id && p.job === 'captain'), lost = ashore.filter(p => onDeck(p) || p.job === 'captain');
   const steps = Object.keys(SETUP_STEPS).filter(s => left(s).length || (s === 'assign' && lost.length));
-  const addBoat = sfBtn(t('Add a boat'), `${arDo('boat')} style="width:100%;"`), addPerson = sfBtn(t('Add a person'), `${arDo('open', 'person|')} style="width:100%;"`);
+  const addBoat = sfBtn(t('Add a boat'), `${arDo('boat')} style="width:100%;"`), addPerson = sfBtn(t('Add a person'), `${arDo('open', 'person|')} style="width:100%;"`), scanAgent = sfBtn(t('Scan their QR code'), `${arDo('open', 'agentscan|')} style="width:100%;"`);
   const ashoreCard = list => list.length ? `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon('people')}</span><div><b>${t('On no boat')}</b><small>${countOf(list.length, '1 person', '{n} people')}</small></div></div>${sfList(list.map(person))}</div>` : '';
   const inside = {
     fleet: () => `${d.boats.filter(b => left('fleet').some(l => l.boatId === b.id)).map(boat).join('')}${addBoat}`,
     staff: () => `${sfList(left('staff').map(todo))}${addPerson}`,
     assign: () => !d.people.length ? sfEmpty(t('Add your staff first. Then choose the boat of each one here.')) : `<p class="sub">${t('The boat you choose is their default job. They sail all of its trips. Tap a name to choose.')}</p>
       ${ashoreCard(lost)}${d.boats.filter(b => !hasCaptain(b)).map(onBoat).join('')}`,
+    agents: () => `<p class="sub">${t('Add them with their mobile number or QR code. Then choose what they can sell and how they pay.')}</p>${sfList(left('agents').map(todo))}${scanAgent}`,
     company: () => sfList(left('company').map(todo)),
     rules: () => sfList(left('rules').map(todo)),
   };
@@ -168,6 +173,13 @@ async function openSetup(id, boatId, button){
   if(id === 'boarding'){ navigateToSettingsSubtab('boarding'); return; }
   if(id === 'sales'){ openBookingSetting('sales'); return; }
   if(id === 'leave'){ await openAllStaff(); return; }
+  if(['guesthouses', 'agencies', 'agentscan'].includes(id)){
+    agents.show(''); agents.stale();
+    if(id !== 'agentscan' && add) agents.form = addAgentForm(id === 'agencies' ? 'agency' : 'guesthouse');
+    location.hash = 'agents';
+    if(id === 'agentscan') scanAgentCode();
+    return;
+  }
   if(id === 'manager'){
     navigateToSettingsSubtab('staff');
     if(add) document.getElementById('open-manager-invite-btn')?.click();
@@ -189,6 +201,7 @@ function backToSetup(){
   Object.assign(fleet, { view: '', form: null, loadedAt: 0 });
   leaveBoatSettings();
   staff.show('');
+  agents.show('');
   setupArea.stale();
   navigateToSettingsSubtab('setup');
   document.getElementById('panel').scrollTop = 0;

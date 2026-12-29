@@ -2535,6 +2535,8 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const F1 = await get('/api/fleet/setup', F.token), K1 = await get('/api/fleet/setup', K.token);
     assert.deepEqual([F1.routes, F1.boats.map(b => [b.name, b.seats, b.details, b.times, b.papers])], [1, [['Manta 1', 8, false, false, false]]]);
     assert.deepEqual([K1.routes, K1.boats.length, K1.boats[0].times, K1.boats[0].seats], [0, 1, false, 0]);
+    assert.deepEqual([F1.agents, (await call('PUT', `/api/agents/${F.boatId}/7806811`, { token: F.token, body: { type: 'agency', business: 'Sun Tours', boats: null, reach: 'all', islands: [], commOn: false, pay: 'first', kind: 'pct', comm: '', commUsd: '', limit: '', limitUsd: '', seats: 10 } })).status], [[], 200]);
+    assert.deepEqual([(await get('/api/fleet/setup', F.token)).agents, (await get('/api/fleet/setup', K.token)).agents], [[{ type: 'agency', name: 'Sun Tours' }], []]);
     const at2 = `/api/staff/${F.boatId}/people`;
     assert.equal((await call('POST', at2, { token: F.token, body: { id: 'setup-captain', name: 'Cap', job: 'captain', boatId: F.boatId } })).status, 200);
     await own('PUT', '/schedules/setup-times', { boatId: F.boatId, routeId: 'usage-route', back: false, days: [0, 1, 2, 3, 4, 5, 6], leaves: '10:00', from: today });

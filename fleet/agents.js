@@ -39,14 +39,9 @@ const agents = createArea({
       if(ok ? !(await agents.ask('Has the money arrived in the bank?', '', 'Approve')) : !(await agents.ask('The slip is not right?', t('The amount stays on the agent\u2019s account. They can send another slip.'), 'Ask for another slip'))) return;
       if(await agents.send('POST', agentsPath(`/${mobile}/payments/${id}/check`), { ok: !!ok }, { button: b, say: ok ? 'Approved' : 'The agent can send a new one' })) agents.go('agent', mobile); else agents.draw();
     },
-    more: () => { state.settingsTab = 'menu'; location.hash = 'settings'; },
-    scan: () => openQrScanner({ title: 'Scan the agent\u2019s QR code', hint: 'The agent shows it on their page in seePlan.', wrong: 'That is not an agent\u2019s QR code.', onCode: text => {
-      const m = new RegExp(`^${AGENT_QR}(\\d{7})$`).exec(String(text).trim());
-      if(m) findAgent(m[1]).catch(e => { console.error('agent not found', e); alert(t(e.status && e.status < 500 ? e.message : 'Could not load. Check your connection and try again.')); });
-      return !!m;
-    } }),
-    add: () => agents.openForm({ title: 'Add an agent', save: 'Next', fields: [{ id: 'mobile', label: 'The agent\u2019s mobile number', type: 'tel', hint: 'If they have not signed up yet, you can send them a link after this.' }],
-      check: v => isValidMaldivesMobile(v.mobile.replace(/^\s*(\+|00)?960/, '')) ? '' : 'Check the mobile number.', submit: v => findAgent(v.mobile), done: () => {} }),
+    more: () => { if(fromSetup){ backToSettings(); return; } state.settingsTab = 'menu'; location.hash = 'settings'; },
+    scan: () => scanAgentCode(),
+    add: () => agents.openForm(addAgentForm()),
     terms: mobile => { const { agent, boats, islands } = agents.get(agentsPath(`/${mobile}`)); agents.openForm(agentTermsForm(agent, false, boats, islands)); },
     paid: mobile => agents.openForm(settleForm(mobile, agents.get(agentsPath(`/${mobile}`)).sums)),
     unpay: async (arg, b) => { const [mobile, id] = arg.split('|'); if(await agents.ask('Delete this payment?', t('The amount goes back on the account.'), 'Delete') && await agents.send('DELETE', agentsPath(`/${mobile}/payments/${id}`), {}, { button: b, say: 'Deleted' })) agents.go('agent', mobile); },
@@ -61,10 +56,17 @@ const agents = createArea({
 });
 const inviteWords = () => `${tf('{name} added you as an agent. Sign up with this mobile number to book seats for your guests:', { name: (state.orgData && state.orgData.companyName) || _boatNameCache[CURRENT_BOAT_ID] || 'seePlan' })} ${agentLink()}`;
 // Looks who the number belongs to, then asks for the terms.
-async function findAgent(mobile){
+const scanAgentCode = () => openQrScanner({ title: 'Scan the agent\u2019s QR code', hint: 'The agent shows it on their page in seePlan.', wrong: 'That is not an agent\u2019s QR code.', onCode: text => {
+      const m = new RegExp(`^${AGENT_QR}(\\d{7})$`).exec(String(text).trim());
+      if(m) findAgent(m[1]).catch(e => { console.error('agent not found', e); alert(t(e.status && e.status < 500 ? e.message : 'Could not load. Check your connection and try again.')); });
+      return !!m;
+    } });
+const addAgentForm = type => ({ title: type === 'guesthouse' ? 'Add a guesthouse' : 'Add an agent', save: 'Next', fields: [{ id: 'mobile', label: type === 'guesthouse' ? 'The guesthouse\u2019s mobile number' : 'The agent\u2019s mobile number', type: 'tel', hint: 'If they have not signed up yet, you can send them a link after this.' }],
+  check: v => isValidMaldivesMobile(v.mobile.replace(/^\s*(\+|00)?960/, '')) ? '' : 'Check the mobile number.', submit: v => findAgent(v.mobile, type), done: () => {}, back: fromSetup ? backToSettings : null });
+async function findAgent(mobile, type = 'guesthouse'){
   const x = await withRetries(signal => api(agentsPath(`/who/${encodeURIComponent(mobile)}`), { signal }), { retries: 1 });
   if(x.added){ showToast(t('This agent is already added')); agents.go('agent', x.mobile); return; }
-  agents.openForm(agentTermsForm({ mobile: x.mobile, signedUp: !!x.agent, business: x.agent ? x.agent.business : '', name: x.agent ? x.agent.name : '', type: x.agent ? x.agent.type : 'guesthouse', boats: null, reach: 'all', islands: [], commOn: !!x.agent && x.agent.type === 'agency', pay: 'first', kind: 'pct', comm: '', commUsd: '', limit: '', limitUsd: '', seats: 10 }, true, x.boats, x.islands));
+  agents.openForm(agentTermsForm({ mobile: x.mobile, signedUp: !!x.agent, business: x.agent ? x.agent.business : '', name: x.agent ? x.agent.name : '', type: x.agent ? x.agent.type : type, boats: null, reach: 'all', islands: [], commOn: (x.agent ? x.agent.type : type) === 'agency', pay: 'first', kind: 'pct', comm: '', commUsd: '', limit: '', limitUsd: '', seats: 10 }, true, x.boats, x.islands));
 }
 function agentTermsForm(a, isNew, boats, islands){
   const ticks = (id, list) => `<div id="sf-${id}">${list.map(([v, words, on]) => `<label class="fl-tick"><input type="checkbox" value="${esc(v)}" ${on ? 'checked' : ''}><span>${esc(words)}</span></label>`).join('')}</div>`;
@@ -122,7 +124,7 @@ function agentList(data){
   const line = a => sfLine(a.business || a.mobile, [a.mobile, a.seats ? countOf(a.seats, '1 seat sold', '{n} seats sold') : t('No seats sold yet'), owesSome(a) ? tf('owes {n}', { n: `${agentOwes(a)} (${ticketsFor(a.open)})` }) : '', getsSome(a) ? tf('you owe {n}', { n: agentGets(a) }) : ''].filter(Boolean).join(', '), pill(a), arGo('agent', a.mobile));
   const all = f => data.agents.reduce((n, a) => n + Math.max(0, f(a)), 0), owed = [all(a => a.owed), all(a => a.owedUsd)], owe = [all(a => -a.owed), all(a => -a.owedUsd)];
   const open = { tickets: all(a => a.open.tickets), guests: all(a => a.open.guests) };
-  return `${sfBack(arDo('more'), t('More'))}<h2>${t('Agents')}</h2><p class="sub">${t('Guesthouses and ticket offices that book seats on your speedboats for their guests.')}</p>
+  return `${sfBack(arDo('more'), t(fromSetup ? 'Setup' : 'More'))}<h2>${t('Agents')}</h2><p class="sub">${t('Guesthouses and ticket offices that book seats on your speedboats for their guests.')}</p>
     ${data.open ? '' : `<div class="fl-stop"><b>${t('Booking by agents is not open right now')}</b>${t('seePlan has switched it off. You can still add agents.')}</div>`}
     ${owed[0] || owed[1] || owe[0] || owe[1] ? sfSums([owed[0] || owed[1] ? [t('Agents owe you'), bothWord(...owed), 'big'] : null, open.tickets ? [t('Not paid yet'), ticketsFor(open)] : null, owe[0] || owe[1] ? [t('You owe agents'), bothWord(...owe)] : null]) : ''}
     ${sfList(data.agents.map(line)) || sfEmpty(t('No agents yet. Add one with their QR code or mobile number.'))}
