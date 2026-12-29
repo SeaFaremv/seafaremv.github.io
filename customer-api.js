@@ -57,16 +57,17 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     if(!w.customer && !(w.boat && w.boat.length) && !busy.booked && busy.strangers >= STRANGERS_AN_HOUR) return no(res, 429, 'Too many requests. Try again in a few minutes.');
     const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'), hash = hashSecret(code), about = { isNew: !w.name, boat: !!(w.boat && w.boat.length) };
     // One row a number, so two taps at once send one message (see staff-signin-api.js).
+    // The minute between two codes is for a code still to come: a used one has nothing to wait for.
     const sent = await sql`
       INSERT INTO customer_codes AS c (mobile, code_hash) VALUES (${w.mobile}, ${hash})
       ON CONFLICT (mobile) DO UPDATE SET code_hash = ${hash}, tries = 0, sent_at = now(),
         sends = CASE WHEN c.first_at < now() - interval '1 hour' THEN 1 ELSE c.sends + 1 END,
         first_at = CASE WHEN c.first_at < now() - interval '1 hour' THEN now() ELSE c.first_at END
-      WHERE c.sent_at <= now() - make_interval(secs => ${WAIT_SECONDS}) AND (c.sends < ${CODES_AN_HOUR}::int OR c.sent_at < now() - interval '1 hour')
+      WHERE (c.code_hash = '' OR c.sent_at <= now() - make_interval(secs => ${WAIT_SECONDS})) AND (c.sends < ${CODES_AN_HOUR}::int OR c.sent_at < now() - interval '1 hour')
       RETURNING sends`;
     if(!sent.length){
-      const [c] = await sql`SELECT ceil(extract(epoch FROM sent_at - now()))::int + ${WAIT_SECONDS}::int AS wait FROM customer_codes WHERE mobile = ${w.mobile}`;
-      if(c && c.wait > 0) return res.json({ ok:true, next, ...about, early: true, waitSeconds: c.wait });
+      const [c] = await sql`SELECT ceil(extract(epoch FROM sent_at - now()))::int + ${WAIT_SECONDS}::int AS wait, code_hash FROM customer_codes WHERE mobile = ${w.mobile}`;
+      if(c && c.code_hash && c.wait > 0) return res.json({ ok:true, next, ...about, early: true, waitSeconds: c.wait });
       return no(res, 429, 'You asked for too many codes. Try again after 1 hour.');
     }
     try{ await sms.sendCode(w.mobile, code); }

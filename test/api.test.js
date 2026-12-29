@@ -625,9 +625,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await get(base + '/me', token)).status, 401);
       token = r.token;
       // A minute between two codes, and after five in an hour an hour's rest.
-      const ask = () => post(at + 'start', { ...me, newCode: true }), n = texts().length, soon = await ask();
+      const ask = () => post(at + 'start', { ...me, newCode: true }), n = texts().length;
+      assert.equal((await ask()).early, undefined); // the last code is used up, so there is nothing to wait for
+      const soon = await ask();
       assert.ok(soon.early && soon.waitSeconds > 50 && soon.waitSeconds <= 60);
-      for(let i = 0; i < 2; i++){ await later('phone-zed-1'); assert.equal((await ask()).waitSeconds, 60); }
+      await later('phone-zed-1'); assert.equal((await ask()).waitSeconds, 60);
       await later('phone-zed-1');
       const stop = await ask();
       assert.deepEqual([stop.status, stop.error, texts().length - n], [429, 'You asked for too many codes. Try again after 1 hour.', 2]);
@@ -2132,6 +2134,15 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const made = await up({ code });
     assert.ok(made.token);
     assert.deepEqual((await q(`SELECT gmail FROM organizations WHERE id = $1`, [made.organizationId]))[0].gmail, null);
+    // Buying a ticket in the same minute: that code is used up, so a new one goes out.
+    const ask = () => post('/api/customer/start', { mobile: body.mobile }, null, 'buyer'), m = texts().length, next = await ask();
+    assert.deepEqual([next.next, next.early, next.waitSeconds, texts().length], ['code', undefined, 60, m + 1]);
+    assert.deepEqual([(await ask()).early, texts().length], [true, m + 1]); // this one is not used yet
+    assert.ok((await post('/api/customer/code', { mobile: body.mobile, code: texts().pop().code, pin: '482913' })).token);
+    // Used codes count too: five an hour.
+    await q("UPDATE customer_codes SET sends = 5 WHERE mobile = $1", [body.mobile]);
+    assert.deepEqual([(await post('/api/customer/start', { mobile: body.mobile, newCode: true }, null, 'buyer')).status, texts().length], [429, m + 1]);
+    await q('DELETE FROM customers WHERE mobile = $1', [body.mobile]);
     // Their number is known now: no code when they sign in to buy a ticket.
     assert.ok((await post('/api/customer/pin', { mobile: body.mobile, pin: body.passkey })).token);
     assert.equal((await post('/api/org-login', { mobile: body.mobile, passkey: body.passkey })).status, 200);

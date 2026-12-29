@@ -108,17 +108,18 @@ module.exports = function createStaffSignIn({ sql, auth, staff, logins, hashSecr
       if(!sms.ready()) return no(res, 503, 'Codes can\u2019t be sent yet. Ask the boat owner for a PIN.');
       const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'), hash = hashSecret(code);
       // One row a person, so two taps at once send one message. After the
-      // last code allowed, the hour counts from that code.
+      // last code allowed, the hour counts from that code. A used code has
+      // nothing to wait for, so the next one goes out at once.
       const sent = await sql`
         INSERT INTO staff_codes AS c (person_id, code_hash) VALUES (${w.p.id}, ${hash})
         ON CONFLICT (person_id) DO UPDATE SET code_hash = ${hash}, tries = 0, sent_at = now(),
           sends = CASE WHEN c.first_at < now() - interval '1 hour' THEN 1 ELSE c.sends + 1 END,
           first_at = CASE WHEN c.first_at < now() - interval '1 hour' THEN now() ELSE c.first_at END
-        WHERE c.sent_at <= now() - make_interval(secs => ${WAIT_SECONDS}) AND (c.sends < ${CODES_AN_HOUR}::int OR c.sent_at < now() - interval '1 hour')
+        WHERE (c.code_hash = '' OR c.sent_at <= now() - make_interval(secs => ${WAIT_SECONDS})) AND (c.sends < ${CODES_AN_HOUR}::int OR c.sent_at < now() - interval '1 hour')
         RETURNING sends`;
       if(!sent.length){
-        const [c] = await sql`SELECT sends, ceil(extract(epoch FROM sent_at - now()))::int + ${WAIT_SECONDS}::int AS wait FROM staff_codes WHERE person_id = ${w.p.id}`;
-        if(c && c.wait > 0) return res.json({ ok:true, next: 'code', early: true, waitSeconds: c.wait });
+        const [c] = await sql`SELECT sends, ceil(extract(epoch FROM sent_at - now()))::int + ${WAIT_SECONDS}::int AS wait, code_hash FROM staff_codes WHERE person_id = ${w.p.id}`;
+        if(c && c.code_hash && c.wait > 0) return res.json({ ok:true, next: 'code', early: true, waitSeconds: c.wait });
         return no(res, 429, 'You asked for too many codes. Try again after 1 hour.');
       }
       try{ await sms.sendCode(w.mobile, code); }
