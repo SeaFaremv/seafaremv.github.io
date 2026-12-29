@@ -843,7 +843,20 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await allow({ sell: false })).status, 200);
       assert.equal((await sell()).status, 403);
       const b = (await open(T2.id)).bookings.find(x => x.code === sold.code), parcel = { id: 'parcel-allow-1', from: 0, to: 2, sender: 'A', senderMobile: '7771111', receiver: 'B', receiverMobile: '7772222', what: 'Fish', price: 40 };
+      // Parcels are off until the owner turns them on for the boat.
+      assert.deepEqual([(await open(T2.id)).takesParcels, (await get(base, S1.token)).boats[0].parcels, (await send('POST', `/trips/${T2.id}/parcels`, parcel, bee)).status], [false, false, 400]);
+      for(const on of [undefined, 'yes', 1]) assert.equal((await send('PUT', '/parcels', { on })).status, 400);
+      for(const token of [S1.manager, S1.staff, bee]) assert.equal((await send('PUT', '/parcels', { on: true }, token)).status, 403);
+      assert.notEqual((await call('PUT', base + '/parcels', { token: other.token, body: { on: true } })).status, 200);
+      assert.equal((await send('PUT', '/parcels', { on: true })).status, 200);
+      assert.deepEqual([(await open(T2.id)).takesParcels, (await get(base, S1.token)).boats[0].parcels], [true, true]);
       assert.equal((await send('POST', `/trips/${T2.id}/parcels`, parcel, bee)).status, 200);
+      // Off again: nothing new, but a parcel already on board stays and can be delivered.
+      await send('PUT', '/parcels', { on: false });
+      assert.equal((await send('POST', `/trips/${T2.id}/parcels`, { ...parcel, id: 'parcel-allow-3' }, bee)).status, 400);
+      assert.equal((await open(T2.id)).parcels.length, 1);
+      assert.equal((await send('POST', '/parcels/parcel-allow-1', { status: 'waiting' }, bee)).status, 200);
+      await send('PUT', '/parcels', { on: true });
       await allow({ pay: false });
       assert.equal((await send('POST', '/parcels/parcel-allow-1', { method: 'cash' }, bee)).status, 403);
       assert.equal((await send('POST', '/parcels/parcel-allow-1', { status: 'loaded' }, bee)).status, 200);
@@ -2647,6 +2660,19 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const plain = await book('agent-b-020', [15]);
     assert.deepEqual([(await ticket(a, plain.code)).ticket.totalUsd, (await ticket(a, plain.code)).agent.commissionUsd], [20, 0]);
     assert.equal((await post(`/api/public/speed/tickets/${plain.code}/cancel`, {}, a)).status, 200);
+
+    // Tourists only: no ticket for a local, and the app is told whose prices to show.
+    const who = async () => [(await get(`/api/agent/trips?from=Male&to=Maafushi&day=${far}`, a)).trips[0].who, (await get(`/api/agent/trips/${trip}?from=0&to=1`, a)).trip.who];
+    assert.deepEqual(await who(), ['both', 'both']);
+    await terms({ locals: false, seats: 3 });
+    assert.deepEqual([await who(), (await get(`${list}/${A}`, boat.token)).agent.locals], [['tourists', 'tourists'], false]);
+    const local = await book('agent-b-021', [16], { people: people([16], false) });
+    assert.deepEqual([local.status, /tourists only/.test(local.error)], [400, true]);
+    const fine = await book('agent-b-022', [16]);
+    assert.equal(fine.status, 200, fine.error);
+    assert.equal((await post(`/api/public/speed/tickets/${fine.code}/cancel`, {}, a)).status, 200);
+    assert.equal((await get(`/api/public/speed/trips/${trip}?from=0&to=1`)).trip?.who, undefined); // customers see both
+    await terms({ seats: 3 });
 
     // Only tickets to or from some islands, or trips that stop there.
     const long = 'agent-long-trip', p3 = `/api/speed/${boat.boatId}`, fares = Object.fromEntries(['0-1', '1-2', '0-2'].map(k => [k, { local: 100, usd: 20 }]));

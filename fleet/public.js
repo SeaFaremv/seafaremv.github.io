@@ -172,7 +172,7 @@ passenger.wire = root => {
   root.querySelector('#public-code')?.addEventListener('submit', e => { e.preventDefault(); const code = v('code-text').replace(/[^A-Za-z0-9]/g, '').toUpperCase(); if(code) location.hash = `t/${code}`; });
 };
 function foundTrips(data){
-  const card = x => `<button type="button" class="fl-card fl-tap trip-shade" ${x.left ? arDo('trip', `${x.id}|${x.from}|${x.to}`) : 'disabled'}><div class="fl-top"><b class="trip-time">${x.leaves}</b><div><b>${esc(x.boatName)}</b><small>${esc(fareWord(x.fare))}</small>${x.from ? `<small>${esc(tf('Comes from {place}, so it can be later.', { place: x.stops[0] }))}</small>` : ''}</div>${x.left ? fleetPill('delivered', countOf(x.left, '1 seat left', '{n} seats left')) : fleetPill('pending', t('Full'))}</div></button>`;
+  const card = x => `<button type="button" class="fl-card fl-tap trip-shade" ${x.left ? arDo('trip', `${x.id}|${x.from}|${x.to}`) : 'disabled'}><div class="fl-top"><b class="trip-time">${x.leaves}</b><div><b>${esc(x.boatName)}</b><small>${esc(fareWord(x.fare, x.who))}</small>${x.from ? `<small>${esc(tf('Comes from {place}, so it can be later.', { place: x.stops[0] }))}</small>` : ''}</div>${x.left ? fleetPill('delivered', countOf(x.left, '1 seat left', '{n} seats left')) : fleetPill('pending', t('Full'))}</div></button>`;
   return `${sfBack(arGo(''), t('Back'))}<h2>${esc(sfWay([trip4.from, trip4.to]))}</h2>${sfStepper(esc(dayName(trip4.day)), trip4.day > todayHere() ? arDo('day', dayPlus(trip4.day, -1)) : 'disabled', arDo('day', dayPlus(trip4.day, 1)), { day: trip4.day, act: 'pickday', min: todayHere() })}
     ${data.trips.map(card).join('') || sfEmpty(t((data.next || []).length ? 'No trips on this day.' : 'No boat sells tickets for this trip right now.'))}
     ${(data.next || []).length ? sfGroup(t('Days with trips')) + sfList(data.next.map(d => sfLine(dayName(d), '', '', arDo('day', d)))) : ''}`;
@@ -180,7 +180,7 @@ function foundTrips(data){
 function publicSeats(data){
   const x = data.trip, taken = new Set(x.taken);
   trip4.seats = trip4.seats.filter(n => !taken.has(n));
-  return `${sfBack(arGo('trips'), t('Back'))}<h2>${t('Pick your seats')}</h2><p>${esc(`${sfWay([x.stops[x.from], x.stops[x.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p><p class="sub">${[fareWord(x.fare), ...littleFares(x, x.fare)].map(esc).join('<br>')}</p>
+  return `${sfBack(arGo('trips'), t('Back'))}<h2>${t('Pick your seats')}</h2><p>${esc(`${sfWay([x.stops[x.from], x.stops[x.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p><p class="sub">${[fareWord(x.fare, x.who), ...littleFares(x, x.fare)].map(esc).join('<br>')}</p>
     <div class="fl-card">${pickMap(x.layout, taken, trip4.seats, 'pick')}${seatWords('Yours')}</div>
     <p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Up to {n} seats in one booking.', { n: x.most }))}</p>
     ${sfBtn(trip4.seats.length ? countOf(trip4.seats.length, 'Continue with 1 seat', 'Continue with {n} seats') : t('Tap the seats'), `${arDo('names')} ${trip4.seats.length ? '' : 'disabled'}`, 'btn-primary btn-lg')}`;

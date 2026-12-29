@@ -10,8 +10,9 @@ const PAY = ['first', 'later'], KINDS = ['pct', 'seat'], TYPES = ['guesthouse', 
 // `boats`: the ids of the speedboats they may sell for, or nothing for the whole
 // fleet. `reach`: every ticket (all), any ticket on a trip that stops at one of
 // `islands` (trips), or only tickets to or from one of them (tickets). `ofFleet`: the ids of the company's speedboats.
+// `locals`: may they sell to locals too, or only to tourists?
 function cleanAgent(raw, ofFleet = []){
-  const v = raw || {}, pay = v.pay || 'first', kind = v.kind || 'pct', type = v.type || 'guesthouse', commOn = v.commOn === undefined ? type === 'agency' : v.commOn === true;
+  const v = raw || {}, pay = v.pay || 'first', kind = v.kind || 'pct', type = v.type || 'guesthouse', commOn = v.commOn === undefined ? type === 'agency' : v.commOn === true, locals = v.locals !== false;
   if(!PAY.includes(pay) || !KINDS.includes(kind) || !TYPES.includes(type)) return { error: 'Something went wrong. Try again.' };
   const most = kind === 'pct' ? [100, 100] : [1000000, 100000];
   const seats = number(v.seats, 200, 0), comm = number(v.comm, most[0], 2), commUsd = number(v.commUsd, most[1], 2), limit = number(v.limit, 10000000, 2), limitUsd = number(v.limitUsd, 1000000, 2);
@@ -22,9 +23,9 @@ function cleanAgent(raw, ofFleet = []){
   const reach = v.reach || 'all', islands = reach === 'all' ? [] : [...new Set((Array.isArray(v.islands) ? v.islands : []).slice(0, 100).map(x => text(x, 60)).filter(Boolean))];
   if(!REACH.includes(reach)) return { error: 'Something went wrong. Try again.' };
   if(reach !== 'all' && !islands.length) return { error: 'Choose at least one island.' };
-  if(commOn && !comm && !commUsd) return { error: 'Enter the commission, or switch it off.' };
-  if(pay === 'later' && !limit && !limitUsd) return { error: 'Enter how much this agent may owe you.' };
-  return { data: { type, boats, reach, islands, commOn, pay, kind, comm: comm || 0, commUsd: commUsd || 0, limit: limit || 0, limitUsd: limitUsd || 0, seats: seats || 10, business: text(v.business, 80) || '' } };
+  if(commOn && !(locals && comm) && !commUsd) return { error: 'Enter the commission, or switch it off.' };
+  if(pay === 'later' && !(locals && limit) && !limitUsd) return { error: 'Enter how much this agent may owe you.' };
+  return { data: { type, boats, reach, islands, locals, commOn, pay, kind, comm: (locals && comm) || 0, commUsd: commUsd || 0, limit: (locals && limit) || 0, limitUsd: limitUsd || 0, seats: seats || 10, business: text(v.business, 80) || '' } };
 }
 // The agent's share of a booking, never more than the seat costs. `people`: [{ fare, usd }].
 function commission(link, people){
@@ -45,6 +46,9 @@ function reaches(link, stops, from, to){
   const has = s => link.islands.some(x => sameStop(x, s));
   return link.reach === 'trips' || from === undefined ? stops.some(has) : [from, to].some(i => stops[i] !== undefined && has(stops[i]));
 }
+// Is there a price on this trip for the guests they may sell to? Without `from`:
+// on any part of it.
+const priced = (link, fares, from, to) => link.locals !== false || (from === undefined ? Object.values(fares) : [fares[`${from}-${to}`]]).some(f => f && f.usd);
 // An account for bank transfers: { name, number, usd }, digits only.
 function cleanBank(raw){
   const v = raw || {}, digits = x => String(x === undefined || x === null ? '' : x).replace(/[\s-]/g, ''), name = text(v.name, 80) || '', num = digits(v.number), usd = digits(v.usd);
@@ -65,4 +69,4 @@ function openTickets(rows, owed){
   return open;
 }
 
-module.exports = { reaches, cleanBank, openTickets, TYPES, cleanAgent, commission, fits, round };
+module.exports = { reaches, priced, cleanBank, openTickets, TYPES, cleanAgent, commission, fits, round };

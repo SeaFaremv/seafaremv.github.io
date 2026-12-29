@@ -23,6 +23,14 @@ test('an agent sells all tickets, those of some islands, or trips that stop ther
   assert.equal(r.reaches({ reach: 'tickets', islands: ['Maafushi'] }, stops, NaN, 9), false);
   assert.ok(r.cleanAgent({ reach: 'tickets', islands: [] }).error && r.cleanAgent({ reach: 'x' }).error);
 });
+test('an agent sells to tourists and locals, or to tourists only', () => {
+  assert.equal(r.cleanAgent({}).data.locals, true);
+  const only = r.cleanAgent({ locals: false, commOn: true, comm: 10, commUsd: 5, pay: 'later', limit: 100, limitUsd: 50 }).data;
+  assert.deepEqual([only.locals, only.comm, only.commUsd, only.limit, only.limitUsd], [false, 0, 5, 0, 50]);
+  assert.ok(r.cleanAgent({ locals: false, commOn: true, comm: 10 }).error && r.cleanAgent({ locals: false, pay: 'later', limit: 100 }).error);
+  const fares = { '0-1': { local: 100, usd: 20 }, '1-2': { local: 50 } }, only2 = { locals: false };
+  assert.deepEqual([r.priced(only2, fares), r.priced(only2, fares, 0, 1), r.priced(only2, fares, 1, 2), r.priced({ locals: true }, fares, 1, 2)], [true, true, false, true]);
+});
 test('commission is off, a percentage or an amount, never more than the price', () => {
   const people = [{ fare: 25, usd: true }, { fare: 100, usd: false }];
   assert.deepEqual(r.commission({ commOn: false, kind: 'pct', comm: 10, commUsd: 10 }, people), { mvr: 0, usd: 0 });

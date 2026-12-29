@@ -14,7 +14,7 @@ const { answer, no, goodId, photoOf, LEADS, createNames } = require('./api-tools
 const { mobileKeys } = require('./access');
 const { maldivesDay, text, number } = require('./fleet-rules');
 const { sameStop } = require('./booking-rules');
-const { cleanAgent, reaches, cleanBank, openTickets, TYPES, round } = require('./agent-rules');
+const { cleanAgent, reaches, priced, cleanBank, openTickets, TYPES, round } = require('./agent-rules');
 
 module.exports = function createAgents({ sql, auth, encryptField, decryptField, booking, staff, switches, notices }){
   const { requireBoat, limit, customerOf } = auth, nameOf = createNames(sql);
@@ -61,7 +61,7 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
     await sql`ALTER TABLE agents ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'guesthouse', ADD COLUMN IF NOT EXISTS bank_name TEXT, ADD COLUMN IF NOT EXISTS bank_number TEXT, ADD COLUMN IF NOT EXISTS bank_usd TEXT`;
     // boats: the speedboats they may sell for; nothing there is the whole fleet.
     await sql`ALTER TABLE agent_links ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'guesthouse', ADD COLUMN IF NOT EXISTS boats JSONB, ADD COLUMN IF NOT EXISTS comm_on BOOLEAN NOT NULL DEFAULT false,
-      ADD COLUMN IF NOT EXISTS reach TEXT NOT NULL DEFAULT 'all', ADD COLUMN IF NOT EXISTS islands JSONB NOT NULL DEFAULT '[]'`;
+      ADD COLUMN IF NOT EXISTS reach TEXT NOT NULL DEFAULT 'all', ADD COLUMN IF NOT EXISTS islands JSONB NOT NULL DEFAULT '[]', ADD COLUMN IF NOT EXISTS locals BOOLEAN NOT NULL DEFAULT true`;
     // status: ok, wait (the agent's slip is not looked at yet) or no (not accepted).
     await sql`ALTER TABLE agent_payments ADD COLUMN IF NOT EXISTS slip TEXT, ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ok'`;
     // What an agent owes a company is the sum of these lines; below zero the company owes.
@@ -72,7 +72,7 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
         UNION ALL SELECT organization_id, mobile, -amount, -amount_usd FROM agent_payments WHERE status = 'ok'`;
   }
 
-  const showLink = l => ({ mobile: l.mobile, business: l.signed || l.business || '', name: l.name || '', signedUp: !!l.signed, type: l.signed_type || l.type, boats: l.boats, reach: l.reach, islands: l.islands, status: l.status, pay: l.pay, limit: Number(l.owe_mvr), limitUsd: Number(l.owe_usd), commOn: l.comm_on, kind: l.kind, comm: Number(l.comm_mvr), commUsd: Number(l.comm_usd), seats: l.seats });
+  const showLink = l => ({ mobile: l.mobile, business: l.signed || l.business || '', name: l.name || '', signedUp: !!l.signed, type: l.signed_type || l.type, boats: l.boats, reach: l.reach, islands: l.islands, locals: l.locals, status: l.status, pay: l.pay, limit: Number(l.owe_mvr), limitUsd: Number(l.owe_usd), commOn: l.comm_on, kind: l.kind, comm: Number(l.comm_mvr), commUsd: Number(l.comm_usd), seats: l.seats });
   const bankFor = a => ({ name: decryptField(a.bank_name, `agent:${a.mobile}`) || '', number: decryptField(a.bank_number, `agent:${a.mobile}`) || '', usd: decryptField(a.bank_usd, `agent:${a.mobile}`) || '' });
   // Every island the speedboats of a company go to, once.
   const islandsOf = async org => (await sql`SELECT data->'stops' AS stops FROM speed_routes WHERE organization_id = ${org} AND NOT gone ORDER BY created_at`)
@@ -182,17 +182,17 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
     const tripsFor = mobile => async date => {
       await booking.forAgents.keepFilled(null);
       const rows = await sql`
-        SELECT t.*, l.reach, l.islands, b.name AS boat_name, b.seats, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
+        SELECT t.*, l.reach, l.islands, l.locals, b.name AS boat_name, b.seats, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
         FROM agent_links l JOIN organizations o ON o.id = l.organization_id JOIN speed_trips t ON t.organization_id = o.id JOIN boats b ON b.id = t.boat_id
         WHERE l.mobile = ${mobile} AND l.status = 'active' AND o.status = 'active' AND b.status = 'active' AND b.seats IS NOT NULL AND (l.boats IS NULL OR l.boats @> to_jsonb(t.boat_id))
           AND t.status = 'open' AND t.step = 0 AND t.day >= ${today()} AND (${date}::text IS NULL OR t.day = ${date}) ORDER BY t.day, t.leaves LIMIT 3000`;
-      return rows.filter(t => reaches(t, t.run.stops));
+      return rows.filter(t => reaches(t, t.run.stops) && priced(t, t.run.fares));
     };
     // The trip and the terms, or null after answering. `v`: { from, to }.
     async function sellable(req, res, v){
       const t = await booking.forAgents.tripRow(req.params.tripId);
       const [l] = t ? await sql`SELECT * FROM agent_links WHERE organization_id = ${t.organization_id} AND mobile = ${req.mobile} AND status = 'active'` : [];
-      if(l && (!l.boats || l.boats.includes(t.boat_id)) && t.org_status === 'active' && t.boat_status === 'active' && reaches(l, t.run.stops, Number(v.from), Number(v.to))) return { t, link: { ...showLink(l), organizationId: t.organization_id, business: req.agent.business } };
+      if(l && (!l.boats || l.boats.includes(t.boat_id)) && t.org_status === 'active' && t.boat_status === 'active' && reaches(l, t.run.stops, Number(v.from), Number(v.to)) && priced(l, t.run.fares, Number(v.from), Number(v.to))) return { t, link: { ...showLink(l), organizationId: t.organization_id, business: req.agent.business } };
       no(res, 404, 'This trip is no longer here.');
       return null;
     }
@@ -200,7 +200,7 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
       if(!(await switches.all()).agentTickets) return res.json({ ok:true, closed: true, stops: [], today: today() });
       res.json({ ok:true, stops: booking.forAgents.stopNames(await tripsFor(req.mobile)(null)), today: today() });
     }));
-    app.get(`${at}/trips`, often, ...own, answer((req, res) => booking.forAgents.findTrips(req, res, tripsFor(req.mobile), (t, from, to) => reaches(t, t.run.stops, from, to))));
+    app.get(`${at}/trips`, often, ...own, answer((req, res) => booking.forAgents.findTrips(req, res, tripsFor(req.mobile), (t, from, to) => reaches(t, t.run.stops, from, to) && priced(t, t.run.fares, from, to))));
     app.get(`${at}/trips/:tripId`, often, ...own, answer(async (req, res) => {
       const x = await sellable(req, res, req.query);
       if(x) await booking.forAgents.showSeats(req, res, x.t, x.link);
@@ -269,9 +269,9 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
       const was = await linkRow(org, mobile);
       if(!d.business && !(was && (was.signed || was.business)) && !(await sql`SELECT 1 FROM agents WHERE mobile = ${mobile}`).length) return no(res, 400, 'Enter the name of the guesthouse or agency.');
       await sql`
-        INSERT INTO agent_links AS l (organization_id, mobile, business, pay, owe_mvr, owe_usd, kind, comm_mvr, comm_usd, seats, added_by, type, boats, comm_on, reach, islands)
-        VALUES (${org}, ${mobile}, ${d.business}, ${d.pay}, ${d.limit}, ${d.limitUsd}, ${d.kind}, ${d.comm}, ${d.commUsd}, ${d.seats}, ${await nameOf(req.session, req.boatId)}, ${d.type}, ${boats}::jsonb, ${d.commOn}::boolean, ${d.reach}, ${JSON.stringify(d.islands)}::jsonb)
-        ON CONFLICT (organization_id, mobile) DO UPDATE SET business = COALESCE(NULLIF(${d.business}, ''), l.business), pay = ${d.pay}, owe_mvr = ${d.limit}, owe_usd = ${d.limitUsd}, kind = ${d.kind}, comm_mvr = ${d.comm}, comm_usd = ${d.commUsd}, seats = ${d.seats}, type = ${d.type}, boats = ${boats}::jsonb, comm_on = ${d.commOn}::boolean, reach = ${d.reach}, islands = ${JSON.stringify(d.islands)}::jsonb, status = CASE WHEN l.status = 'gone' THEN 'active' ELSE l.status END`;
+        INSERT INTO agent_links AS l (organization_id, mobile, business, pay, owe_mvr, owe_usd, kind, comm_mvr, comm_usd, seats, added_by, type, boats, comm_on, reach, islands, locals)
+        VALUES (${org}, ${mobile}, ${d.business}, ${d.pay}, ${d.limit}, ${d.limitUsd}, ${d.kind}, ${d.comm}, ${d.commUsd}, ${d.seats}, ${await nameOf(req.session, req.boatId)}, ${d.type}, ${boats}::jsonb, ${d.commOn}::boolean, ${d.reach}, ${JSON.stringify(d.islands)}::jsonb, ${d.locals}::boolean)
+        ON CONFLICT (organization_id, mobile) DO UPDATE SET business = COALESCE(NULLIF(${d.business}, ''), l.business), pay = ${d.pay}, owe_mvr = ${d.limit}, owe_usd = ${d.limitUsd}, kind = ${d.kind}, comm_mvr = ${d.comm}, comm_usd = ${d.commUsd}, seats = ${d.seats}, type = ${d.type}, boats = ${boats}::jsonb, comm_on = ${d.commOn}::boolean, reach = ${d.reach}, islands = ${JSON.stringify(d.islands)}::jsonb, locals = ${d.locals}::boolean, status = CASE WHEN l.status = 'gone' THEN 'active' ELSE l.status END`;
       if(!was || was.status === 'gone') notices.agentAdded(org, mobile);
       res.json({ ok:true, mobile });
     }));

@@ -266,7 +266,8 @@ const pageLink = siteLink;
 const usdWord = n => `USD\u00a0${Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const priceWord = (n, usd) => usd ? usdWord(n) : fmtMoney(n);
 const bothWord = (mvr, usd) => usd ? (mvr ? `${fmtMoney(mvr)} + ${usdWord(usd)}` : usdWord(usd)) : fmtMoney(mvr);
-const fareWord = f => f.usd ? tf('Local {a}, tourist {b}', { a: fmtMoney(f.local), b: usdWord(f.usd) }) : tf('Local {a}, no tourist price', { a: fmtMoney(f.local) });
+// `who`: what an agent may sell, 'tourists' or 'both' with the tourists first.
+const fareWord = (f, who) => who && f.usd ? (who === 'tourists' ? tf('Tourist {a}', { a: usdWord(f.usd) }) : tf('Tourist {a}, local {b}', { a: usdWord(f.usd), b: fmtMoney(f.local) })) : f.usd ? tf('Local {a}, tourist {b}', { a: fmtMoney(f.local), b: usdWord(f.usd) }) : tf('Local {a}, no tourist price', { a: fmtMoney(f.local) });
 
 /* ---------------- Seats ----------------
    { port: { rows, cols }, star: { rows, cols }, off: ['p-6-0'] }. Numbered from
@@ -357,11 +358,12 @@ function kindPrice(x, f, k){
 const kindCost = (x, f, k) => { const n = kindPrice(x, f, k); return n ? priceWord(n, k.includes('v')) : t('free'); };
 // Who can be sold a ticket: [letters, words].
 function kindsOf(x, f){
-  const people = [['', t('Local')], ...(f.usd ? [['v', t('Tourist')]] : [])], little = ['c', 'i'].filter(l => sellsTo(x, l));
+  const local = ['', t('Local')], tourist = f.usd ? [['v', t('Tourist')]] : [], people = x.who === 'tourists' ? tourist : x.who ? [...tourist, local] : [local, ...tourist], little = ['c', 'i'].filter(l => sellsTo(x, l));
   return [...people, ...little.flatMap(l => people.map(([k, w]) => [k + l, `${w} ${littleWord(x, l)}`]))];
 }
 // "Child, 2 to 11: MVR 50.00, tourist USD 8.00"
 const littleFares = (x, f) => ['c', 'i'].filter(l => sellsTo(x, l)).map(l => {
   const local = kindCost(x, f, l), tourist = f.usd ? kindCost(x, f, 'v' + l) : '';
+  if(x.who && tourist) return `${upper(littleWord(x, l))}: ${x.who === 'tourists' || tourist === local ? tourist : tf('tourist {a}, local {b}', { a: tourist, b: local })}`;
   return `${upper(littleWord(x, l))}: ${tourist && tourist !== local ? tf('{a}, tourist {b}', { a: local, b: tourist }) : local}`;
 });
