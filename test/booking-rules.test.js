@@ -69,7 +69,8 @@ test('when a seat can still be sold', () => {
   assert.equal(r.selling(t, 0, true, at - 31 * 60000), true);
   assert.equal(r.selling(t, 0, true, at - 29 * 60000), false);
   assert.deepEqual([r.selling(t, 0, true, at - 29 * 60000, 15 * 60000), r.selling(t, 0, true, at - 31 * 60000, 3600000), r.selling(t, 0, true, at - 1, 0)], [true, false, true]);
-  assert.equal(r.selling(t, 0, false, at + 3600000), true); // the boat is late and still here
+  assert.deepEqual([r.selling(t, 0, false, at + 3599999), r.selling(t, 0, false, at + 3600000)], [true, false]); // it may be late, for an hour
+  assert.deepEqual([r.overdue(t, at + 3599999), r.overdue(t, at + 3600000), r.overdue({ ...t, status: 'sea', step: 1 }, at + 9e6), r.overdue({ ...t, status: 'cancelled' }, at + 9e6)], [false, true, false, false]);
   const sea = { ...t, status: 'sea', step: 1 };
   assert.deepEqual([r.selling(sea, 0, false, at), r.selling(sea, 1, false, at), r.selling(sea, 1, true, at)], [false, false, false]);
   assert.deepEqual([r.nextStep(t).leaving, r.nextStep(sea).status, r.nextStep({ ...sea, step: 3 }).status], [true, 'sea', 'done']);

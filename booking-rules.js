@@ -180,8 +180,12 @@ function nextStep(trip){
   return { step, status: step >= lastStep(trip) ? 'done' : 'sea', leaving: step % 2 === 1 };
 }
 // Can a seat from this stop still be sold? Not once the boat has left its first stop.
+// Nobody marked it as leaving within an hour of its time: it is closed, and
+// goes only at a new time.
+const LATEST = 60 * 60000;
+const overdue = (trip, now = Date.now()) => trip.status === 'open' && !trip.step && now >= leavesAt(trip) + LATEST;
 function selling(trip, from, isPublic, now, closes = PUBLIC_CLOSES){
-  if(trip.status !== 'open' || trip.step > 2 * from) return false;
+  if(overdue(trip, now) || trip.status !== 'open' || trip.step > 2 * from) return false;
   return !isPublic || now < leavesAt(trip) - closes;
 }
 // When passengers may come on board: some minutes before it leaves.
@@ -216,6 +220,6 @@ function cleanParcel(raw, run){
 
 module.exports = {
   HOLD_HOURS, BOARD_MINS, boards, boardingOpen, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
-  leavesAt, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
+  leavesAt, LATEST, overdue, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
   TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

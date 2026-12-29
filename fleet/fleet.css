@@ -472,6 +472,10 @@ html[data-theme="dark"] .ticket-code .sf-qr{ margin:0 auto 8px; }
 @media (pointer:coarse){ #sf-form:has(input:focus) .sf-foot{ position:static; } }
 @media (max-height:480px){ .sf-foot{ position:static; } }
 
+/* The buttons of a whole page, as wide as the page. */
+.page-foot{ margin:6px calc(-1 * var(--foot-out,16px)) 0;padding:12px var(--foot-out,16px); }
+.page-foot > .fl-pair{ margin:0; }
+
 /* My work: a month, and the day that was tapped under it */
 .week.month-cal{ margin-top:0; }
 .month-cal > span{ text-align:center;font-size:max(10.5px,calc(11.5px * var(--en-scale)));color:var(--ink-soft);padding-bottom:2px; }
@@ -482,3 +486,7 @@ html[data-theme="dark"] .ticket-code .sf-qr{ margin:0 auto 8px; }
 .month-cal button.asked{ border:1.5px dashed var(--ink-soft); }
 .month-cal button[aria-pressed="true"]{ outline:2px solid var(--brand);outline-offset:0; }
 @media (max-width:359px){ .month-cal{ gap:3px; } .month-cal b{ font-size:10.5px;letter-spacing:-.2px; } }
+
+/* The notifications under the bell */
+.bell-tip{ position:absolute;width:16px;height:16px;transform:rotate(45deg);border-radius:4px;background:var(--card); }
+.under-bell > .set-box{ position:relative; }

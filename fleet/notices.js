@@ -150,7 +150,7 @@ function closeNotices(){
 }
 function openNotices(){
   if(typeof adminArea !== 'undefined' && adminArea.isOpen()){ adminArea.stale(); adminArea.go('notes'); return; }
-  noticesPopup('Notifications', '<div id="notices-list"></div>');
+  noticesPopup('Notifications', '<div id="notices-list"></div>', true);
   drawList();
   loadNotices().then(seenNotices);
 }
@@ -159,18 +159,30 @@ function openNoticeSettings(){
   noticesPopup('Notification settings', '<div id="notices-phone"></div>');
   drawPhone();
 }
-function noticesPopup(title, inside){
+// The list opens under the bell, with a small tip that points at it.
+function underBell(){
+  const overlay = document.querySelector('#notices-overlay.under-bell'), r = document.getElementById('header-bell').getBoundingClientRect();
+  if(!overlay || !r.width) return;
+  const right = innerWidth > 600 ? Math.max(12, innerWidth - r.right - 8) : 12;
+  overlay.style.padding = `${r.bottom + 10}px ${right}px 16px 12px`;
+  const tip = overlay.querySelector('.bell-tip');
+  tip.style.left = `${r.left + r.width / 2 - 8}px`; tip.style.top = `${r.bottom + 3}px`;
+}
+window.addEventListener('resize', underBell);
+function noticesPopup(title, inside, bell){
   closeNotices();
   const overlay = document.createElement('div');
   overlay.id = 'notices-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:flex-start;justify-content:center;padding:calc(env(safe-area-inset-top) + 56px) 16px 16px;';
-  overlay.innerHTML = `
+  if(bell){ overlay.className = 'under-bell'; overlay.style.justifyContent = 'flex-end'; }
+  overlay.innerHTML = `${bell ? '<i class="bell-tip"></i>' : ''}
     <div class="panel set-box" role="dialog" aria-modal="true" aria-labelledby="notices-title">
       <div class="set-head"><h3 id="notices-title">${t(title)}</h3><button type="button" class="set-close" aria-label="${t('Close')}">\u2715</button></div>
       ${inside}
     </div>`;
   lockBodyScroll();
   document.body.appendChild(overlay);
+  underBell();
   overlay.addEventListener('click', e => {
     if(e.target === overlay || e.target.closest('.set-close')) return closeNotices();
     const line = e.target.closest('[data-notice]');
@@ -183,7 +195,7 @@ function drawPhone(){
   if(!el) return;
   const now = phoneState(), says = { home: `To get notifications on this iPhone: tap${HOME_STEPS.slice(3)}`, blocked: 'Notifications are blocked on this phone. Allow them for seePlan in the settings of the phone or browser.', no: 'This browser can\u2019t show notifications. You still see them behind the bell.' }[now];
   el.innerHTML = says ? `<p class="sub notice-tip">${t(says)}</p>`
-    : `<div class="sf-list"><button type="button" role="switch" class="fl-line sf-switch" data-phone aria-checked="${now === 'on'}"><div><b>${t('On this phone')}</b><small>${t('Also when the app is closed')}</small></div><i></i></button></div>`;
+    : `<div class="sf-list"><button type="button" role="switch" class="fl-line sf-switch" data-phone aria-checked="${now === 'on'}"><div><b>${t(matchMedia('(min-width:1024px) and (pointer:fine)').matches ? 'On this computer' : 'On this phone')}</b><small>${t('Also when the app is closed')}</small></div><i></i></button></div>`;
 }
 function drawList(){
   const el = document.getElementById('notices-list');
