@@ -450,8 +450,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     await t.test('an owner confirms the number once, then number and password', async () => {
       await q('DELETE FROM confirmed_pins WHERE mobile = $1', [E.mobile]); // signed up before a code was asked for
       await q("DELETE FROM customer_codes WHERE mobile = $1", [E.mobile]);
-      const me = { mobile: E.mobile, pin: E.passkey }, n = count(), start = await post(at + 'start', me);
-      assert.deepEqual([start.next, start.boat, count() - n], ['pin', true, 0]);
+      const me = { mobile: E.mobile, pin: E.passkey }, n = count();
       assert.equal((await post(at + 'pin', { ...me, pin: 'wrong-one' })).status, 401);
       assert.equal(count(), n);
       const ask = await post(at + 'pin', me);
@@ -467,6 +466,29 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.ok([401, 403].includes((await get('/api/org/me', again.token)).status));
       assert.equal((await post('/api/org-login', { mobile: E.mobile, passkey: E.passkey })).status, 200);
     });
+    await t.test('the first time a code and a PIN of their own, then that PIN', async () => {
+      const F = await signUp(), who = { mobile: F.mobile }, n = (await ready(F.mobile), count()), first = await post(at + 'start', who);
+      assert.deepEqual([first.next, first.boat, first.isNew, count() - n], ['code', true, false, 1]);
+      const code = last();
+      assert.equal((await post(at + 'code', { ...who, code: code === '111112' ? '111113' : '111112', pin: '482913' })).status, 400);
+      const inside = await post(at + 'code', { ...who, code, pin: '482913' });
+      assert.deepEqual([inside.name, await tickets(inside)], ['Owner', 200]);
+      const again = await post(at + 'start', who);
+      assert.deepEqual([again.next, again.boat, count() - n], ['pin', false, 1]);
+      assert.ok((await post(at + 'pin', { ...who, pin: '482913' })).token);
+      assert.ok([401, 403].includes((await get('/api/org/me', inside.token)).status));
+      // The boat's own sign-in did not change, and this PIN does not open it.
+      assert.equal((await post('/api/org-login', { ...who, passkey: F.passkey })).status, 200);
+      assert.equal((await post('/api/org-login', { ...who, passkey: '482913' })).status, 401);
+      // A manager gets a code too; so does anybody who forgot the PIN.
+      await setSettings(F, s => { s.managerUsers = [{ id: 'mira-9', name: 'Mira', mobile: '7806633', pin: '5555' }]; });
+      await get(`/api/staff/${F.boatId}`, F.token);
+      assert.equal((await post(at + 'start', { mobile: '7806633' })).next, 'code');
+      await ready(F.mobile);
+      assert.equal((await post(at + 'start', { ...who, newCode: true })).next, 'code');
+      assert.ok((await post(at + 'code', { ...who, code: last(), pin: '715246' })).token);
+      assert.equal((await post(at + 'pin', { ...who, pin: '482913' })).status, 401);
+    });
     await t.test('staff who registered with a code need no other one, until the PIN changes', async () => {
       const mobile = '7806611', base = `/api/staff/${E.boatId}/people`, me = { mobile, pin: '582913' };
       assert.equal((await post(base, { id: 'both-sides-1', name: 'Zed', mobile, job: 'crew', boatId: E.boatId }, E.token)).status, 200);
@@ -474,6 +496,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await post('/api/staff-signin/start', { mobile });
       assert.ok((await post('/api/staff-signin/code', { ...me, code: last() })).token);
       const n = count(), r = await post(at + 'pin', me);
+      assert.equal((await post(at + 'start', { mobile })).next, 'pin');
       assert.deepEqual([r.name, await tickets(r), count() - n], ['Zed', 200, 0]);
       const { pin } = await post(`${base}/both-sides-1/pin`, {}, E.token); // the owner knows this one
       assert.equal((await post(at + 'pin', me)).status, 401);
@@ -493,8 +516,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(at + 'pin', { mobile, pin: '482913' })).name, 'Sana');
       assert.equal((await post(at + 'pin', { mobile, pin: '5555', code: last() })).name, 'Mona');
       assert.ok((await post(at + 'pin', { mobile, pin: '5555' })).token);
-      assert.equal((await post(at + 'pin', { mobile, pin: '482913' })).status, 401); // one account, one PIN
-      assert.equal((await q('SELECT 1 FROM customers WHERE mobile = $1', [mobile])).length, 0);
+      assert.ok((await post(at + 'pin', { mobile, pin: '482913' })).token); // the PIN they chose goes on working
     });
     await t.test('one number makes one account', async () => {
       const F = await signUp(), G = await signUp(), rows = async m => (await q('SELECT 1 FROM customers WHERE mobile = $1', [m])).length;
@@ -502,10 +524,8 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const up = (mobile, passkey) => newCompany({ boatName: 'One ' + mobile + passkey, ownerName: 'Ann', mobile, passkey });
       const add = (o, id, mobile) => post(`/api/staff/${o.boatId}/people`, { id, name: 'Kay', mobile, job: 'crew', boatId: o.boatId }, o.token);
       const register = async (mobile, boatId) => { const s = await post('/api/staff-signin/start', { mobile, boatId }); return s.status === 200 ? post('/api/staff-signin/code', { mobile, boatId, code: last(), pin: '715246' }) : s; };
-      // An owner can't sign up again as a customer, owner or staff.
+      // An owner can't sign up again as an owner or staff.
       const n = count();
-      assert.equal((await post(at + 'start', { mobile: F.mobile, newCode: true })).status, 409);
-      assert.equal((await post(at + 'code', { mobile: F.mobile, code: '111119', pin: '482913', name: 'X' })).status, 409);
       for(const m of [F.mobile, '+960 ' + F.mobile.slice(0, 3) + ' ' + F.mobile.slice(3)]) assert.equal((await up(m, 'secret1')).status, 409, m);
       assert.equal((await add(F, 'one-own-1', F.mobile)).status, 200); // on the list is fine, a sign-in is not
       assert.equal((await register(F.mobile, F.boatId)).status, 409);
@@ -539,7 +559,8 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const no = await up('7806704', '999991');
       assert.deepEqual([no.status, /same PIN/.test(no.error), await rows('7806704')], [409, true, 1]);
       assert.equal((await up('7806704', '482913')).status, 200);
-      assert.equal(await rows('7806704'), 0);
+      assert.equal(await rows('7806704'), 1);
+      assert.equal((await post(at + 'start', { mobile: '7806704' })).next, 'pin');
       assert.ok((await post(at + 'pin', { mobile: '7806704', pin: '482913' })).token);
       // A person whose number is changed to one that signs in already.
       assert.equal((await call('PUT', `/api/staff/${G.boatId}/people/one-kay-2`, { token: G.token, body: { name: 'Kay', mobile: '7806703', job: 'crew', boatId: G.boatId } })).status, 409);

@@ -81,8 +81,7 @@ module.exports = function createBoatNumbers({ sql, auth, staff, staffSignIn, has
         const other = (await staff.accounts(mobile)).some(x => x.kind !== 'owner' || x.organizationId !== org);
         return other ? 'This number already signs in to a boat. Use another number.' : '';
       },
-      // The code proves the number is theirs, so a customer account it had
-      // becomes this one, as when an owner signs up.
+      // The code proves the number is theirs. A PIN it had for tickets goes on working.
       async save(req, mobile){
         const { organizationId } = req.session;
         const [o] = await sql`SELECT mobile, contact_number, passkey_hash FROM organizations WHERE id = ${organizationId}`;
@@ -90,7 +89,6 @@ module.exports = function createBoatNumbers({ sql, auth, staff, staffSignIn, has
         // The company keeps the number customers see until that one is changed.
         await sql.transaction([
           sql`UPDATE organizations SET mobile = ${mobile}, contact_number = COALESCE(NULLIF(trim(contact_number), ''), ${o.mobile}) WHERE id = ${organizationId}`,
-          sql`DELETE FROM customers WHERE mobile = ${mobile}`,
         ]);
         await staffSignIn.confirmPin(mobile, o.passkey_hash);
         return { number: mobile };

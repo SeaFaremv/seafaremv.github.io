@@ -1,9 +1,11 @@
 // Customers who sign in to pay for seats a boat booked for them, and to see
 // their tickets. A new mobile number gets a code by text message and signs up
-// with a name and a PIN; after that, number and PIN. Whoever signs in to a boat
-// already (owner, manager, staff) uses the PIN they have. Unless that number
-// was confirmed with a code before, they are asked for one the first time:
-// anybody can type any number when they sign up a boat or add a person.
+// with a name and a PIN; after that, number and PIN. Agents sign in the same
+// way. So does whoever signs in to a boat already: a code the first time, and a
+// PIN of their own for this side. Staff who chose their PIN with a code use that
+// one. The boat's PIN or password opens this side too, once the number was
+// confirmed with a code: anybody can type any number when they sign up a boat
+// or add a person.
 const crypto = require('crypto');
 const access = require('./access');
 const sms = require('./sms');
@@ -12,7 +14,6 @@ const { text, maldivesDay } = require('./fleet-rules');
 
 const CODE_MINUTES = 10, CODE_TRIES = 5, WAIT_SECONDS = 60, CODES_AN_HOUR = 5;
 const STRANGERS_AN_HOUR = 100; // codes to numbers no boat has booked for
-const HAS_ONE = 'This number already has an account. Get a new PIN where you sign in to your boat, then use it here.';
 const EASY = /^(\d)\1+$|^(123456|654321|012345|123123)$/;
 
 module.exports = function createCustomers({ sql, auth, switches, staff, staffSignIn, hashSecret, verifySecret }){
@@ -41,6 +42,8 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     const [customer] = await sql`SELECT * FROM customers WHERE mobile = ${mobile}`, boat = await staff.accounts(mobile);
     return { mobile, customer, boat, name: (customer || boat[0] || {}).name };
   }
+  // Whether they chose a PIN after a code before, so no code is needed now.
+  const hasPin = async w => !!w.customer || (await Promise.all(w.boat.filter(x => x.kind !== 'owner').map(x => staffSignIn.isConfirmed(w.mobile, x.pin)))).includes(true);
   async function enter(res, mobile, name){
     res.json({ ok:true, token: await auth.createSession({ role: 'customer', userKey: mobile }), name, mobile });
   }
@@ -51,8 +54,8 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     const [busy] = await sql`
       SELECT (SELECT count(*) FROM customer_codes c WHERE c.sent_at > now() - interval '1 hour' AND NOT EXISTS (SELECT 1 FROM speed_bookings b WHERE b.mobile = c.mobile))::int AS strangers,
         EXISTS (SELECT 1 FROM speed_bookings WHERE mobile = ${w.mobile}) AS booked`;
-    if(!w.customer && !busy.booked && busy.strangers >= STRANGERS_AN_HOUR) return no(res, 429, 'Too many requests. Try again in a few minutes.');
-    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'), hash = hashSecret(code), isNew = !w.name;
+    if(!w.customer && !(w.boat && w.boat.length) && !busy.booked && busy.strangers >= STRANGERS_AN_HOUR) return no(res, 429, 'Too many requests. Try again in a few minutes.');
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0'), hash = hashSecret(code), about = { isNew: !w.name, boat: !!(w.boat && w.boat.length) };
     // One row a number, so two taps at once send one message (see staff-signin-api.js).
     const sent = await sql`
       INSERT INTO customer_codes AS c (mobile, code_hash) VALUES (${w.mobile}, ${hash})
@@ -63,7 +66,7 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
       RETURNING sends`;
     if(!sent.length){
       const [c] = await sql`SELECT ceil(extract(epoch FROM sent_at - now()))::int + ${WAIT_SECONDS}::int AS wait FROM customer_codes WHERE mobile = ${w.mobile}`;
-      if(c && c.wait > 0) return res.json({ ok:true, next, isNew, early: true, waitSeconds: c.wait });
+      if(c && c.wait > 0) return res.json({ ok:true, next, ...about, early: true, waitSeconds: c.wait });
       return no(res, 429, 'You asked for too many codes. Try again after 1 hour.');
     }
     try{ await sms.sendCode(w.mobile, code); }
@@ -72,7 +75,7 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
       await sql`UPDATE customer_codes SET code_hash = '', sends = sends - 1, sent_at = now() - make_interval(secs => ${WAIT_SECONDS}) WHERE mobile = ${w.mobile} AND code_hash = ${hash}`;
       return no(res, 502, 'The code could not be sent. Try again in a moment.');
     }
-    res.json({ ok:true, next, isNew, waitSeconds: WAIT_SECONDS });
+    res.json({ ok:true, next, ...about, waitSeconds: WAIT_SECONDS });
   }
   // True when the code is right, or null after answering. The try is counted
   // before the code is looked at, and a code works once; with `keep` it is only
@@ -93,8 +96,7 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     app.post(`${at}/start`, limit('customer-start', 20, 60), answer(async (req, res) => {
       const w = await findCustomer(req, res);
       if(!w) return;
-      if(w.name && req.body.newCode !== true) return res.json({ ok:true, next: 'pin', boat: w.boat.length > 0 });
-      if(w.boat.length && !w.customer) return no(res, 409, HAS_ONE);
+      if(req.body.newCode !== true && await hasPin(w)) return res.json({ ok:true, next: 'pin', boat: !w.customer });
       if(!w.name && !(await switches.all()).newCustomers) return switches.refuse(res, 'newCustomers');
       await giveCode(res, w, 'code');
     }));
@@ -102,7 +104,6 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     app.post(`${at}/code`, limit('customer-code', 40, 60), answer(async (req, res) => {
       const w = await findCustomer(req, res), { code, pin } = req.body || {}, name = w && (w.name || text(req.body.name, 80));
       if(!w) return;
-      if(w.boat.length && !w.customer) return no(res, 409, HAS_ONE);
       if(!w.name && !(await switches.all()).newCustomers) return switches.refuse(res, 'newCustomers');
       if(!name) return no(res, 400, 'Enter your name.');
       if(!/^\d{6}$/.test(String(pin || ''))) return no(res, 400, 'Choose a PIN of 6 numbers.');
@@ -128,7 +129,6 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
         if(!(await goodCode(res, w, req.body.code))) return;
         await staffSignIn.confirmPin(w.mobile, fits[0].pin);
       }
-      if(!own && w.customer) await sql`DELETE FROM customers WHERE mobile = ${w.mobile}`; // from now on only the boat's PIN
       await enter(res, w.mobile, own ? w.customer.name : fits[0].name);
     }));
 
@@ -147,7 +147,7 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     }));
   }
   // Somebody signs up a boat with their customer number: the same PIN shows it
-  // is theirs, and the customer account becomes the owner's. Answers the
+  // is theirs, and it goes on opening their tickets. Answers the
   // request itself and returns null when it can't be done.
   async function becomeOwner(req, res, mobile, pin){
     const [c] = await sql`SELECT pin FROM customers WHERE mobile = ${mobile}`;
@@ -156,7 +156,7 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
     if(!right) return null;
     if(!verifySecret(pin, c.pin)) return no(res, 409, 'This number already has a customer account. Enter the same PIN you use for it.'), null;
     await right();
-    return async stored => { await staffSignIn.confirmPin(mobile, stored); await sql`DELETE FROM customers WHERE mobile = ${mobile}`; };
+    return stored => staffSignIn.confirmPin(mobile, stored);
   }
   // A company signs up with a number once a code sent to it comes back. True
   // then; otherwise the request is answered, first by sending that code.
