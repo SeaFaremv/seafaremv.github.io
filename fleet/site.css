@@ -43,14 +43,18 @@
   body.site .cols{ display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px;align-items:start; }
   body.site .cols > div > :first-child{ margin-top:0; }
 
-  /* Cards side by side */
-  body.site:is([data-page="fleet-list"],[data-page="booking"],[data-page="dashboard-plan"],[data-page="people-week"],[data-page="people-roster"],[data-page="shipments"]) #panel:not(:has(> form,> #sf-form,> #fl-form)){ display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;align-content:start;align-items:start; }
+  /* Cards side by side. Rows keep their full height, also when the page is longer than the screen. */
+  body.site:is([data-page="fleet-list"],[data-page="booking"],[data-page="dashboard-plan"],[data-page="people-week"],[data-page="people-roster"],[data-page="shipments"]) #panel:not(:has(> form,> #sf-form,> #fl-form)){ display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;grid-auto-rows:max-content;align-content:start;align-items:start; }
   body.site:is([data-page="fleet-list"],[data-page="booking"],[data-page="dashboard-plan"],[data-page="people-week"],[data-page="people-roster"],[data-page="shipments"]) #panel > :not(.fl-card,.tag){ grid-column:1 / -1; }
   body.site #panel > #page-gear{ grid-column:auto; }
   body.site[data-page="fleet-list"] #panel > .fl-card:not(:has(> .fl-head)){ grid-column:1 / -1; }
   /* The day and the islands side by side over the trips */
   body.site[data-page="booking"] #panel > .leg-bar{ grid-column:2; }
   body.site[data-page="booking"] #panel > .sf-stepper{ grid-column:1;align-self:end; }
+
+  /* A person's other trips scroll in their own box, so the buttons stay in sight under it */
+  body.site .trip-scroll{ max-height:max(206px,calc(100vh - 560px));overflow-y:auto;border:1px solid var(--line);border-radius:14px;margin-bottom:14px;scrollbar-width:thin; }
+  body.site .trip-scroll .fl-list{ margin:0;border:0;border-radius:0;box-shadow:none; }
 
   /* Buttons are as wide as their words, in the middle of the card they belong to */
   body.site #panel .btn:where(:not(.sf-two .btn,.deck-top .btn)){ width:fit-content !important;min-width:150px;max-width:100%;min-height:40px;padding:8px 20px; }

@@ -196,7 +196,7 @@ function bookingHome(data){
     ${legBar(data.trips)}
     ${data.trips.filter(legOf).map(card).join('') || sfEmpty(!data.trips.length || !(leg.from || leg.to) ? t('No trips on this day.') : leg.from && leg.to ? tf('No trip goes from {a} to {b} on this day.', { a: leg.from, b: leg.to }) : tf(leg.from ? 'No trip goes from {a} on this day.' : 'No trip goes to {a} on this day.', { a: leg.from || leg.to }))}
     ${data.trips.length && !data.trips.some(legOf) ? sfBtn(t('Show all trips'), `${arDo('legall')} style="width:100%;margin-bottom:14px;"`) : ''}
-    ${(data.mine || []).length ? sfGroup(t('Your other trips')) + sfList(data.mine.map(x => sfLine(sfWay(x.stops), `${dayName(x.day)}, ${x.leaves}, ${x.boatName}`, '', arGo('trip', x.id)))) : ''}
+    ${(data.mine || []).length ? sfGroup(t('Your other trips')) + `<div class="trip-scroll">${sfList(data.mine.map(x => sfLine(sfWay(x.stops), `${dayName(x.day)}, ${x.leaves}, ${x.boatName}`, '', arGo('trip', x.id))))}</div>` : ''}
     <div class="fl-pair">${data.canSell || (data.can || EVERYTHING).board ? sfBtn(t('Find a ticket'), arGo('find')) : ''}${lead && ready.seats && ready.route ? sfBtn(t('Add a trip'), arDo('newtrip')) : ''}</div>`;
 }
 function findScreen(data){
