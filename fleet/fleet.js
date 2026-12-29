@@ -455,11 +455,11 @@ function boatScreen(b){
   const service = b.service;
   return `${state.role === 'owner' ? backButton('', t('Fleet')) : ''}
     <div class="fl-top" style="margin-bottom:14px;"><div><h2>${escapeHtml(b.name)}</h2><small>${escapeHtml([t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat'), b.details.registration].filter(Boolean).join(', '))}</small></div>${fleetStatus(b)}</div>
-    ${stopNote(b.stopped, 'Clear the fault or finish the repair to use it again.')}
+    <div class="cols"><div>${stopNote(b.stopped, 'Clear the fault or finish the repair to use it again.')}
     <div class="fl-pair"><button type="button" class="btn btn-primary" data-fl-trip>${t(b.kind === 'speedboat' ? 'See trips' : 'Open trip')}</button><button type="button" class="btn btn-ghost" data-fl-form="fuel">${t('Log fuel')}</button></div>
     ${attentionList(b.attention.filter(a => a.code !== 'stopped').map(a => ({ boat: b, a })))}
     ${b.crew ? `<div class="fl-card fl-first" style="margin-top:12px;">${tripsAndCrew(b)}</div>` : ''}
-    <div class="fl-card fl-stats" style="margin-top:12px;">
+    </div><div><div class="fl-card fl-stats" style="margin-top:12px;">
       <div><span>${t('Engine hours')}</span><b>${fleetHours(b.hours)}</b></div>
       <div><span>${t('Next service')}</span><b>${service && service.at !== null && service.left > 0 ? `${tf('at {n} hours', { n: fleetNumber(service.at) })}, ` : ''}${fleetService(service)}</b></div>
       <div><span>${t('Fuel this month')}</span><b>${b.month.litres ? `${fleetNumber(b.month.litres)} L, ${fmtMoney(b.month.total)}` : t('Not entered')}</b></div>
@@ -469,7 +469,7 @@ function boatScreen(b){
       ${row('fuel', 'Fuel and engine hours', b.lastFuel ? `${t('Last fuel')}: ${fleetNumber(b.lastFuel.litres)} L, ${fleetDate(b.lastFuel.at)}` : t('Not entered'))}
       ${row('faults', 'Faults and repairs', b.openFaults || b.repairs ? tf('{a} faults, {b} repairs open', { a: b.openFaults, b: b.repairs }) : t('Nothing open'))}
       ${row('papers', 'Papers', paper ? fleetAttention(paper).title : papers.length ? t('All in date') : t('Not entered'))}
-    </div>${waitingList()}`;
+    </div>${waitingList()}</div></div>`;
 }
 function entryLine(e){
   const d = e.data;

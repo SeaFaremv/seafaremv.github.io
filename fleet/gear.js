@@ -83,6 +83,6 @@ new MutationObserver(() => {
   b.setAttribute('aria-label', say);
   b.innerHTML = uiIcon('gear');
   b.addEventListener('click', openGear);
-  if(panel.firstElementChild.matches('.trip-card,.fl-card,.fl-list,.empty')) b.className = 'alone'; // a page that starts with a card
+  if(panel.firstElementChild.matches('.cols,.trip-card,.fl-card,.fl-list,.empty')) b.className = 'alone'; // a page that starts with a card
   panel.prepend(b);
 }).observe(document.getElementById('panel'), { childList: true });

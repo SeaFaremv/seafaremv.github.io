@@ -198,18 +198,18 @@ function staffHome(data){
   const due = people.flatMap(p => p.papers.filter(x => x.due).map(x => ({ p, x }))), pending = ((state.settings || {}).pendingStaff || []).length;
   const line = p => sfLine(p.name, [t(JOB_NAMES[p.job]), data.boats.length > 1 || !p.boatId ? boatOf(data, p) : ''].filter(Boolean).join(', '), dayPill(p.now), arGo('person', p.id));
   return `${fromSetup ? sfBack(arDo('setup'), t('Setup')) : staffInMore() ? sfBack(arDo('more'), t('More')) : ''}<h2>${t('Staff')}</h2><p class="sub">${people.length === 1 ? tf('1 person, {b} at work today', { b: here }) : tf('{a} people, {b} at work today', { a: people.length, b: here })}</p>
-    ${waiting.length ? sfGroup(t('Leave request')) + waiting.map(l => leaveRequest(data, l)).join('') : ''}
+    <div class="cols"><div>${waiting.length ? sfGroup(t('Leave request')) + waiting.map(l => leaveRequest(data, l)).join('') : ''}
     ${due.length ? sfGroup(t('Needs attention')) + sfList(due.map(({ p, x }) => sfLine(`${p.name}: ${crewPaperName(x)}`, tf('Ends {date}', { date: fmtDMY(x.ends) }), x.ends < data.today ? fleetPill('bad', t('Ended')) : fleetPill('pending', t('Soon')), arGo('person', p.id)))) : ''}
     ${people.length ? sfList(people.map(line)) : sfEmpty(t('Nobody is on the list yet.'))}
     <div class="fl-stack" style="margin-top:0;">${sfBtn(t('Add a person'), arDo('add'))}</div>
-    ${sfList([
+    </div><div>${sfList([
       sfLine(t('Duty roster'), t('Who is on which trip, for each boat'), '', arDo('roster')),
       sfLine(t('Work days'), t('Who works, who is off, extra hours'), '', arGo('week', dayPlus(data.today, -new Date(data.today).getUTCDay()))),
       sfLine(t('Leave'), data.leave.length ? tf('{n} planned or asked for', { n: data.leave.length }) : t('Nobody is on leave'), '', arGo('leave')),
       sfLine(t('Salaries'), monthName(data.today.slice(0, 7)), '', arGo('pay', data.today.slice(0, 7))),
       sfLine(t('Staff settings'), pending ? tf('Staff waiting for approval: {n}', { n: pending }) : t('What each person can use, links and PINs'), pending ? `<span class="badge" style="padding:3px 9px;">${pending}</span>` : '', arDo('settings')),
       state.role === 'manager' ? sfLine(t('My work days and leave'), '', '', arDo('mine')) : '',
-    ].filter(Boolean))}`;
+    ].filter(Boolean))}</div></div>`;
 }
 const crewPaperName = x => x.type === 'other' ? x.name : t(CREW_PAPERS[x.type]);
 function personScreen(data, id){
@@ -218,15 +218,15 @@ function personScreen(data, id){
   const leave = data.leave.filter(l => l.personId === id), today = data.days.find(d => d.personId === id && d.day === data.today);
   return `${personBack(id)}
     <div class="fl-top" style="margin-bottom:14px;"><div><h2>${esc(p.name)}</h2><small>${esc(`${t(JOB_NAMES[p.job])}, ${boatOf(data, p)}`)}</small>${p.mobile ? `<small>${telLink(p.mobile)}</small>` : ''}</div>${dayPill(p.now)}</div>
-    ${p.canEdit ? `<div class="fl-pair">${sfBtn(t(p.now ? 'Change today' : 'Enter today'), arDo('day', `${id}|${data.today}`), 'btn-primary')}${sfBtn(t('Give leave'), arDo('giveleave', id))}</div>` : ''}
+    <div class="cols"><div>${p.canEdit ? `<div class="fl-pair">${sfBtn(t(p.now ? 'Change today' : 'Enter today'), arDo('day', `${id}|${data.today}`), 'btn-primary')}${sfBtn(t('Give leave'), arDo('giveleave', id))}</div>` : ''}
     ${today && (today.overtime || today.holiday) ? `<p class="fl-hint" style="margin:0 0 12px;">${esc([today.overtime ? `${t('Extra hours')}: ${fleetNumber(today.overtime)}` : '', today.holiday ? `${t('Friday or holiday hours')}: ${fleetNumber(today.holiday)}` : ''].filter(Boolean).join(', '))}</p>` : ''}
     ${leave.some(l => l.status === 'waiting') ? leave.filter(l => l.status === 'waiting').map(l => p.canEdit ? leaveRequest(data, l) : '').join('') : ''}
     ${leave.some(l => l.status === 'approved') ? sfGroup(t('Leave')) + sfList(leave.filter(l => l.status === 'approved').map(l => sfLine(t(LEAVE_NAMES[l.kind]), leaveDays(l), '', p.canEdit ? arDo('dropleave', l.id) : ''))) : ''}
     ${leaveLeftCard(p.leaveLeft)}
-    ${papersCard(data, p)}
+    </div><div>${papersCard(data, p)}
     ${sfList([
       p.canEdit && !cameFromSettings ? sfLine(t('Settings'), t('What they can use, sign-in, name, job and boat'), '', arGo('setup', id)) : '',
-    ].filter(Boolean))}`;
+    ].filter(Boolean))}</div></div>`;
 }
 // Everything that is set for one person, on one page.
 function personSettings(data, id){

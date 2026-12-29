@@ -1,0 +1,67 @@
+/* The boat side on a computer: a website. site.js turns it on. */
+#side{ display:contents; }
+#side-more[hidden],#panel > .sf-back[hidden]{ display:none !important; }
+@media screen and (min-width:1024px){
+  body.site .shell{ --gut:max(32px,calc((100% - 1200px) / 2));position:fixed;inset:0;max-width:none;margin:0;padding:0;display:grid;grid-template:auto minmax(0,1fr) / 256px minmax(0,1fr); }
+  body.site header.app-head{ grid-column:1 / -1;border-radius:0;border-inline:0;padding:12px 24px;margin:0;z-index:3; }
+  body.site .brand h1{ font-size:calc(18px * var(--en-scale)); }
+  body.site .mode-toggle#mode-toggle,body.site #gate-area{ display:none !important; }
+
+  /* The menu */
+  body.site #side{ display:block;grid-row:2;overflow-y:auto;padding:16px 12px 20px;border-inline-end:1px solid var(--line);background:var(--glass-bar); }
+  body.site nav.tabs{ display:flex;flex-direction:column;gap:2px;background:none;border:0;border-radius:0;box-shadow:none;margin:0;padding:0;-webkit-backdrop-filter:none;backdrop-filter:none; }
+  body.site nav.tabs button,body.site #side-more button{ display:flex;flex-direction:row;align-items:center;justify-content:flex-start;gap:12px;flex:none;width:100%;min-height:42px;padding:8px 12px;border:0;border-radius:12px;background:none;box-shadow:none;color:var(--ink-soft);font:inherit;font-weight:500;font-size:calc(14.5px * var(--en-scale));line-height:1.3;text-align:start;cursor:pointer; }
+  body.site #side-more button[hidden]{ display:none; }
+  body.site nav.tabs button svg,body.site #side-more button > svg{ width:20px;height:20px;flex:none;color:inherit; }
+  body.site #side-more button > svg.chev{ display:none; }
+  body.site #side-more .grow{ flex:1;min-width:0; }
+  body.site #side-more .end{ flex:none;font-size:calc(12px * var(--en-scale));color:var(--ink-soft); }
+  body.site nav.tabs button:hover,body.site #side-more button:hover{ background:var(--brand-soft);color:var(--ink); }
+  body.site nav.tabs button.active,body.site #side-more button.active{ background:var(--tab-on);color:var(--brand); }
+  body.site nav.tabs button.active::before{ display:none; }
+  body.site nav.tabs .badge{ position:static;margin-inline-start:auto; }
+  body.site #side-more button.danger{ color:var(--red); }
+  body.site #side-more h3{ margin:18px 12px 6px;font-size:calc(12.5px * var(--en-scale));color:var(--ink-soft); }
+  body.site .side-end{ margin-top:16px;padding-top:12px;border-top:1px solid var(--line); }
+  body.site .side-end .made-by{ margin:16px 12px 0;text-align:start; }
+  body.site:not([data-role=staff]) nav.tabs button[data-tab=settings]{ display:none; }
+
+  /* The page */
+  body.site #panel{ grid-row:2;overflow-y:auto;margin:0;border-radius:0;padding:28px var(--gut) 64px;scroll-padding:24px 0; }
+  body.site #page-gear{ inset-inline-end:max(var(--gut),calc(100% - var(--gut) - var(--read)));top:22px; }
+  body.site #page-gear.alone{ margin:-10px 0 2px auto; }
+  body.site #panel h2{ font-size:calc(22px * var(--en-scale)); }
+  /* Lists and forms are as wide as is easy to read, the pages below use it all. */
+  body.site .shell{ --read:760px; }
+  body.site #panel > *{ max-width:var(--read); }
+  body.site:is([data-page^="invoices"],[data-page="shipments"],[data-page$="roster"],[data-page$="week"],[data-page="fleet-list"],[data-page="booking"],[data-page="dashboard"],[data-page="dashboard-plan"],[data-page="settings-menu"],[data-page="settings-setup"],[data-page="settings-reports"]) .shell,
+  body.site .shell:has(#panel > .cols){ --read:100%; }
+  body.site .shell:has(#panel > :is(form,#sf-form,#fl-form)){ --read:760px; }
+  body.site #panel .fl-card.fl-tap:hover{ border-color:var(--brand); }
+
+  /* Two columns */
+  body.site .cols{ display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 28px;align-items:start; }
+  body.site .cols > div > :first-child{ margin-top:0; }
+
+  /* Cards side by side */
+  body.site:is([data-page="fleet-list"],[data-page="booking"],[data-page="dashboard-plan"],[data-page="people-week"],[data-page="people-roster"],[data-page="shipments"]) #panel:not(:has(> form,> #sf-form,> #fl-form)){ display:grid !important;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 18px;align-content:start;align-items:start; }
+  body.site:is([data-page="fleet-list"],[data-page="booking"],[data-page="dashboard-plan"],[data-page="people-week"],[data-page="people-roster"],[data-page="shipments"]) #panel > :not(.fl-card,.tag){ grid-column:1 / -1; }
+  body.site #panel > #page-gear{ grid-column:auto; }
+  body.site[data-page="fleet-list"] #panel > .fl-card:not(:has(> .fl-head)){ grid-column:1 / -1; }
+  /* The day and the islands side by side over the trips */
+  body.site[data-page="booking"] #panel > .leg-bar{ grid-column:2; }
+  body.site[data-page="booking"] #panel > .sf-stepper{ grid-column:1;align-self:end; }
+
+  /* Signing in */
+  body.site-gate:not(.site,.admin-mode) .shell{ position:fixed;inset:0;max-width:none;margin:0;padding:0;display:grid;grid-template:auto minmax(0,1fr) / minmax(0,5fr) minmax(0,6fr); }
+  body.site-gate:not(.site,.admin-mode) .shell::before{ content:'Your boats, trips, tickets, cargo and staff in one place';grid-area:1 / 1 / 3 / 2;display:flex;align-items:flex-end;padding:0 56px 72px;color:#04302F;font-size:calc(30px * var(--en-scale));line-height:1.3;background:linear-gradient(160deg,#BFF3EE,#2FD1C5 70%,#1FB4AA); }
+  body.site-gate:not(.site,.admin-mode) header.app-head{ grid-area:1 / 2;border:0;border-radius:0;margin:0;padding:20px 32px 0;background:none;box-shadow:none;-webkit-backdrop-filter:none;backdrop-filter:none; }
+  body.site-gate:not(.site,.admin-mode) #gate-area{ grid-area:2 / 2;overflow-y:auto;padding:24px; }
+  body.site-gate:not(.site,.admin-mode) #gate-area > :first-child{ margin-inline:auto; }
+
+  /* The settings, side by side */
+  .set-page{ display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:26px 24px;align-items:start;margin-top:18px; }
+  .set-page h3{ display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:calc(16px * var(--en-scale)); }
+  .set-page h3 svg{ width:20px;height:20px;color:var(--brand); }
+  .set-page .sf-list{ margin:0; }
+}

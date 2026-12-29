@@ -630,7 +630,7 @@ function autoBlurOnAutofill(input){
 // this lock is actually needed to stop the page behind a modal from
 // scrolling) is untouched.
 function isMobileAppShell(){
-  return window.matchMedia('(max-width:900px)').matches;
+  return window.matchMedia('(max-width:900px)').matches || !!window.siteOn?.(); // on a computer the page scrolls by itself too
 }
 function lockBodyScroll(){
   if(_scrollLockCount === 0 && !isMobileAppShell()){
@@ -6480,7 +6480,7 @@ function renderDashboard(){
       <div class="list-head"><h3>${t('On board')}</h3></div>
       <div class="sf-list">${per.map(([isl,l]) => `<button type="button" class="sf-row" data-go-island="${escapeHtml(isl)}"><span class="grow">${escapeHtml(isl)}</span><span class="end">${l.length}</span>${uiIcon('chev','chev')}</button>`).join('')}</div>` : '';
   }
-  panel.innerHTML = renderTripCard(trip) + coming + body + (leftoverNote ? `<div style="margin-top:18px;">${leftoverNote}</div>` : '');
+  panel.innerHTML = `<div class="cols"><div>${renderTripCard(trip)}</div><div>${coming}${body}${leftoverNote ? `<div style="margin-top:18px;">${leftoverNote}</div>` : ''}</div></div>`;
   wireTripCard(panel);
   window.wirePlan?.(panel);
   if(trip.plan && trip.active && !trip.googleSheetId && isTripLead() && !_sheetAsked.has(trip.id)){ _sheetAsked.add(trip.id); createGoogleSheetForTrip(trip); }
@@ -6884,40 +6884,52 @@ function openTicketShop(){ location.href = siteLink('customer'); }
 function moreRow(icon, label, attr, end, cls){
   return `<button type="button" class="sf-row ${cls||''}" ${attr}>${uiIcon(icon)}<span class="grow">${t(label)}</span>${end ? `<span class="end">${end}</span>` : ''}${cls ? '' : uiIcon('chev','chev')}</button>`;
 }
-function renderMore(){
-  const panel = document.getElementById('panel');
-  const owner = state.role === 'owner';
-  const unpaid = state.shipments.filter(isUnpaid);
-  const speed = window.isSpeedboat?.();
-  const both = window.ownsBoth?.(), trips = speed || both;
-  const group = (title, rows) => rows.some(Boolean) ? `${title ? `<div class="sf-group">${t(title)}</div>` : ''}<div class="sf-list">${rows.join('')}</div>` : '';
-  // The pages of every day, where things are entered; all settings are in one popup.
-  panel.innerHTML = `
-    <h2>${t('More')}</h2>
-    ${group('Boats', [
+// The pages of every day, where things are entered; all settings are in one popup.
+// On a computer they stand in the menu at the side (fleet/site.js).
+// `all`: the pages of the supply boat too while a speedboat of the same owner is open.
+function moreGroups(all){
+  const owner = state.role === 'owner', unpaid = state.shipments.filter(isUnpaid), speed = window.isSpeedboat?.(), both = window.ownsBoth?.(), trips = speed || both, cargo = !speed || (all && both);
+  return [
+    ['Boats', [
       moreRow('fuel','Fuel and engine hours','data-record="fuel"'),
       moreRow('tool','Faults and repairs','data-record="faults"'),
-    ])}${group('Staff', [
+    ]],
+    ['Staff', [
       (!speed || both) && moreRow('people','Staff','data-go="people"'),
       moreRow('route','Duty roster','data-act="roster"'),
-    ].map(x => x || ''))}${group('Money and customers', [
+    ]],
+    ['Money and customers', [
       owner && moreRow('report','Money in and out','data-go="money"'),
-      !speed && moreRow('money','Invoices','data-go="invoices"', unpaid.length ? `${fmtMoney(sumTotal(unpaid))} ${t('Unpaid')}` : ''),
-      !speed && moreRow('report','Reports','data-sub="reports"'),
-      owner && !speed && moreRow('qr','Customers and boat QR code','data-sub="customers"'),
+      cargo && moreRow('money','Invoices','data-go="invoices"', unpaid.length ? `${fmtMoney(sumTotal(unpaid))} ${t('Unpaid')}` : ''),
+      cargo && moreRow('report','Reports','data-sub="reports"'),
+      owner && cargo && moreRow('qr','Customers and boat QR code','data-sub="customers"'),
       trips && moreRow('staff','Agents','data-go="agents"'),
       moreRow('seat','Buy a speedboat ticket','data-act="tickets"'),
-    ].map(x => x || ''))}
-    <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}${owner ? moreRow('check','Setup','data-sub="setup" hidden','<span id="setup-left"></span>') : ''}</div>
+    ]],
+  ].map(([title, rows]) => [title, rows.filter(Boolean)]);
+}
+const MADE_BY = '<p class="made-by">seePlan<br>by <a href="https://viyafaari.app" target="_blank" rel="noopener">viyafaari.app</a></p>';
+function setupRow(){ return state.role === 'owner' ? moreRow('check','Setup','data-sub="setup" hidden','<span class="setup-left"></span>') : ''; }
+function renderMore(){
+  const panel = document.getElementById('panel');
+  if(window.siteOn?.()){ settingsAgain = false; renderSettingsPage(panel); return; }
+  panel.innerHTML = `
+    <h2>${t('More')}</h2>
+    ${moreGroups().map(([title, rows]) => `<div class="sf-group">${t(title)}</div><div class="sf-list">${rows.join('')}</div>`).join('')}
+    <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}${setupRow()}</div>
     <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>
-    <p class="made-by">seePlan<br>by <a href="https://viyafaari.app" target="_blank" rel="noopener">viyafaari.app</a></p>`;
-  panel.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { window.areaOf?.(b.dataset.go)?.show(''); location.hash = b.dataset.go; }));
-  panel.querySelectorAll('[data-record]').forEach(b => b.addEventListener('click', () => openRecord(b.dataset.record)));
-  wireMoreRows(panel);
+    ${MADE_BY}`;
+  wireMorePages(panel);
   window.forgetGear?.();
   document.getElementById('settings-open').addEventListener('click', () => { settingsPart = ''; openSettingsPopup(); });
-  if(owner) setupBadge(document.getElementById('setup-left'));
   if(settingsAgain){ settingsAgain = false; openSettingsPopup(); }
+}
+function wireMorePages(root){
+  root.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { window.areaOf?.(b.dataset.go)?.show(''); if(state.tab === b.dataset.go) render(); else location.hash = b.dataset.go; }));
+  root.querySelectorAll('[data-record]').forEach(b => b.addEventListener('click', async () => { const here = state.tab === 'fleet'; await openRecord(b.dataset.record); if(here) render(); }));
+  wireMoreRows(root);
+  const left = root.querySelector('.setup-left');
+  if(left) setupBadge(left);
 }
 function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
 function wireMoreRows(root, before){
