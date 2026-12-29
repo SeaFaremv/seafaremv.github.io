@@ -4556,7 +4556,7 @@ function renderReports(){
     </div>
     <div class="settings-block">
       <h3>${t("By Destination Island")}</h3>
-      ${islandRows.length === 0 ? '<div class="empty">${t("No invoiced shipments yet.")}</div>' : `
+      ${islandRows.length === 0 ? `<div class="empty">${t("No invoiced shipments yet.")}</div>` : `
         <div class="invoice" style="padding:14px 18px;">
           <table>
             <thead><tr><th>Island</th><th class="num">${t("Shipments")}</th><th class="num">Revenue</th></tr></thead>
@@ -4731,18 +4731,18 @@ function renderReportIslandDetail(){
       ${(archiveEligible && toArchive.length) ? `
         <button class="btn btn-amber" id="archive-photos-btn" style="margin-bottom:14px;">Download &amp; Archive ${toArchive.length} Photo${toArchive.length===1?'':'s'} to This Phone</button>
       ` : ''}
-      ${undelivered.length === 0 ? '<div class="empty">${t("Nothing undelivered for this island.")}</div>' : undelivered.map(renderUndeliveredRow).join('')}
+      ${undelivered.length === 0 ? `<div class="empty">${t("Nothing undelivered for this island.")}</div>` : undelivered.map(renderUndeliveredRow).join('')}
     `)}
     ${section('delivered', 'Delivered', delivered.length, `
-      ${delivered.length === 0 ? '<div class="empty">${t("Nothing delivered yet for this island.")}</div>' : delivered.map(renderDeliveredRow).join('')}
+      ${delivered.length === 0 ? `<div class="empty">${t("Nothing delivered yet for this island.")}</div>` : delivered.map(renderDeliveredRow).join('')}
     `)}
     ${section('invoicesUnpaid', 'Invoices \u2014 Unpaid', unpaidInvoices.length, `
       ${!isOwner ? `<p class="sub" style="margin-bottom:12px;">${t("Owner-only.")}</p>` : ''}
-      ${unpaidInvoices.length === 0 ? '<div class="empty">${t("No unpaid invoices for this island.")}</div>' : unpaidInvoices.map(renderInvoiceRow).join('')}
+      ${unpaidInvoices.length === 0 ? `<div class="empty">${t("No unpaid invoices for this island.")}</div>` : unpaidInvoices.map(renderInvoiceRow).join('')}
     `)}
     ${section('invoicesPaid', 'Invoices \u2014 Paid', paidInvoices.length, `
       ${!isOwner ? `<p class="sub" style="margin-bottom:12px;">${t("Owner-only.")}</p>` : ''}
-      ${paidInvoices.length === 0 ? '<div class="empty">${t("No paid invoices for this island.")}</div>' : paidInvoices.map(renderInvoiceRow).join('')}
+      ${paidInvoices.length === 0 ? `<div class="empty">${t("No paid invoices for this island.")}</div>` : paidInvoices.map(renderInvoiceRow).join('')}
     `)}
   `;
   document.getElementById('back-to-islands-btn').addEventListener('click', () => { state.reportIslandView = null; renderReports(); });
@@ -5837,7 +5837,7 @@ function renderCustomerDirectory(){
         ${islands.map(isl => `<option value="${escapeHtml(isl)}" ${selectedIsland===isl?'selected':''}>${escapeHtml(isl)}</option>`).join('')}
       </select>
       <div style="margin-top:14px;">
-        ${customers.length === 0 ? '<div class="empty">${t("No customers yet.")}</div>' : customers.map(c => `
+        ${customers.length === 0 ? `<div class="empty">${t("No customers yet.")}</div>` : customers.map(c => `
           <div class="item-result-row" style="display:inline-flex;width:fit-content;max-width:100%;margin-bottom:6px;">
             <span>${escapeHtml(c.name)} \u2014 ${escapeHtml(c.mobile)}</span>
             <span class="rprice">${escapeHtml(Array.from(c.islands).join(', '))}</span>
