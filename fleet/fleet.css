@@ -470,6 +470,14 @@ html[data-theme="dark"] .ticket-code .sf-qr{ margin:0 auto 8px; }
 /* The buttons of a whole page, as wide as the page. */
 .page-foot{ margin:6px calc(-1 * var(--foot-out,16px)) 0;padding:12px var(--foot-out,16px); }
 .page-foot > .fl-pair{ margin:0; }
+/* On a phone they stand right above the bar, also when the page is short or at its end. */
+@media (max-width:900px) and (min-height:481px){
+  #panel:has(> .page-foot){ flex-direction:column; }
+  #panel:has(> .page-foot):not([style*="none"]){ display:flex !important; } /* app.js shows and hides it by its style */
+  #panel:has(> .page-foot) > *{ flex:none; }
+  #panel > .page-foot{ margin-top:auto; }
+  #panel:has(> .page-foot)::after{ flex:none;height:var(--foot-at,0px); }
+}
 
 /* My work: a month, and the day that was tapped under it */
 .week.month-cal{ margin-top:0; }
