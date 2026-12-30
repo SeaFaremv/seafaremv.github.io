@@ -27,17 +27,45 @@ function putOnSide(){
 }
 const siteLink = hash => `${location.origin}/${sideOf(hash)}/${hash === 'customer' ? '' : '#' + hash}`;
 putOnSide();
-// The home screen icon opens the side it was added from. These are here from
-// the start: an iPhone keeps the first manifest of a page.
+// The app on the home screen opens the side it was added from, for staff,
+// managers and agents their own sign-in. A manager's sign-in names the boat, so
+// on an iPhone theirs has no manifest: it then keeps the address of the page.
+const HOME_APPS = {
+  owner: ['seePlan', 'manifest'], staff: ['seePlan Staff', 'manifest-staff'], manager: ['seePlan Manager', 'manifest-manager'],
+  agent: ['seePlan Agent', 'manifest-agent'], customer: ['seePlan Customer', 'manifest-customer'], admin: ['seePlan Super Admin', 'manifest-admin'],
+};
+const onIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function homeEnd(){
+  const hash = pageHash(), first = hash.split('/')[0];
+  if(['admin', 'agent', 'staff', 'manager'].includes(first)) return first;
+  if(sideOf(hash) === 'customer') return 'customer';
+  if(['owner', 'org', 'signup'].includes(first)) return 'owner';
+  // A page inside the app: whoever is signed in.
+  try{
+    const role = localStorage.getItem('cfl_last_active_role_v1');
+    return ['staff', 'manager'].includes(role) && !(hash === '' && (sessionStorage.getItem('cfl_session_owner_v1') || localStorage.getItem('cfl_session_owner_v1'))) ? role : 'owner';
+  }catch(e){ return 'owner'; }
+}
+// An iPhone keeps the first manifest of a page, so this is here from the start.
+// To install for somebody else than the page was opened for, the page starts
+// again (see install.js), and this says for whom: 'staff', 'manager/<boat>'.
+let installFor = '';
+try{ installFor = sessionStorage.getItem('seafare_install') || ''; }catch(e){ /* no storage */ }
+const homeFirst = installFor.split('/')[0] || homeEnd();
 function putHomeScreen(){
-  const side = location.pathname.split('/')[1], own = side === 'admin' || side === 'customer' ? side : '';
-  const name = document.createElement('meta'), link = document.createElement('link');
-  name.name = 'apple-mobile-web-app-title';
-  name.content = { admin: 'seePlan Super Admin', customer: 'seePlan Customer' }[own] || 'seePlan';
-  Object.assign(link, { rel: 'manifest', id: 'webapp-manifest-link', href: own ? `/manifest-${own}.json` : '/manifest.json' });
-  document.head.append(name, link);
+  const end = installFor ? homeFirst : homeEnd(), [title, file] = HOME_APPS[end];
+  let name = document.querySelector('meta[name="apple-mobile-web-app-title"]'), link = document.getElementById('webapp-manifest-link');
+  if(!name){ name = document.createElement('meta'); name.name = 'apple-mobile-web-app-title'; document.head.append(name); }
+  if(name.content !== title) name.content = title;
+  if(end === 'manager' && onIphone()){ link?.remove(); return; }
+  if(!link){ link = document.createElement('link'); Object.assign(link, { rel: 'manifest', id: 'webapp-manifest-link' }); }
+  if(link.getAttribute('href') !== `/${file}.json`) link.setAttribute('href', `/${file}.json`);
+  if(!link.isConnected) document.head.append(link);
 }
 putHomeScreen();
+// An Android phone says when it can install the app. Kept for the Install button.
+let installAsk = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installAsk = e; window.installReady?.(); });
 // Light or dark is a choice of this phone, for every page of the app. Light
 // until somebody chooses dark. Set here, before anything is drawn.
 const THEME_KEY = 'seafare_theme';

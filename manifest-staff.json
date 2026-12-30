@@ -1,7 +1,7 @@
 {
   "name": "seePlan Staff",
   "short_name": "seePlan Staff",
-  "start_url": "/fleet/",
+  "start_url": "/staff/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#2FD1C5",

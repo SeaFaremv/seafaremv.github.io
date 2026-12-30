@@ -32,7 +32,6 @@ async function noticeCall(path, body, token){
 
 /* ---------------- This phone ---------------- */
 const canPush = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
-const onIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const fromHomeScreen = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 // 'on', 'off', 'ask', 'blocked', 'home' (an iPhone that needs the Home Screen
 // app first) or 'no'.
@@ -94,7 +93,7 @@ async function askForPhone(){
   if(!['ask', 'home'].includes(now) || popupOpen() || Date.now() - kept(PUSH_ASKED, 0) < ASK_DAYS * 864e5 * (now === 'home' ? 4 : 1)) return;
   if(['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return; // not while typing
   keep(PUSH_ASKED, Date.now());
-  if(now === 'home') return askChoice(t('Get notifications on this iPhone'), t(HOME_STEPS), [], null, t('OK'));
+  if(now === 'home'){ if(await askChoice(t('Get notifications on this iPhone'), t('Add seePlan to your Home Screen first. Then it can send you notifications.'), [{ label: t('Show me how'), value: true, main: true }], null, t('Not now'))) openInstall(); return; }
   if(await askChoice(t('Turn on notifications'), t(phoneReason()), [{ label: t('Turn on'), value: true, main: true }], null, t('Not now'))) turnOnPhone();
 }
 const HOME_STEPS = 'Tap the Share button of the browser, then Add to Home Screen. Open seePlan from there and sign in.';
@@ -105,6 +104,7 @@ function phoneReason(){
 
 /* ---------------- The bell ---------------- */
 function drawBell(){
+  window.drawInstall?.();
   const bell = document.getElementById('header-bell');
   if(!bell) return;
   const admin = typeof adminArea !== 'undefined' && adminArea.isOpen(); // the Super Admin's own list

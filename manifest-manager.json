@@ -1,7 +1,7 @@
 {
   "name": "seePlan Manager",
   "short_name": "seePlan Manager",
-  "start_url": "/fleet/",
+  "start_url": "/manager/",
   "scope": "/",
   "display": "standalone",
   "background_color": "#2FD1C5",

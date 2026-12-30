@@ -547,38 +547,6 @@ function applyStaticTranslations(){
     h1.textContent = name;
   }
 }
-// Sets the icon name shown when someone taps "Add to Home Screen" (and,
-// on Android/Chrome, the icon image too) based on which kind of link
-// they're actually on -- owner, staff, manager, Super Admin, or a
-// customer's tracking link. Called as early as possible (right where the
-// hash first gets parsed in init(), and again on every in-app hash
-// change) so both are already correct by the time someone taps "Add to
-// Home Screen", whenever that happens to be.
-//   iOS Safari/Chrome: reads apple-mobile-web-app-title + apple-touch-icon
-//   from the live DOM at add-time -- no manifest.json involved at all.
-//   Android/Chrome: reads whichever manifest.json is currently linked
-//   for the name, short_name, and icons.
-function applyHomeScreenBranding(rawHash){
-  rawHash = (rawHash != null) ? rawHash : pageHash();
-  let suffix = '';
-  let manifestFile = 'manifest.json';
-  if(rawHash === 'admin' || rawHash.startsWith('admin/')){
-    suffix = 'Super Admin'; manifestFile = 'manifest-admin.json';
-  } else if(rawHash === OWNER_HASH || rawHash.startsWith(OWNER_HASH + '/')){
-    suffix = 'Owner'; manifestFile = 'manifest-owner.json';
-  } else if(rawHash === INTERNAL_HASH || rawHash.startsWith(INTERNAL_HASH + '/')){
-    suffix = 'Staff'; manifestFile = 'manifest-staff.json';
-  } else if(rawHash === MANAGER_HASH || rawHash.startsWith(MANAGER_HASH + '/')){
-    suffix = 'Manager'; manifestFile = 'manifest-manager.json';
-  } else if(sideOf(rawHash) === 'customer'){
-    suffix = 'Customer'; manifestFile = 'manifest-customer.json';
-  }
-  const label = suffix ? `seePlan ${suffix}` : 'seePlan';
-  const titleMeta = document.querySelector('meta[name="apple-mobile-web-app-title"]');
-  if(titleMeta) titleMeta.setAttribute('content', label);
-  const manifestLink = document.getElementById('webapp-manifest-link');
-  if(manifestLink) manifestLink.setAttribute('href', '/' + manifestFile);
-}
 function isFirstDaySinceSignup(){
   const createdAt = state.settings && state.settings.boatCreatedAt;
   if(!createdAt) return false;
@@ -877,6 +845,8 @@ const SESSION_KEYS = { owner: 'cfl_session_owner_v1', staff: 'cfl_session_staff_
 // role (e.g. #dashboard, #settings) -- direct role links/hashes never
 // consult this, they always check their own role's session only.
 const LAST_ACTIVE_ROLE_KEY = 'cfl_last_active_role_v1';
+const MANAGER_BOAT_KEY = 'cfl_manager_boat_v1'; // the sign-in of the managers' app on the home screen
+function lastManagerBoat(){ try{ return localStorage.getItem(MANAGER_BOAT_KEY); }catch(e){ return null; } }
 // boatId null means signed in as an owner with no boat open (My boats).
 // `keep` false: only until the app is closed. Not given: as it was.
 function saveSession(role, staffName, boatId, token, keep){
@@ -886,6 +856,7 @@ function saveSession(role, staffName, boatId, token, keep){
     (short ? localStorage : sessionStorage).removeItem(key);
     (short ? sessionStorage : localStorage).setItem(key, JSON.stringify({ role, staffName, boatId, token: _tokens[role] }));
     localStorage.setItem(LAST_ACTIVE_ROLE_KEY, role);
+    if(role === 'manager' && boatId) localStorage.setItem(MANAGER_BOAT_KEY, boatId);
   }catch(e){ /* storage unavailable (private mode etc) -- session just won't persist */ }
 }
 function isKept(role){ try{ return sessionStorage.getItem(SESSION_KEYS[role]) === null; }catch(e){ return true; } }
@@ -6215,6 +6186,9 @@ const UI_ICONS = {
   qr:'<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3zM20 14v1M14 20h1M20 20h1"/>',
   photo:'<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8.500 7l1.500-3h4l1.500 3"/><circle cx="12" cy="13.500" r="3.500"/>',
   check:'<path d="M5 12.500l4.500 4.500L19 7.500"/>',
+  install:'<path d="M12 4v10M8 10.500l4 4 4-4M5 16v2a2 2 0 002 2h10a2 2 0 002-2v-2"/>',
+  addhome:'<rect x="4" y="4" width="16" height="16" rx="4"/><path d="M12 8.500v7M8.500 12h7"/>',
+  dots:'<path d="M12 5.500v.01M12 12v.01M12 18.500v.01" stroke-width="3"/>',
   bell:'<path d="M6 16.500V11a6 6 0 0112 0v5.500l1.500 2h-15z"/><path d="M10 21a2.200 2.200 0 004 0"/>',
 };
 function uiIcon(name, cls){
@@ -8757,7 +8731,7 @@ function handleHash(){
   if(['customerhome', 'passenger'].includes(state.entryMode) && location.pathname === '/fleet/'){ location.reload(); return; }
   applyStaticTranslations();
   const h = pageHash();
-  applyHomeScreenBranding(h);
+  putHomeScreen();
 
   if(h === 'admin' || h.startsWith('admin/')){
     state.entryMode = 'admin';
@@ -8796,7 +8770,7 @@ function handleHash(){
     return;
   }
   if(h === MANAGER_HASH || h.startsWith(MANAGER_HASH + '/')){
-    const boatId = h.includes('/') ? h.split('/')[1] : null;
+    const boatId = h.includes('/') ? h.split('/')[1] : lastManagerBoat();
     if(!boatId){
       renderInvalidLinkScreen('This manager link is missing a boat reference. Ask your boat owner for the correct sign-in link from their Settings.');
       return;
@@ -9018,7 +8992,7 @@ async function init(){
 
   const rawHash = pageHash();
   const [first, boatInLink] = rawHash.split('/');
-  applyHomeScreenBranding(rawHash);
+  putHomeScreen();
   let signInAgain = false;
   try{ signInAgain = !!sessionStorage.getItem(NOTICE_KEY); sessionStorage.removeItem(NOTICE_KEY); }catch(e){}
 
