@@ -524,3 +524,16 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
   .sf-foot .btn.scan-cut::after{ content:'';position:absolute;inset:-1px;pointer-events:none;background:radial-gradient(circle at var(--cut-x) var(--cut-y),#0000 calc(var(--scan-r) - .5px),var(--line) calc(var(--scan-r) + .2px),var(--line) calc(var(--scan-r) + 1px),#0000 calc(var(--scan-r) + 1.6px)); }
 }
 @media (max-width:350px){ nav.tabs button[data-tab]{ padding-inline:0;letter-spacing:-.02em; } }
+
+/* ---------------- Scanning a QR code ---------------- */
+/* The camera is seen in the box only; around it small line drawings drift (driftArt in scan.js). */
+.qr-page{ position:fixed;inset:0;z-index:2000;display:flex;flex-direction:column;overflow:hidden;background:var(--page);color:var(--ink); }
+.qr-top{ position:relative;display:flex;justify-content:space-between;align-items:center;padding:calc(14px + env(safe-area-inset-top)) 16px 14px;font-size:calc(17px * var(--en-scale)); }
+.qr-top span{ padding:9px 14px;margin-left:-4px;border:1px solid var(--line);border-radius:12px;background:var(--card); }
+.qr-top button{ width:44px;height:44px;flex:none;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font-size:22px;line-height:1;cursor:pointer; }
+.qr-mid{ position:relative;flex:1;min-height:0;display:grid;place-items:center; }
+.qr-box{ width:min(74vw,54vh,420px);aspect-ratio:1;border-radius:22px;overflow:hidden;background:#04282c;border:3px solid var(--fill);box-shadow:0 0 0 7px var(--page),0 18px 44px -12px rgba(3,40,44,.45); }
+.qr-box video{ display:block;width:100%;height:100%;object-fit:cover; }
+#qr-scan-status{ position:relative;align-self:center;max-width:calc(100% - 32px);margin:0 16px calc(18px + env(safe-area-inset-bottom));padding:10px 16px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);text-align:center;font-size:calc(14px * var(--en-scale)); }
+.qr-art{ position:absolute;inset:0;overflow:hidden;pointer-events:none;background:linear-gradient(180deg,transparent,color-mix(in srgb,var(--fill) 14%,transparent)); }
+.qr-art svg{ position:absolute;left:0;top:0;overflow:visible;fill:none;stroke:var(--fill);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round; }

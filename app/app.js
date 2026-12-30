@@ -7250,24 +7250,19 @@ renderDashboard = function(){
 async function openQrScanner(o){
   loadScriptOnce('/lib/jsqr.js').catch(e => console.error('jsQR failed to load', e));
   const overlay = document.createElement('div');
-  overlay.style.cssText = 'position:fixed;inset:0;background:#000;z-index:2000;display:flex;flex-direction:column;';
-  overlay.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;padding:calc(14px + env(safe-area-inset-top)) 16px 14px;">
-      <span style="color:#fff;font-family:'Figtree',sans-serif;">${t(o ? o.title : "Scan Boat QR Code")}</span>
-      <button id="qr-scan-close" style="background:rgba(255,255,255,0.12);border:none;color:#fff;font-size:calc(20px * var(--en-scale));line-height:1;cursor:pointer;padding:8px 14px;border-radius:8px;flex-shrink:0;">\u00d7</button>
-    </div>
-    <div style="flex:1;position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;">
-      <video id="qr-scan-video" autoplay playsinline muted style="max-width:100%;max-height:100%;"></video>
-      <div style="position:absolute;width:70%;aspect-ratio:1;border:2px solid var(--teal-light);border-radius:12px;pointer-events:none;"></div>
-    </div>
-    <div id="qr-scan-status" style="color:rgba(255,255,255,0.75);text-align:center;padding:14px;font-size:calc(13.5px * var(--en-scale));">${t(o ? o.hint : "Point your camera at the boat's QR code.")}</div>
+  overlay.className = 'qr-page';
+  overlay.innerHTML = `<div class="qr-art" aria-hidden="true"></div>
+    <div class="qr-top"><span>${t(o ? o.title : "Scan Boat QR Code")}</span><button type="button" id="qr-scan-close" aria-label="${t('Close')}">\u00d7</button></div>
+    <div class="qr-mid"><div class="qr-box"><video id="qr-scan-video" autoplay playsinline muted></video></div></div>
+    <div id="qr-scan-status" role="status">${t(o ? o.hint : "Point your camera at the boat's QR code.")}</div>
   `;
   document.body.appendChild(overlay);
+  driftArt(overlay.querySelector('.qr-art'));
 
   const video = overlay.querySelector('#qr-scan-video');
   const statusEl = overlay.querySelector('#qr-scan-status');
   const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
   let stream = null;
   let stopped = false;
 
@@ -7281,15 +7276,17 @@ async function openQrScanner(o){
   const tick = () => {
     if(stopped) return;
     if(video.readyState === video.HAVE_ENOUGH_DATA){
-      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      // Only what is seen in the box is read: the middle of the picture.
+      const side = Math.min(video.videoWidth, video.videoHeight);
+      canvas.width = canvas.height = side;
+      ctx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, side, side);
       const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const code = typeof jsQR === 'function' ? jsQR(imageData.data, imageData.width, imageData.height) : null;
       if(code && code.data){
         if(o){
           if(o.onCode(code.data)){ cleanup(); return; }
           statusEl.textContent = t(o.wrong || 'That is not a seePlan ticket.');
-          requestAnimationFrame(tick);
+          setTimeout(tick, 90);
           return;
         }
         statusEl.textContent = t('Got it \u2014 opening...');
@@ -7305,14 +7302,14 @@ async function openQrScanner(o){
         statusEl.textContent = t("That doesn't look like a seePlan QR code. Try again.");
       }
     }
-    requestAnimationFrame(tick);
+    setTimeout(tick, 90);
   };
 
   navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } })
     .then(s => {
       stream = s;
       video.srcObject = s;
-      requestAnimationFrame(tick);
+      setTimeout(tick, 90);
     })
     .catch(() => {
       statusEl.textContent = t("Couldn't access the camera. Check your browser's camera permission for this site.");

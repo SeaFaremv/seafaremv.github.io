@@ -171,3 +171,41 @@ for(const id of ['panel', 'gate-area']) new MutationObserver(() => followCut(500
 document.addEventListener('scroll', () => followCut(100), { capture: true, passive: true });
 addEventListener('resize', () => { shapeBar(); followCut(500); });
 new MutationObserver(drawScanButton).observe(document.getElementById('tabs'), { childList: true });
+
+/* ---------------- The drawings around the camera ---------------- */
+// Small line drawings that drift over the page while a code is scanned. None
+// has a fixed route: each one keeps turning a little by chance, and heads back
+// when it gets far from where it began, so that the page stays filled.
+const SEA_ART = ['<path d="M2 12q2.500-4 5 0t5 0 5 0 5 0M5 17q2.300-3.500 4.700 0t4.700 0 4.600 0"/>', '<path d="M3 12q7-8 14 0-7 8-14 0zM17 12l4.500-4v8zM7.500 11v.1"/>',
+  '<path d="M12 7v14M5 13a7 7 0 0014 0M8.500 10.500h7M12 7a2 2 0 100-4 2 2 0 000 4"/>', '<path d="M4 21q8-4 16 0M12 19q-1-6 1-11M13 8q-5-3-8 1M13 8q-3 1-4 5M13 8q3-5 7-2M13 8q4 0 5 4"/>',
+  '<path d="M6.500 18H18a3.500 3.500 0 00.500-7 5.500 5.500 0 00-10.500-1.500A4.300 4.300 0 006.500 18z"/>', '<path d="M2 11q4.500-4 10 2 5.500-6 10-2"/>',
+  '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M9.500 3.500l1 4.700M14.500 3.500l-1 4.700M9.500 20.500l1-4.700M14.500 20.500l-1-4.700"/>', '<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.600 5.600L7 7M17 17l1.400 1.400M18.400 5.600L17 7M7 17l-1.400 1.400"/>'];
+function driftArt(box){
+  const wide = box.clientWidth, high = box.clientHeight, cell = wide > 900 ? 92 : 56, cols = Math.max(4, Math.round(wide / cell)), rows = Math.max(5, Math.round(high / cell));
+  const names = ['speed', 'cargo', 'fleet', 'seat', 'trip', 'pin', 'route', 'qr'], still = matchMedia('(prefers-reduced-motion:reduce)').matches;
+  const by = (low, more) => low + Math.random() * more, all = SEA_ART.length + names.length;
+  for(let n = 0; n < cols * rows; n++){
+    const kind = (n * 7 + (n / cols | 0) * 3) % all, size = by(20, 14), home = { x: (n % cols + by(.2, .6)) * wide / cols - size / 2, y: ((n / cols | 0) + by(.2, .6)) * high / rows - size / 2 };
+    box.insertAdjacentHTML('beforeend', kind < SEA_ART.length ? `<svg viewBox="0 0 24 24">${SEA_ART[kind]}</svg>` : uiIcon(names[kind - SEA_ART.length]));
+    const el = box.lastElementChild, at = { ...home, way: by(0, 6.28), turn: 0, tilt: by(-12, 24) }, speed = by(7, 8); // pixels in a second
+    el.style.cssText = `width:${size}px;height:${size}px;opacity:${by(.4, .45).toFixed(2)}`;
+    const place = () => `translate(${at.x.toFixed(1)}px,${at.y.toFixed(1)}px) rotate(${at.tilt.toFixed(1)}deg)`;
+    el.style.transform = place();
+    if(still || !el.animate) continue;
+    // The next minute of its way, one step a second.
+    const drift = () => {
+      if(!el.isConnected) return;
+      const steps = [{ transform: place() }];
+      for(let s = 0; s < 60; s++){
+        const dx = home.x - at.x, dy = home.y - at.y, back = Math.hypot(dx, dy) > cell * 1.4 ? Math.sin(Math.atan2(dy, dx) - at.way) * .3 : 0;
+        at.turn = at.turn * .8 + by(-.14, .28); at.way += at.turn + back;
+        at.x += Math.cos(at.way) * speed; at.y += Math.sin(at.way) * speed;
+        at.tilt += Math.sin(at.way * 2) * 1.2 - at.tilt * .04;
+        steps.push({ transform: place() });
+      }
+      el.style.transform = place();
+      el.animate(steps, { duration: 60000 }).onfinish = drift;
+    };
+    drift();
+  }
+}
