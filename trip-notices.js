@@ -57,6 +57,19 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     if(!b) return;
     const [title, body] = WORDS[what]({ ...b, trip: `${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}`, back: b.paid_at ? money(b.refund, b.refund_usd) : '' });
     await send(readersOf(b), { title, body, url: ticketUrl(b.code), ref: what === 'issued' ? `issued:${b.id}` : null });
+    if(b.collect && what !== 'refused') await send(guestOf(b), { title, url: ticketUrl(b.code), ref: what === 'issued' ? `guest:${b.id}` : null, body: what === 'cancelled' ? `${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}. Ask ${b.agent_name} about it.` : body });
+  });
+  // A guest who pays the agent with the link of the booking, and the agent.
+  const guestOf = b => [...(b.mobile === b.agent ? [] : [`customer:${b.mobile}`]), `ticket:${b.code}`];
+  const guest = (id, what) => tell(async () => {
+    const b = await bookingRow(id);
+    if(!b) return;
+    const trip = `${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}`, [title, body] = what === 'got' ? ['Payment received', `${b.agent_name} got your payment. ${trip}. You get the ticket next.`] : WORDS[what]({ ...b, trip });
+    await send(guestOf(b), { title, body, url: ticketUrl(b.code), ref: what === 'issued' ? `guest:${b.id}` : null });
+  });
+  const guestSlip = id => tell(async () => {
+    const b = await bookingRow(id);
+    if(b) await send([`customer:${b.agent}`], { title: 'A guest sent a payment slip', body: `${b.name}, ${money(b.total, b.total_usd)}. ${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}. Check it in your bank.`, url: `/fleet/#t/${b.code}` });
   });
   // Something a customer did, for those who look after bookings.
   const fromCustomer = (id, what) => tell(async () => {
@@ -71,13 +84,13 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
   const crewWho = async t => (await onTrip(t.organization_id, [t]))[0].map(p => personOf(p.id));
   const newTrip = (t, session) => tell(async () => send(await crewWho(t), { url: tripUrl(t), title: `New trip: ${way(t.run.stops)}`, body: `${when(t)}, ${t.boat_name}.`, ref: `new:${t.id}` }, await whoOf(session)));
   // The bookings are read before the trip is cancelled, as they end with it.
-  const bookedOn = t => sql`SELECT code, mobile, public, agent, on_account, from_stop, to_stop, (paid_at IS NOT NULL) AS paid FROM speed_bookings WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
+  const bookedOn = t => sql`SELECT code, mobile, public, agent, on_account, collect, from_stop, to_stop, (paid_at IS NOT NULL) AS paid FROM speed_bookings WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
   const changed = (t, bookings, session, leaves) => tell(async () => {
     const title = leaves ? 'Your trip leaves at another time' : 'Your trip is cancelled';
     for(const b of bookings){
       const trip = `${way(t.run.stops, b.from_stop, b.to_stop)}, ${dayWord(t.day)}, ${t.boat_name}`;
       const back = b.on_account ? ' It is taken off your account.' : b.agent ? ' What you paid is on your account now.' : ' The boat gives your money back.';
-      if(b.agent && b.mobile !== b.agent && b.paid) await send([`customer:${b.mobile}`], { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.` : `${trip}. Ask the agent who booked it for you.` });
+      if(b.agent && b.mobile !== b.agent && (b.paid || b.collect)) await send([`customer:${b.mobile}`], { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.` : `${trip}. Ask the agent who booked it for you.` });
       await send(readersOf(b), { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.` : `${trip}.${b.paid ? back : ''}` });
     }
     await send([...await leadsOf(t.organization_id, t.boat_id), ...await crewWho(t)], {
@@ -152,6 +165,6 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     await send([`customer:${mobile}`], { title, body, url: `/fleet/#agent/company/${organizationId}` });
   });
 
-  return { agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
+  return { guest, guestSlip, agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
 };
 module.exports.dayWord = dayWord;

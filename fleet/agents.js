@@ -74,7 +74,7 @@ function agentTermsForm(a, isNew, boats, islands){
   const ticked = id => [...document.querySelectorAll(`#sf-${id} input:checked`)].map(x => x.value);
   // An island they were given stays on the list when no trip goes there now.
   const places = [...islands, ...a.islands.filter(x => !islands.some(y => sameStop(x, y)))];
-  const num = v => v || '', isOn = (id = 'commOn') => document.getElementById('sf-' + id).getAttribute('aria-checked') === 'true';
+  const num = v => v || '', collects = a.collect === true, isOn = (id = 'commOn') => document.getElementById('sf-' + id).getAttribute('aria-checked') === 'true';
   return {
     title: isNew ? 'Add an agent' : 'What is agreed', sub: a.signedUp ? [a.business, a.name, a.mobile].filter(Boolean).join(', ') : a.mobile, save: isNew ? 'Add this agent' : 'Save',
     fields: [
@@ -89,6 +89,7 @@ function agentTermsForm(a, isNew, boats, islands){
         <div id="sf-comms"><label for="sf-kind">${t('How is it counted?')}</label><select id="sf-kind"><option value="pct">${t('A percentage of the price')}</option><option value="seat" ${a.kind === 'seat' ? 'selected' : ''}>${t('An amount for every seat')}</option></select><div class="sf-two"><div data-local><label for="sf-comm" id="sf-comm-label"></label><input type="text" inputmode="decimal" id="sf-comm" value="${esc(num(a.comm))}" autocomplete="off" placeholder="0"></div><div><label for="sf-commUsd" id="sf-commUsd-label"></label><input type="text" inputmode="decimal" id="sf-commUsd" value="${esc(num(a.commUsd))}" autocomplete="off" placeholder="0"></div></div></div>` },
       { id: 'pay', label: 'How does this agent pay?', type: 'select', value: a.pay, options: [['first', t('Pays first, then the ticket')], ['later', t('Ticket first, pays later')]] },
       { id: 'owe', type: 'html', html: `<div id="sf-owe"><p class="fl-hint">${t('The most this agent may owe you. Above this they pay first again.')}</p><div class="sf-two"><div data-local><label for="sf-limit">${t('Limit, MVR')}</label><input type="text" inputmode="decimal" id="sf-limit" value="${esc(num(a.limit))}" autocomplete="off" placeholder="0"></div><div><label for="sf-limitUsd">${t('Limit, USD')}</label><input type="text" inputmode="decimal" id="sf-limitUsd" value="${esc(num(a.limitUsd))}" autocomplete="off" placeholder="0"></div></div></div>` },
+      { id: 'gets', type: 'html', html: `<div class="agent-comm"><button type="button" role="switch" class="fl-line sf-switch" id="sf-collect" aria-checked="${collects}"><div><b>${t('Customers pay to the agent\u2019s account')}</b><small>${t('Off: the app does not show their account to customers.')}</small></div><i></i></button><p class="fl-hint" id="sf-collect-hint">${t('The money goes to the agent first, and the agent pays you. Use it only for agents you trust.')}</p></div>` },
       { id: 'seats', label: 'Seats they can keep without paying', type: 'num', value: a.seats, hint: 'They go back on sale when they are not paid in time.' },
     ],
     wire: root => {
@@ -99,14 +100,15 @@ function agentTermsForm(a, isNew, boats, islands){
         el('comms').hidden = !isOn(); el('boats').hidden = el('where').value !== 'some';
         const reach = el('reach').value, one = ticked('islands'), name = one.length === 1 ? one[0] : ''; el('places').hidden = reach === 'all';
         el('reach-hint').textContent = reach === 'tickets' ? (name ? tf('From {place} to any island, and from any island to {place}.', { place: name }) : t('The guest gets on or off at one of these islands.')) : name ? tf('Any ticket on a trip that stops at {place}, also between other islands.', { place: name }) : t('Any ticket on a trip that stops at one of these islands, also between other islands.');
-        el('owe').hidden = el('pay').value !== 'later';
+        el('owe').hidden = el('pay').value !== 'later'; el('collect-hint').hidden = !isOn('collect');
       };
       el('commOn').addEventListener('click', e => { e.currentTarget.setAttribute('aria-checked', !isOn()); show(); });
       el('locals').addEventListener('click', e => { e.currentTarget.setAttribute('aria-checked', !isOn('locals')); show(); });
+      el('collect').addEventListener('click', e => { e.currentTarget.setAttribute('aria-checked', !isOn('collect')); show(); });
       if(el('type') && isNew) el('type').addEventListener('change', () => { el('commOn').setAttribute('aria-checked', el('type').value === 'agency'); show(); });
       el('where').addEventListener('change', show); el('reach').addEventListener('change', show); el('places').addEventListener('change', show); el('kind').addEventListener('change', show); el('pay').addEventListener('change', show); show();
     },
-    submit: v => { const box = id => document.getElementById('sf-' + id).value.replace(/[,\s%]/g, ''); return sfSend('PUT', agentsPath(`/${a.mobile}`), { type: a.type, ...v, where: undefined, boats: v.where === 'some' ? ticked('boats') : null, islands: ticked('islands'), locals: isOn('locals'), commOn: isOn(), kind: box('kind'), comm: box('comm'), commUsd: box('commUsd'), limit: box('limit'), limitUsd: box('limitUsd') }); },
+    submit: v => { const box = id => document.getElementById('sf-' + id).value.replace(/[,\s%]/g, ''); return sfSend('PUT', agentsPath(`/${a.mobile}`), { type: a.type, ...v, where: undefined, boats: v.where === 'some' ? ticked('boats') : null, islands: ticked('islands'), locals: isOn('locals'), collect: isOn('collect'), commOn: isOn(), kind: box('kind'), comm: box('comm'), commUsd: box('commUsd'), limit: box('limit'), limitUsd: box('limitUsd') }); },
     done: () => { showToast(t(isNew ? 'Agent added' : 'Saved')); agents.go('agent', a.mobile); },
   };
 }
@@ -134,7 +136,7 @@ function agentList(data){
     ${sfList(data.agents.map(line)) || sfEmpty(t('No agents yet. Add one with their QR code or mobile number.'))}
     <div class="fl-stack">${sfBtn(t('Scan their QR code'), arDo('scan'), 'btn-primary btn-lg')}${sfBtn(t('Add with a mobile number'), arDo('add'))}</div>`;
 }
-const agentBookingPill = b => b.status === 'cancelled' ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t(b.onAccount ? 'On account' : 'Paid')) : fleetPill('pending', t(b.hasSlip ? 'Slip sent' : 'Not paid'));
+const agentBookingPill = b => b.status === 'cancelled' ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t(b.onAccount ? 'On account' : 'Paid')) : fleetPill('pending', t(b.hasSlip ? 'Slip sent' : b.guestPaid ? 'Guest paid' : b.guestSlip ? 'Check the slip' : 'Not paid'));
 const agentBookingLine = (b, attr) => sfLine(b.name, `${sfWay([b.from, b.to])}, ${dayName(b.day)}, ${b.leaves}, ${countOf(b.seats, '1 seat', '{n} seats')}`, agentBookingPill(b), attr);
 // A payment as `out` sees it: did it leave this side? `p.amount` below zero: the company paid the agent.
 const paidOut = p => p.amount < 0 || p.amountUsd < 0, paidSum = p => bothWord(Math.abs(p.amount), Math.abs(p.amountUsd));
@@ -207,7 +209,7 @@ function agentScreen(data, mobile){
     ${s.owed < 0 ? sfBtn(tf('Pay {n} to the agent', { n: fmtMoney(-s.owed) }), `${arGo('pay', `${mobile}|mvr`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}${s.owedUsd < 0 ? sfBtn(tf('Pay {n} to the agent', { n: usdWord(-s.owedUsd) }), `${arGo('pay', `${mobile}|usd`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}
     ${owesSome(s) && !waits.length ? sfBtn(t('The agent paid'), `${arDo('paid', mobile)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}
     ${openTicketLines(data.open)}
-    ${sfGroup(t('What is agreed'))}${sfSums([[t('Sells for'), a.boats && !names.length ? t('No boat') : boatsWord(names)], [t('Tickets'), ticketsWord(a)], [t('Guests'), guestsWord(a)], [t('Commission'), commWord(a)], [t('Payment'), t(a.pay === 'later' ? 'Pays later' : 'Pays first')], a.pay === 'later' ? [t('May owe up to'), limitWord(a)] : null, [t('Seats without paying'), a.seats]])}
+    ${sfGroup(t('What is agreed'))}${sfSums([[t('Sells for'), a.boats && !names.length ? t('No boat') : boatsWord(names)], [t('Tickets'), ticketsWord(a)], [t('Guests'), guestsWord(a)], [t('Commission'), commWord(a)], [t('Payment'), t(a.pay === 'later' ? 'Pays later' : 'Pays first')], a.pay === 'later' ? [t('May owe up to'), limitWord(a)] : null, a.collect ? [t('Customers pay'), t('To the agent\u2019s account')] : null, [t('Seats without paying'), a.seats]])}
     ${sfBtn(t('Change'), `${arDo('terms', mobile)} style="width:100%;margin-bottom:14px;"`)}
     ${data.bookings.length ? sfGroup(t('Bookings')) + sfList(data.bookings.slice(0, 30).map(b => agentBookingLine(b))) : ''}
     ${data.payments.length ? sfGroup(t('Payments')) + sfList(data.payments.map(p => paymentLine(p, 'company', arGo('payment', `${mobile}|${p.id}`)))) : ''}
@@ -227,7 +229,7 @@ const businessFields = a => [
   { id: 'business', label: 'Name of the guesthouse or agency', type: 'text', value: a.business, hint: 'Boat owners and your guests see this name.' },
   { id: 'bankName', label: 'Name on the bank account', type: 'text', value: a.bank && a.bank.name },
   { id: 'number', label: 'Account number, MVR', type: 'text', max: 30, value: a.bank && a.bank.number },
-  { id: 'usd', label: 'Account number, USD (optional)', type: 'text', max: 30, value: a.bank && a.bank.usd, hint: 'A company that owes you money pays it here. Only the companies that added you see it.' },
+  { id: 'usd', label: 'Account number, USD (optional)', type: 'text', max: 30, value: a.bank && a.bank.usd, hint: 'A company that owes you money pays it here. Guests see it only when a boat owner allows them to pay to your account.' },
 ];
 const businessCheck = v => !v.business ? 'Enter the name of your guesthouse or agency.' : !v.bankName ? 'Enter the name on the bank account.' : !v.number && !v.usd ? 'Enter the account number.' : '';
 const businessSend = v => ({ type: v.type, business: v.business, bank: { name: v.bankName, number: v.number, usd: v.usd } });
@@ -257,7 +259,7 @@ function agentCompany(data){
     ${waits ? `<div class="fl-card"><b class="week-name">${t('Thank you. The boat is checking your payment.')}</b></div>` : ''}
     ${can.map(([cur, n, word]) => sfBtn(tf('Pay {n}', { n: word(n) }), `${arGo('agentpay', `${data.id}|${cur}`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg')).join('')}
     ${openTicketLines(data.open, b => arDo('open', `t/${b.code}`))}
-    ${sfGroup(t('What is agreed'))}${sfSums([[t('You sell for'), a.boats && !data.boats.length ? t('No boat') : boatsWord(data.boats)], [t('Tickets'), ticketsWord(a)], [t('Guests'), guestsWord(a)], [t('Commission'), commWord(a)], [t('Payment'), t(a.pay === 'later' ? 'You pay later' : 'You pay for each booking')]])}
+    ${sfGroup(t('What is agreed'))}${sfSums([[t('You sell for'), a.boats && !data.boats.length ? t('No boat') : boatsWord(data.boats)], [t('Tickets'), ticketsWord(a)], [t('Guests'), guestsWord(a)], [t('Commission'), commWord(a)], [t('Payment'), t(a.pay === 'later' ? 'You pay later' : 'You pay for each booking')], a.collect ? [t('Customers pay'), t('To your account')] : null])}
     ${data.payments.length ? sfGroup(t('Payments')) + sfList(data.payments.map(p => paymentLine(p, 'agent', arGo('agentpayment', `${data.id}|${p.id}`)))) : ''}
     ${data.bookings.length ? sfGroup(t('Bookings')) + sfList(data.bookings.slice(0, 30).map(b => agentBookingLine(b, arDo('open', `t/${b.code}`)))) : ''}`;
 }
@@ -277,15 +279,19 @@ function wireAgent(root){
 }
 // What an agent adds to the form for the passengers, and how it is sent.
 function agentBooks(x){
-  const terms = x.terms;
+  const terms = x.terms, keeps = x.holdHours === 1 ? t('We keep the seats for 1 hour. Pay by bank transfer and send a photo of the slip.') : tf('We keep the seats for {n} hours. Pay by bank transfer and send a photo of the slip.', { n: x.holdHours });
+  const byLink = method => method === 'link';
+  const boatNote = terms.pay === 'later' ? tf('You get the ticket at once. You owe {a} now and may owe up to {b}.', { a: x.who === 'tourists' && !owesSome(terms) ? usdWord(0) : agentOwes(terms), b: limitWord(terms) }) : keeps;
   return {
     guest: true,
-    after: seats => {
+    method: terms.collect ? { label: 'How does the guest pay you?', value: 'link', options: [['link', t('To my account, with a payment link')], ['', t('In another way')]], hint: '' } : null,
+    after: (seats, method) => {
       const share = agentShare(terms, seats), sum = usd => seats.filter(s => s.usd === usd).reduce((n, s) => n + s.fare, 0), due = bothWord(sum(false) - share.mvr, sum(true) - share.usd);
       return [share.mvr || share.usd ? tf('Your commission: {n}.', { n: bothWord(share.mvr, share.usd) }) : '', tf(terms.pay === 'later' ? 'On your account: {n}.' : 'You pay the boat: {n}.', { n: due })].filter(Boolean).join(' ');
     },
-    note: terms.pay === 'later' ? tf('You get the ticket at once. You owe {a} now and may owe up to {b}.', { a: x.who === 'tourists' && !owesSome(terms) ? usdWord(0) : agentOwes(terms), b: limitWord(terms) }) : x.holdHours === 1 ? t('We keep the seats for 1 hour. Pay by bank transfer and send a photo of the slip.') : tf('We keep the seats for {n} hours. Pay by bank transfer and send a photo of the slip.', { n: x.holdHours }),
-    submit: async body => {
+    note: method => byLink(method) ? tf(x.holdHours === 1 ? 'You send the link next. We keep the seats for 1 hour, until the guest sends the slip.' : 'You send the link next. We keep the seats for {n} hours, until the guest sends the slip.', { n: x.holdHours }) : boatNote,
+    submit: async ({ method, ...body }) => {
+      if(byLink(method)) body.collect = true;
       const send = more => sfSend('POST', `/api/agent/trips/${x.id}/bookings`, { ...body, ...more });
       try{ return await send(); }
       catch(e){
@@ -302,22 +308,45 @@ function agentSums(data){
   const share = g.commission || g.commissionUsd;
   return sfSums([share ? [t('Price for the guest'), bothWord(g.price, g.priceUsd)] : null, share ? [t('Your commission'), bothWord(g.commission, g.commissionUsd)] : null, [t(g.onAccount ? 'On your account' : b.paid ? 'You paid the boat' : 'You pay the boat'), bothWord(b.total, b.totalUsd), share ? 'sum' : '']]);
 }
+// A guest who pays to the agent's account: what the agent does with it, before
+// the agent pays the boat. '' when this is done or not agreed for the booking.
+function agentCollects(data){
+  const g = data.agent, b = data.ticket, sum = bothWord(g.price, g.priceUsd);
+  if(!g.collect || b.paid || b.status === 'cancelled') return '';
+  if(g.guestPaid) return '';
+  const got = `<div class="fl-stack" style="margin-bottom:14px;">${g.guestSlip ? sfBtn(t('Approve, the money is there'), arDo('guestgot', b.code), 'btn-primary btn-lg') + sfBtn(t('The slip is not right'), arDo('guestno', b.code)) : ''}</div>`;
+  const total = `<div class="fl-card pay-total"><span>${t('The guest pays you')}</span><b>${esc(sum)}</b></div>`;
+  if(g.guestSlip) return `${total}<div class="fl-stop"><b>${t('The guest sent a payment slip')}</b>${t('Look in your bank first. Approve it only when the money is there.')}</div><div id="agent-slip">${sfBtn(t('See the payment slip'), `${arDo('setsee', `/api/agent/bookings/${b.code}/slip`)} style="width:100%;margin-bottom:12px;"`)}</div>${got}`;
+  return `${g.guestRefused ? `<p class="fl-hint" style="margin:0 0 12px;">${t('You did not accept the last slip. The guest can send another one.')}</p>` : ''}${b.keepUntil ? `<div class="fl-stop"><b>${esc(tf('The guest pays before: {time}', { time: fleetWhen(b.keepUntil) }))}</b>${t('Then the seats go back on sale.')}</div>` : ''}${total}
+    <div class="fl-card send-card"><b class="week-name">${t('Send the payment link to your guest')}</b><p class="sub" style="margin:2px 0 12px;">${t('It shows the price and your bank account. The guest pays and sends the slip, and you approve it here.')}</p>
+    <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('guestapp', 'whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('guestapp', 'viber')}>${appIcon('viber')}Viber</button></div>${sfBtn(t('Another way'), `${arDo('guestshare')} style="width:100%;"`)}</div>
+    ${sfBtn(t('The guest paid me in another way'), `${arDo('guestgot', b.code)} style="width:100%;margin-bottom:14px;"`)}`;
+}
 const guestPicture = { name: '', html: '', qr: '', file: null, making: null };
 function agentSend(data, card){
   const { ticket: b } = data, html = ticketCard({ ...card, qr: '<img data-qr alt="">', side: `<i>${t('Paid')}</i>`, under: [t('Show this when you board.'), data.tracking ? `${t('Track the boat:')} ${data.tracking}` : '', `${tf('Questions? Call {name}:', { name: data.agent.name })} ${data.agent.mobile}`] });
   if(html !== guestPicture.html || !(guestPicture.file || guestPicture.making)){ Object.assign(guestPicture, { html, name: `seePlan ${t('Ticket')} ${b.code}`, qr: 'SEAFARE:' + b.code }); makePicture(guestPicture); }
-  return `<div class="fl-card send-card"><b class="week-name">${t('Send the ticket to your guest')}</b><p class="sub" style="margin:2px 0 12px;">${t(data.agent.commission || data.agent.commissionUsd ? 'The guest does not see the price or your commission.' : 'The guest does not see the price.')}</p>
+  return `<div class="fl-card send-card"><b class="week-name">${t('Send the ticket to your guest')}</b><p class="sub" style="margin:2px 0 12px;">${t(data.agent.collect ? 'The guest does not see your commission.' : data.agent.commission || data.agent.commissionUsd ? 'The guest does not see the price or your commission.' : 'The guest does not see the price.')}</p>
     <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('guestapp', 'whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('guestapp', 'viber')}>${appIcon('viber')}Viber</button></div>
     <div class="fl-pair" style="margin:0;">${sfBtn(t('Save as image'), arDo('guestpicture'))}${sfBtn(t('Another way'), arDo('guestshare'))}</div></div>`;
 }
 function guestWords(){
   const data = passenger.get(passenger.paths()[0]), b = data.ticket, x = data.trip;
-  return [`${t('Your ticket')}: ${countOf(b.people.length, '1 seat', '{n} seats')}, ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}`, `${t('Boat')}: ${x.boatName}`, `${t('Leaves from')}: ${leavesFrom(x.stops[b.from], data.place)}${b.from ? '' : `, ${x.leaves}`}`,
-    `${t('Open your ticket:')} ${pageLink('t/' + b.code)}`, data.tracking ? `${t('Track the boat:')} ${data.tracking}` : '', data.agent.name].filter(Boolean).join('\n');
+  const pays = data.agent.collect && !data.agent.guestPaid && !b.paid;
+  return [`${t(pays ? 'Your booking' : 'Your ticket')}: ${countOf(b.people.length, '1 seat', '{n} seats')}, ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}`, `${t('Boat')}: ${x.boatName}`, `${t('Leaves from')}: ${leavesFrom(x.stops[b.from], data.place)}${b.from ? '' : `, ${x.leaves}`}`,
+    pays ? `${tf('To pay: {n}.', { n: bothWord(data.agent.price, data.agent.priceUsd) })} ${t('Open this link to pay:')} ${pageLink('t/' + b.code)}` : `${t('Open your ticket:')} ${pageLink('t/' + b.code)}`, data.tracking ? `${t('Track the boat:')} ${data.tracking}` : '', data.agent.name].filter(Boolean).join('\n');
 }
 const agentDoes = {
   ...settleDoes(() => passenger),
   agentname: () => { const { agent } = passenger.get('/api/agent/me'); passenger.openForm({ title: 'Your business', fields: businessFields(agent), check: businessCheck, submit: v => sfSend('PUT', '/api/agent/me', businessSend(v)) }); },
+  guestgot: async (code, b) => {
+    const { agent: g } = passenger.get(passenger.paths()[0]);
+    if(!(await passenger.ask('Do you have the guest\u2019s money?', bothWord(g.price, g.priceUsd), 'Yes, I have it'))) return;
+    const r = await passenger.send('POST', `/api/agent/bookings/${code}/got`, {}, { button: b, say: '' });
+    if(r){ passenger.clear(); showToast(t(r.issued ? 'Ticket issued' : 'Now pay the boat')); }
+    passenger.draw();
+  },
+  guestno: async (code, b) => { if(await passenger.ask('The slip is not right?', t('This photo is removed. The guest sees that the slip was not accepted and can send a new one.'), 'Ask for another slip')) passenger.act('POST', `/api/agent/bookings/${code}/refuse`, {}, { button: b, say: 'The guest can send a new slip' }); },
   guestpicture: (_, b) => sendPicture(guestPicture, b, 'The picture could not be made. Check your connection and try again.'),
   guestshare: () => shareText(guestWords()),
   guestapp: app => {

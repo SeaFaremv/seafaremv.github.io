@@ -62,6 +62,8 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
     // boats: the speedboats they may sell for; nothing there is the whole fleet.
     await sql`ALTER TABLE agent_links ADD COLUMN IF NOT EXISTS type TEXT NOT NULL DEFAULT 'guesthouse', ADD COLUMN IF NOT EXISTS boats JSONB, ADD COLUMN IF NOT EXISTS comm_on BOOLEAN NOT NULL DEFAULT false,
       ADD COLUMN IF NOT EXISTS reach TEXT NOT NULL DEFAULT 'all', ADD COLUMN IF NOT EXISTS islands JSONB NOT NULL DEFAULT '[]', ADD COLUMN IF NOT EXISTS locals BOOLEAN NOT NULL DEFAULT true`;
+    // collect: a guest may pay to the agent's bank account with the link of the booking.
+    await sql`ALTER TABLE agent_links ADD COLUMN IF NOT EXISTS collect BOOLEAN NOT NULL DEFAULT false`;
     // status: ok, wait (the agent's slip is not looked at yet) or no (not accepted).
     await sql`ALTER TABLE agent_payments ADD COLUMN IF NOT EXISTS slip TEXT, ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'ok'`;
     // What an agent owes a company is the sum of these lines; below zero the company owes.
@@ -72,7 +74,7 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
         UNION ALL SELECT organization_id, mobile, -amount, -amount_usd FROM agent_payments WHERE status = 'ok'`;
   }
 
-  const showLink = l => ({ mobile: l.mobile, business: l.signed || l.business || '', name: l.name || '', signedUp: !!l.signed, type: l.signed_type || l.type, boats: l.boats, reach: l.reach, islands: l.islands, locals: l.locals, status: l.status, pay: l.pay, limit: Number(l.owe_mvr), limitUsd: Number(l.owe_usd), commOn: l.comm_on, kind: l.kind, comm: Number(l.comm_mvr), commUsd: Number(l.comm_usd), seats: l.seats });
+  const showLink = l => ({ mobile: l.mobile, business: l.signed || l.business || '', name: l.name || '', signedUp: !!l.signed, type: l.signed_type || l.type, boats: l.boats, reach: l.reach, islands: l.islands, locals: l.locals, collect: l.collect, status: l.status, pay: l.pay, limit: Number(l.owe_mvr), limitUsd: Number(l.owe_usd), commOn: l.comm_on, kind: l.kind, comm: Number(l.comm_mvr), commUsd: Number(l.comm_usd), seats: l.seats });
   const bankFor = a => ({ name: decryptField(a.bank_name, `agent:${a.mobile}`) || '', number: decryptField(a.bank_number, `agent:${a.mobile}`) || '', usd: decryptField(a.bank_usd, `agent:${a.mobile}`) || '' });
   // Every island the speedboats of a company go to, once.
   const islandsOf = async org => (await sql`SELECT data->'stops' AS stops FROM speed_routes WHERE organization_id = ${org} AND NOT gone ORDER BY created_at`)
@@ -93,11 +95,11 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
   const sumOf = (rows, organizationId, mobile) => { const s = rows.find(r => r.organization_id === organizationId && r.mobile === mobile) || NONE; return Object.fromEntries(Object.keys(NONE).map(k => [k, round(s[k])])); };
   const bookingsOf = (mobile, organizationId) => sql`
     SELECT b.code, b.name, b.from_stop, b.to_stop, b.total::float8 AS total, b.total_usd::float8 AS total_usd, b.commission::float8 AS commission, b.commission_usd::float8 AS commission_usd, b.refund::float8 AS refund, b.refund_usd::float8 AS refund_usd,
-      b.status, b.paid_at, b.on_account, b.slip IS NOT NULL AS has_slip, b.trip_id, b.id, t.day, t.leaves, t.run->'stops' AS stops, n.name AS boat_name, (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
+      b.status, b.paid_at, b.on_account, b.slip IS NOT NULL AS has_slip, b.collect, b.guest_slip IS NOT NULL AS guest_slip, b.guest_paid_at, b.trip_id, b.id, t.day, t.leaves, t.run->'stops' AS stops, n.name AS boat_name, (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
     FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats n ON n.id = t.boat_id
     WHERE b.agent = ${mobile} AND (${organizationId}::text IS NULL OR t.organization_id = ${organizationId}) ORDER BY t.day < ${today()}, CASE WHEN t.day >= ${today()} THEN t.day END, t.day DESC, t.leaves LIMIT 200`;
   const showBooking = b => ({
-    id: b.id, tripId: b.trip_id, code: b.code, name: b.name, from: b.stops[b.from_stop], to: b.stops[b.to_stop], day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, status: b.status, paid: !!b.paid_at, onAccount: b.on_account, hasSlip: b.has_slip,
+    id: b.id, tripId: b.trip_id, code: b.code, name: b.name, from: b.stops[b.from_stop], to: b.stops[b.to_stop], day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, status: b.status, paid: !!b.paid_at, onAccount: b.on_account, hasSlip: b.has_slip, collect: b.collect, guestSlip: b.guest_slip, guestPaid: !!b.guest_paid_at,
     due: round(b.total - b.commission - b.refund), dueUsd: round(b.total_usd - b.commission_usd - b.refund_usd), commission: b.commission, commissionUsd: b.commission_usd,
   });
   const paymentsOf = (organizationId, mobile) => sql`SELECT id, amount::float8 AS amount, amount_usd::float8 AS "amountUsd", method, status, slip IS NOT NULL AS "hasSlip", made_by AS by, created_at AS at FROM agent_payments WHERE organization_id = ${organizationId} AND mobile = ${mobile} ORDER BY created_at DESC LIMIT 100`;
@@ -192,7 +194,7 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
     async function sellable(req, res, v){
       const t = await booking.forAgents.tripRow(req.params.tripId);
       const [l] = t ? await sql`SELECT * FROM agent_links WHERE organization_id = ${t.organization_id} AND mobile = ${req.mobile} AND status = 'active'` : [];
-      if(l && (!l.boats || l.boats.includes(t.boat_id)) && t.org_status === 'active' && t.boat_status === 'active' && reaches(l, t.run.stops, Number(v.from), Number(v.to)) && priced(l, t.run.fares, Number(v.from), Number(v.to))) return { t, link: { ...showLink(l), organizationId: t.organization_id, business: req.agent.business } };
+      if(l && (!l.boats || l.boats.includes(t.boat_id)) && t.org_status === 'active' && t.boat_status === 'active' && reaches(l, t.run.stops, Number(v.from), Number(v.to)) && priced(l, t.run.fares, Number(v.from), Number(v.to))) return { t, link: { ...showLink(l), hasBank: !!(req.agent.bank_number || req.agent.bank_usd), organizationId: t.organization_id, business: req.agent.business } };
       no(res, 404, 'This trip is no longer here.');
       return null;
     }
@@ -215,6 +217,14 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
       await booking.forAgents.releaseAll();
       res.json({ ok:true, today: today(), bookings: (await bookingsOf(req.mobile, null)).map(showBooking) });
     }));
+    // What a guest sent to the agent's own account: only the agent looks at it.
+    app.get(`${at}/bookings/:code/slip`, often, ...own, answer(async (req, res) => {
+      const b = await booking.forAgents.guestBooking(req.mobile, req.params.code);
+      if(!b || !b.guest_slip) return no(res, 404, 'There is no photo.');
+      res.json({ ok:true, photo: decryptField(b.guest_slip, b.id) });
+    }));
+    app.post(`${at}/bookings/:code/got`, limit('agent-got', 200, 60), ...own, answer((req, res) => booking.forAgents.guestPaid(res, req.mobile, req.params.code, req.agent.business)));
+    app.post(`${at}/bookings/:code/refuse`, limit('agent-got', 200, 60), ...own, answer((req, res) => booking.forAgents.guestRefused(res, req.mobile, req.params.code)));
     app.get(`${at}/companies/:organizationId`, often, ...own, answer(async (req, res) => {
       const org = req.params.organizationId, [l] = await sql`SELECT l.*, o.boat_name AS company, o.contact_number FROM agent_links l JOIN organizations o ON o.id = l.organization_id WHERE l.organization_id = ${org} AND l.mobile = ${req.mobile}`;
       if(!l) return no(res, 404, 'This is no longer here.');
@@ -269,9 +279,9 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
       const was = await linkRow(org, mobile);
       if(!d.business && !(was && (was.signed || was.business)) && !(await sql`SELECT 1 FROM agents WHERE mobile = ${mobile}`).length) return no(res, 400, 'Enter the name of the guesthouse or agency.');
       await sql`
-        INSERT INTO agent_links AS l (organization_id, mobile, business, pay, owe_mvr, owe_usd, kind, comm_mvr, comm_usd, seats, added_by, type, boats, comm_on, reach, islands, locals)
-        VALUES (${org}, ${mobile}, ${d.business}, ${d.pay}, ${d.limit}, ${d.limitUsd}, ${d.kind}, ${d.comm}, ${d.commUsd}, ${d.seats}, ${await nameOf(req.session, req.boatId)}, ${d.type}, ${boats}::jsonb, ${d.commOn}::boolean, ${d.reach}, ${JSON.stringify(d.islands)}::jsonb, ${d.locals}::boolean)
-        ON CONFLICT (organization_id, mobile) DO UPDATE SET business = COALESCE(NULLIF(${d.business}, ''), l.business), pay = ${d.pay}, owe_mvr = ${d.limit}, owe_usd = ${d.limitUsd}, kind = ${d.kind}, comm_mvr = ${d.comm}, comm_usd = ${d.commUsd}, seats = ${d.seats}, type = ${d.type}, boats = ${boats}::jsonb, comm_on = ${d.commOn}::boolean, reach = ${d.reach}, islands = ${JSON.stringify(d.islands)}::jsonb, locals = ${d.locals}::boolean, status = CASE WHEN l.status = 'gone' THEN 'active' ELSE l.status END`;
+        INSERT INTO agent_links AS l (organization_id, mobile, business, pay, owe_mvr, owe_usd, kind, comm_mvr, comm_usd, seats, added_by, type, boats, comm_on, reach, islands, locals, collect)
+        VALUES (${org}, ${mobile}, ${d.business}, ${d.pay}, ${d.limit}, ${d.limitUsd}, ${d.kind}, ${d.comm}, ${d.commUsd}, ${d.seats}, ${await nameOf(req.session, req.boatId)}, ${d.type}, ${boats}::jsonb, ${d.commOn}::boolean, ${d.reach}, ${JSON.stringify(d.islands)}::jsonb, ${d.locals}::boolean, COALESCE(${d.collect}::boolean, false))
+        ON CONFLICT (organization_id, mobile) DO UPDATE SET business = COALESCE(NULLIF(${d.business}, ''), l.business), pay = ${d.pay}, owe_mvr = ${d.limit}, owe_usd = ${d.limitUsd}, kind = ${d.kind}, comm_mvr = ${d.comm}, comm_usd = ${d.commUsd}, seats = ${d.seats}, type = ${d.type}, boats = ${boats}::jsonb, comm_on = ${d.commOn}::boolean, reach = ${d.reach}, islands = ${JSON.stringify(d.islands)}::jsonb, locals = ${d.locals}::boolean, collect = COALESCE(${d.collect}::boolean, l.collect), status = CASE WHEN l.status = 'gone' THEN 'active' ELSE l.status END`;
       if(!was || was.status === 'gone') notices.agentAdded(org, mobile);
       res.json({ ok:true, mobile });
     }));

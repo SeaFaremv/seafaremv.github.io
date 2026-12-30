@@ -2694,6 +2694,86 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.deepEqual([F1.closed, (await get('/api/fleet/setup', F.token)).closed, (await get('/api/fleet/setup', K.token)).closed], [false, true, false]);
     assert.ok([401, 403].includes((await get('/api/fleet/setup', K.manager || K.staff)).status));
   });
+  await t.test('guests pay to the account of an agent who may collect', async () => {
+    const boat = await signUp({ ownerType: 'speedboat' }), at = `/api/speed/${boat.boatId}`, A = '7654311', far = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), trip = 'collect-trip';
+    await crew(boat);
+    const send = (path, body) => call('PUT', at + path, { token: boat.token, body });
+    await send('/seats', { port: { rows: 5, cols: 2 }, star: { rows: 5, cols: 2 }, off: [], passengers: 20 });
+    await send('/routes/collect-route', { stops: ['Male', 'Maafushi'], fares: { '0-1': { local: 100, usd: 20 } }, childPct: 100, parcel: 0 });
+    assert.equal((await post(at + '/trips', { id: trip, boatId: boat.boatId, routeId: 'collect-route', day: far, leaves: '10:00' }, boat.token)).status, 200);
+    const signIn = async m => { await post('/api/customer/start', { mobile: m }); const c = texts().filter(x => String(x.phone_number || x.recipients).endsWith(m)).pop().code; return (await post('/api/customer/code', { mobile: m, code: c, name: 'Sam', pin: '482913' })).token; };
+    const a = await signIn(A), other = await signIn('7654312'), photo = 'data:image/png;base64,AAAA', bank = { name: 'Sam Ali', number: '7730000111222', usd: '7730000333444' };
+    for(const [token, business] of [[a, 'Sunny'], [other, 'Moon']]) assert.equal((await call('PUT', '/api/agent/me', { token, body: { business, bank } })).status, 200);
+    const terms = body => call('PUT', `/api/agents/${boat.boatId}/${A}`, { token: boat.token, body: { commOn: true, kind: 'pct', comm: 10, commUsd: 10, seats: 6, ...body } });
+    const link = async () => (await get(`/api/agents/${boat.boatId}/${A}`, boat.token)), may = async () => (await get(`/api/agent/trips/${trip}?from=0&to=1`, a)).trip.terms.collect;
+    const book = (id, seats, more) => post(`/api/agent/trips/${trip}/bookings`, { id: 'collect-' + id, from: 0, to: 1, name: 'John', mobile: '+44 7700 900123', people: seats.map(n => ({ seat: String(n), name: 'G', visitor: true })), collect: true, ...more }, a);
+    const ticket = (code, token) => get('/api/public/speed/tickets/' + code, token), slip = (code, token) => post(`/api/public/speed/tickets/${code}/slip`, { photo }, token), got = (code, token = a) => post(`/api/agent/bookings/${code}/got`, {}, token);
+
+    // Off until the owner or a manager turns it on, and kept when nothing is said about it.
+    assert.equal((await terms({})).status, 200);
+    assert.deepEqual([(await link()).agent.collect, await may(), (await book('0', [1])).status], [false, false, 409]);
+    assert.equal((await terms({ collect: true })).status, 200);
+    assert.equal((await terms({})).status, 200);
+    assert.deepEqual([(await link()).agent.collect, await may()], [true, true]);
+
+    // Paying first: the guest's money alone gives no ticket.
+    const one = (await book('1', [1, 2])).code, g = await ticket(one);
+    assert.deepEqual([g.ticket.totalUsd, g.bank, g.ticket.people[0].fare, g.agent.collect, g.agent.commissionUsd, g.agent.price], [40, bank, 20, true, undefined, undefined]);
+    assert.deepEqual([(await ticket(one, a)).ticket.totalUsd, (await ticket(one, a)).bank.usd === bank.usd], [36, false]);
+    assert.equal((await slip(one)).status, 200);
+    assert.equal((await ticket(one)).ticket.hasSlip, true);
+    assert.deepEqual([(await ticket(one, a)).agent.guestSlip, (await ticket(one, a)).ticket.hasSlip, (await get(at, boat.token)).slips.length], [true, false, 0]);
+    assert.equal((await get(`/api/agent/bookings/${one}/slip`, a)).photo, photo);
+    for(const token of [other, boat.token, undefined]) assert.notEqual((await get(`/api/agent/bookings/${one}/slip`, token)).status, 200);
+    for(const token of [other, boat.token, null]) assert.notEqual((await got(one, token)).status, 200);
+    // Not right: another one is asked for.
+    assert.notEqual((await post(`/api/agent/bookings/${one}/refuse`, {}, other)).status, 200);
+    assert.equal((await post(`/api/agent/bookings/${one}/refuse`, {}, a)).status, 200);
+    assert.deepEqual([(await ticket(one)).ticket.slipRefused, (await ticket(one)).ticket.hasSlip, !!(await ticket(one)).ticket.keepUntil], [true, false, true]);
+    assert.equal((await slip(one)).status, 200);
+    assert.equal((await post(`/api/public/speed/tickets/${one}/cancel`, {}, a)).status, 409); // the guest has sent money
+    assert.equal((await post(`/api/public/speed/tickets/${one}/cancel`, { guest: true })).status, 401);
+    const first = await got(one);
+    assert.deepEqual([first.status, first.issued, (await got(one)).issued], [200, false, false]);
+    const wait = await ticket(one);
+    assert.deepEqual([wait.ticket.paid, wait.agent.guestPaid, !!wait.ticket.keepUntil, (await link()).sums.owedUsd], [false, true, true, 0]);
+    assert.equal((await slip(one)).status, 409); // paid already
+    assert.equal((await slip(one, a)).status, 200); // the agent pays the boat
+    const due = (await get(at, boat.token)).slips[0];
+    assert.equal(due.totalUsd, 36);
+    assert.equal((await post(`${at}/bookings/${due.id}/pay`, { method: 'transfer' }, boat.token)).status, 200);
+    assert.equal((await ticket(one)).ticket.paid, true);
+
+    // Paying later: the ticket comes when the agent has the money, up to the limit.
+    assert.equal((await terms({ pay: 'later', limitUsd: 40 })).status, 200);
+    const two = (await book('2', [3, 4])).code, three = (await book('3', [5])).code;
+    assert.deepEqual([(await ticket(two)).ticket.paid, (await link()).sums.owedUsd], [false, 0]);
+    const both = await Promise.all([got(two), got(two), got(three)]);
+    assert.deepEqual(both.map(x => x.status), [200, 200, 200]);
+    const paid = [(await ticket(two)).ticket.paid, (await ticket(three)).ticket.paid];
+    assert.equal(paid.filter(Boolean).length, 1, 'only one of them fits the limit');
+    assert.equal((await link()).sums.owedUsd, paid[0] ? 36 : 18);
+    const late = paid[0] ? three : two;
+    assert.deepEqual([(await ticket(late, a)).agent.guestPaid, (await ticket(late, a)).agent.onAccount, !!(await ticket(late)).ticket.keepUntil], [true, false, true]);
+    assert.equal((await post(`/api/public/speed/tickets/${late}/cancel`, { guest: true }, a)).status, 200);
+    assert.equal((await got(late)).status, 200); // said before: nothing changes
+    assert.equal((await ticket(late)).ticket.status, 'cancelled');
+    // Without the link it is as before: on the account at once.
+    const four = await book('4', [7], { collect: false, mobile: '' }), owed = (await link()).sums.owedUsd;
+    assert.equal(four.status, four.status === 200 ? 200 : 409);
+    // Not paid in time, then too late to say so.
+    const five = (await book('5', [8])).code;
+    await q("UPDATE speed_bookings SET keep_until = now() - interval '1 minute' WHERE code = $1", [five]);
+    assert.equal((await got(five)).status, 409);
+    assert.equal((await slip(five)).status, 409);
+    assert.equal((await link()).sums.owedUsd, owed);
+    // Switched off again: no new ones, and those already made go on.
+    const six = (await book('6', [9])).code;
+    assert.equal((await terms({ collect: false })).status, 200);
+    assert.deepEqual([(await book('7', [10])).status, (await slip(six)).status, await may()], [409, 200, false]);
+    // The slip is kept unreadable.
+    assert.equal(JSON.stringify(await q('SELECT guest_slip FROM speed_bookings WHERE code = $1', [six])).includes('base64'), false);
+  });
   await t.test('agents sell seats for the companies that added them', async () => {
     const boat = await signUp({ ownerType: 'speedboat' }), other = await signUp({ ownerType: 'speedboat' }), at = `/api/speed/${boat.boatId}`, list = `/api/agents/${boat.boatId}`;
     await crew(boat);

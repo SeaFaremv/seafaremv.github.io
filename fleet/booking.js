@@ -109,7 +109,7 @@ const booking = createArea({
     cancel: async id => {
       const x = openTicket().b;
       if(x.paidAt){ booking.openForm(refundForm(x)); return; }
-      if(await booking.ask('Cancel this booking?', x.people.map(p => p.name).join(', '), 'Yes, cancel the booking', 'No, keep the booking')) booking.act('POST', speedPath(`/bookings/${id}/cancel`), {}, { say: 'Booking cancelled' });
+      if(await booking.ask('Cancel this booking?', [x.people.map(p => p.name).join(', '), x.guestPaid ? tf('The guest has paid {name}. Tell them, so that the guest gets the money back.', { name: x.agentName }) : ''].filter(Boolean).join('\n\n'), 'Yes, cancel the booking', 'No, keep the booking')) booking.act('POST', speedPath(`/bookings/${id}/cancel`), {}, { say: 'Booking cancelled' });
     },
     refunded: async (id, b) => { if(await booking.ask('Have you given the money back?')) booking.act('POST', speedPath(`/bookings/${id}/refunded`), {}, { button: b }); },
     move: () => { const { b, trip } = openTicket(); Object.assign(move, { booking: b, day: trip.day, tripId: trip.id, seats: [] }); booking.go('move'); },
@@ -468,8 +468,8 @@ function passengersForm(trip, pick, o){
     fields: [
       { id: 'mobile', label: o.guest ? 'Guest\u2019s mobile number (optional)' : 'Mobile number', type: 'tel', value: o.me && o.me.mobile }, { id: 'people', type: 'html', html: first },
       seats.length > 1 ? { id: 'others', type: 'html', html: `<b class="week-name">${t('Other seats')}</b><p class="fl-hint" style="margin:2px 0 10px;">${t('They are booked under the same name. Open a seat to add another passenger\u2019s details.')}</p>${seats.slice(1).map((n, i) => other(n, i + 1)).join('')}` } : null,
-      o.method ? { id: 'method', label: 'Payment', type: 'select', value: '', options: [['', t('Not paid yet')], ['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')]], hint: 'If it is not paid yet, you can send the customer a payment link next.' } : null,
-      o.after || o.note ? { id: 'told', type: 'html', html: `${o.after ? '<p class="fl-hint" id="sf-after" style="margin-top:0;color:var(--ink);"></p>' : ''}${o.note ? `<p class="fl-hint" style="margin-top:0;">${esc(o.note)}</p>` : ''}` } : null,
+      o.method ? { id: 'method', label: 'Payment', type: 'select', value: '', options: [['', t('Not paid yet')], ['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')]], hint: 'If it is not paid yet, you can send the customer a payment link next.', ...o.method } : null,
+      o.after || o.note ? { id: 'told', type: 'html', html: `${o.after ? '<p class="fl-hint" id="sf-after" style="margin-top:0;color:var(--ink);"></p>' : ''}${o.note ? `<p class="fl-hint" id="sf-note" style="margin-top:0;">${esc(typeof o.note === 'function' ? '' : o.note)}</p>` : ''}` } : null,
       { id: 'sum', type: 'html', foot: true, html: `<div class="load-total"><span>${t('Total')}</span><b id="sf-total"></b></div>` },
     ],
     wire: root => {
@@ -482,8 +482,10 @@ function passengersForm(trip, pick, o){
           document.getElementById(`sf-say-${i}`).textContent = [val(`name-${i}`) || val('name-0'), KINDS.find(x => x[0] === k)[1], kindCost(trip, fare, k)].filter(Boolean).join(', ');
         });
         document.getElementById('sf-total').textContent = bothWord(...[false, true].map(usd => seats.reduce((n, _, i) => { const k = val(`kind-${i}`); return k.includes('v') === usd ? n + price(k) : n; }, 0)));
-        if(o.after) document.getElementById('sf-after').textContent = o.after(seats.map((_, i) => { const k = val(`kind-${i}`); return { fare: price(k), usd: k.includes('v') }; }));
+        if(o.after) document.getElementById('sf-after').textContent = o.after(seats.map((_, i) => { const k = val(`kind-${i}`); return { fare: price(k), usd: k.includes('v') }; }), o.method && val('method'));
+        if(typeof o.note === 'function') document.getElementById('sf-note').textContent = o.note(o.method && val('method'));
       };
+      if(o.method) document.getElementById('sf-method').addEventListener('change', update);
       seats.forEach((_, i) => {
         document.getElementById(`sf-kind-${i}`).addEventListener('change', () => { chosen.add(i); update(); });
         document.getElementById(`sf-name-${i}`).addEventListener('input', update);
@@ -521,7 +523,7 @@ function ticketScreen(data, arg){
     ${b.status === 'held' ? `<p class="fl-hint" style="margin:0 0 10px;">${esc(tf('Kept until {time}, then the seats go back on sale.', { time: fleetWhen(b.keepUntil) }))}</p>` : ''}
     ${!live ? `<p class="fl-hint" style="margin:0 0 10px;">${t(ENDED[b.ended] || '')}</p>` : ''}
     ${live && !b.paidAt && sells ? b.hasSlip ? `${slip}<div class="fl-stack" style="margin-bottom:14px;">${sfBtn(t('Approve the payment'), arDo('pay', `${id}|transfer`), 'btn-primary btn-lg')}${sfBtn(t('The slip is not right'), arDo('refuse', id))}</div>`
-      : `${b.agent ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('{name} pays for this booking and sends the slip.', { name: b.agentName }))}</p>` : sendCard(b, data)}${sfGroup(t('Paid to you already?'))}<div class="fl-pair" style="margin-bottom:14px;">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`))}</div>` : ''}
+      : `${b.agent ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf(b.guestPaid ? 'The guest has paid {name}. Now {name} pays you and sends the slip.' : b.collect ? 'The guest pays {name}, then {name} pays you.' : '{name} pays for this booking and sends the slip.', { name: b.agentName }))}</p>` : sendCard(b, data)}${sfGroup(t('Paid to you already?'))}<div class="fl-pair" style="margin-bottom:14px;">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`))}</div>` : ''}
     ${sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), t(p.visitor ? 'Tourist' : 'Local') + (p.infant ? `, ${t('infant')}` : p.child ? `, ${t('child')}` : ''), p.idNo, p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(' \u00b7 '), p.boardedAt ? fleetPill('in_transit', t('On board')) : board && waiting.length > 1 ? fleetPill('delivered', t('Board')) : '', !p.boardedAt && board && waiting.length > 1 ? arDo('board', `${id}|${p.id}`) : '')))}
     ${board && waiting.length ? sfBtn(waiting.length > 1 ? tf('Board all {n}', { n: waiting.length }) : t('Put on board'), `${arDo('board', `${id}|`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}
     ${sfSums([[t('Total'), bothWord(b.total, b.totalUsd)], b.commission || b.commissionUsd ? [t('Commission of the agent'), bothWord(b.commission, b.commissionUsd)] : null, b.commission || b.commissionUsd ? [t('You get'), bothWord(b.due, b.dueUsd), 'sum'] : null, b.paidAt ? [t('Paid'), `${t(b.onAccount ? 'On the agent\u2019s account' : b.method === 'transfer' ? 'Bank transfer' : 'Cash')}, ${fleetWhen(b.paidAt)}`] : null, !live && b.refund + b.refundUsd ? [t(b.onAccount ? 'Taken off the account' : b.agent ? 'You owe the agent' : b.refundedAt ? 'Money given back' : 'Money to give back'), bothWord(b.refund, b.refundUsd)] : null, [t('Ticket code'), spaced(b.code)], [t(b.agent ? 'Agent' : 'Sold by'), b.isPublic ? t('Booked by the passenger') : b.by]])}
