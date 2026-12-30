@@ -584,3 +584,7 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
   .week .way i{ display:none; }
   .week .day-trip + .day-trip{ margin-top:1px; }
 }
+
+/* There is a newer app: under the header, until it is tapped. */
+#newer-app{ position:fixed;top:calc(var(--top-h,64px) + 8px);left:50%;translate:-50% 0;z-index:1500;width:max-content;max-width:calc(100% - 24px);min-height:44px;display:flex;align-items:center;gap:14px;padding:6px 8px 6px 16px;border:1px solid var(--line);border-radius:999px;background:var(--card);color:var(--ink);box-shadow:0 8px 24px rgba(8,25,28,.22);font:inherit;font-size:calc(14px * var(--en-scale));cursor:pointer; }
+#newer-app b{ padding:6px 14px;border-radius:999px;background:var(--fill);color:var(--on-fill);font-weight:600; }

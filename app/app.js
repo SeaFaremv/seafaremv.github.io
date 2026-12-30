@@ -373,6 +373,7 @@ function wireTextSize(root){
   // Held, the boat goes where the finger goes; let go, it stops at the nearest mark.
   const boat = root.querySelector('.size-boat');
   let from = null;
+  boat.addEventListener('touchstart', e => e.preventDefault(), { passive: false }); // an iPhone would scroll or pick the text
   boat.addEventListener('pointerdown', e => {
     if(e.button) return;
     e.preventDefault(); boat.setPointerCapture(e.pointerId);
