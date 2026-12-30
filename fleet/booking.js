@@ -41,10 +41,11 @@ const booking = createArea({
     if(view === 'move') return [speedPath(`?day=${move.day}`), tripPath(move.booking.tripId)];
     if(view === 'moveseats') return [tripPath(arg), tripPath(move.booking.tripId)];
     if(view === 'reserved' && arg) return `/api/speed/${arg.split('|')[0]}/reserved`;
+    if(['owed', 'owes'].includes(view)) return owedPath();
     if(view === 'find') return speedPath(`/find?q=${encodeURIComponent(foundText)}`);
     return speedPath(view ? '' : day);
   },
-  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, reserved: reservedScreen, parcelset: parcelSettings, sales: salesScreen },
+  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, owed: data => owedScreen(data), owes: (data, id) => owesScreen(data, id), move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, reserved: reservedScreen, parcelset: parcelSettings, sales: salesScreen },
   on: {
     day: d => pickDay(d), pickday: d => { if(d) pickDay(d); },
     setup: view => { fromMore = false; booking.go(view); },
@@ -98,15 +99,13 @@ const booking = createArea({
       booking.act('POST', speedPath(`/bookings/${id}/pay`), { method }, { button: b, say: 'Marked as paid' });
     },
     slip: (id, b) => showPhotoIn(document.getElementById('slip-box'), speedPath(`/bookings/${id}/slip`), b),
+    // After the trip (owed.js, which is loaded later).
+    ...Object.fromEntries(['remind', 'remindall', 'owedapp', 'owedpay', 'owedcancel'].map(k => [k, (...a) => owedDo[k](...a)])),
     share: () => shareText(ticketWords()),
     addplace: () => { const { trip: x, places } = openTicket(); booking.openForm(placesForm(x.boatId, x.boatName, x.stops, places)); },
     picture: (_, b) => sendPicture(ticketPicture, b, 'The picture could not be made. Check your connection and try again.'),
-    whatsapp: () => { const { b } = openTicket(); window.open(`https://wa.me/${worldNumber(b.mobile)}?text=${encodeURIComponent(ticketWords())}`, '_blank'); },
-    viber: () => {
-      // Viber opens the chat with this number; not every version fills in the text, so it is copied too.
-      navigator.clipboard?.writeText(ticketWords()).then(() => showToast(t('Message copied. Paste it in the chat if it is empty.')), () => {});
-      location.href = `viber://chat?number=${encodeURIComponent('+' + worldNumber(openTicket().b.mobile))}&draft=${encodeURIComponent(ticketWords())}`;
-    },
+    whatsapp: () => sendInApp('whatsapp', openTicket().b.mobile, ticketWords()),
+    viber: () => sendInApp('viber', openTicket().b.mobile, ticketWords()),
     refuse: async (id, b) => { if(await booking.ask('Ask for another slip?', t('This photo is removed. The customer sees that the slip was not accepted and can send a new one.'), 'Ask for another slip')) booking.act('POST', speedPath(`/bookings/${id}/refuse`), {}, { button: b, say: 'The customer can send a new slip' }); },
     board: (arg, b) => { const [id, person, on] = arg.split('|'); booking.act('POST', speedPath(`/bookings/${id}/board`), { people: person ? [person] : undefined, on: on !== 'no' }, { button: b, say: on === 'no' ? 'Taken off the list' : 'On board' }).then(r => r && booking.view === 'scan' && rescan()); },
     cancel: async id => {
@@ -216,6 +215,7 @@ function bookingHome(data){
     ${!data.boats.length ? sfEmpty(t('You have no speedboat yet. Add one under Fleet.')) : ''}
     ${owner ? sfList(data.routes.filter(r => needsAtoll(r.stops)).map(r => sfLine(sfWay(r.stops), t('Choose the atoll, so customers find these trips.'), fleetPill('pending', t('To do')), arDo('route', r.id)))) : ''}
     ${data.slips.length ? sfGroup(t('Payments to check')) + sfList(data.slips.map(b => sfLine(b.name, [bothWord(b.total, b.totalUsd), b.agentName, spaced(b.code)].filter(Boolean).join(', '), fleetPill('pending', t('Check')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
+    ${owedLine(data)}
     ${data.refunds.length ? sfGroup(t('Money to give back')) + sfList(data.refunds.map(b => sfLine(b.name, `${bothWord(b.refund, b.refundUsd)}, ${spaced(b.code)}`, fleetPill('bad', t('To give')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
     ${sfStepper(data.day === data.today ? t('Today') : data.day === dayPlus(data.today, 1) ? t('Tomorrow') : esc(dayName(data.day)), arDo('day', dayPlus(data.day, -1)), arDo('day', dayPlus(data.day, 1)), { day: data.day, act: 'pickday' })}
     ${legBar(data.trips)}
@@ -526,6 +526,12 @@ async function sendBooking(o, body){
 /* ---------------- One ticket ---------------- */
 // A number as WhatsApp and Viber want it: with the country, without signs.
 function worldNumber(mobile){ const n = mobile.replace(/\D/g, '').replace(/^00/, ''); return /^[79]\d{6}$/.test(n) ? '960' + n : n; }
+function sendInApp(app, mobile, words){
+  if(app === 'whatsapp'){ window.open(`https://wa.me/${worldNumber(mobile)}?text=${encodeURIComponent(words)}`, '_blank'); return; }
+  // Viber opens the chat with this number; not every version fills in the text, so it is copied too.
+  navigator.clipboard?.writeText(words).then(() => showToast(t('Message copied. Paste it in the chat if it is empty.')), () => {});
+  location.href = `viber://chat?number=${encodeURIComponent('+' + worldNumber(mobile))}&draft=${encodeURIComponent(words)}`;
+}
 // What the customer gets: the ticket, or the link to pay for it. The same page shows both.
 function ticketWords(){
   const { b, trip: x, places, tracking } = openTicket(), link = pageLink('t/' + b.code), seats = countOf(b.people.length, '1 seat', '{n} seats');

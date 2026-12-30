@@ -52,23 +52,39 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
       title: `${t.boat_name} ${next.leaving ? 'departed from' : 'arrived at'} ${stop}` });
   });
 
+  // The trip has ended: whoever sold a ticket hears who still has to pay. What
+  // nobody here sold (booked in the app), or somebody who left, goes to the owner and the managers.
+  const unpaid = t => tell(async () => {
+    const rows = await sql`
+      SELECT b.name, b.total, b.total_usd, CASE WHEN b.sold_by LIKE 'owner:%' OR EXISTS (SELECT 1 FROM staff_people p WHERE 'person:' || p.id = b.sold_by AND p.left_at IS NULL) THEN b.sold_by END AS seller
+      FROM speed_bookings b WHERE b.trip_id = ${t.id} AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.agent IS NULL AND b.total + b.total_usd > 0 ORDER BY b.created_at`;
+    for(const seller of new Set(rows.map(b => b.seller))){
+      const list = rows.filter(b => b.seller === seller), sum = k => Math.round(list.reduce((n, b) => n + Number(b[k]), 0) * 100) / 100;
+      const names = list.slice(0, 4).map(b => `${b.name}, ${money(b.total, b.total_usd)}`).join('. ') + (list.length > 4 ? `. And ${list.length - 4} more` : '');
+      await send(seller ? [seller] : await leadsOf(t.organization_id, t.boat_id, false), { ref: `unpaid:${t.id}:${seller || 'leads'}`, url: `/fleet/#go/${t.boat_id}/owed`,
+        title: `Trip finished, ${money(sum('total'), sum('total_usd'))} not paid`, body: `${names}. ${line(t)}, ${t.boat_name}. Open it to ask for the money.` });
+    }
+  });
+
   /* ---------------- Customers ---------------- */
   const WORDS = {
     issued: b => ['Ticket issued', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it for the QR code.`],
     booked: b => ['Seats booked for you', `${b.trip}. ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay.`],
     more: b => ['Seats added to your booking', `${b.trip}. Now ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay.`],
+    owes: b => ['Please pay for your trip', `${b.trip}. ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay and send the slip.`],
+    paid: b => ['Payment received', `${b.trip}. ${money(b.total, b.total_usd)}. Thank you.`], // after the trip
     refused: b => ['Payment slip not accepted', `${b.trip}. Send another slip to keep your seats.`],
     cancelled: b => ['Booking cancelled', `${b.trip}. ${b.back ? `${b.back} ${b.on_account ? 'is taken off your account' : b.agent ? 'is on your account now' : 'will be given back'}.` : 'Call the boat if you have a question.'}`],
     changed: b => ['Your booking has changed', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it to see your seats.`],
   };
   const bookingRow = async id => (await sql`
-    SELECT b.*, t.day, t.leaves, t.run, x.name AS boat_name, t.organization_id, t.boat_id, (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
+    SELECT b.*, t.day, t.leaves, t.run, t.status AS trip_status, x.name AS boat_name, t.organization_id, t.boat_id, (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
     FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats x ON x.id = t.boat_id WHERE b.id = ${id}`)[0];
   // `what`: one of WORDS.
   const booking = (id, what) => tell(async () => {
     const b = await bookingRow(id);
     if(!b) return;
-    const [title, body] = WORDS[what]({ ...b, trip: `${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}`, back: b.paid_at ? money(b.refund, b.refund_usd) : '' });
+    const [title, body] = WORDS[what === 'issued' && b.trip_status === 'done' ? 'paid' : what]({ ...b, trip: `${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}`, back: b.paid_at ? money(b.refund, b.refund_usd) : '' });
     await send(readersOf(b), { title, body, url: ticketUrl(b.code), ref: what === 'issued' ? `issued:${b.id}` : null });
     if(b.collect && what !== 'refused') await send(guestOf(b), { title, url: ticketUrl(b.code), ref: what === 'issued' ? `guest:${b.id}` : null, body: what === 'cancelled' ? `${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}. Ask ${b.agent_name} about it.` : body });
   });
@@ -88,7 +104,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
   const fromCustomer = (id, what) => tell(async () => {
     const b = await bookingRow(id);
     if(!b) return;
-    await send(await leadsOf(b.organization_id, b.boat_id), {
+    await send([...await leadsOf(b.organization_id, b.boat_id), ...(what === 'slip' ? [b.sold_by] : [])], {
       url: `/fleet/#go/${b.boat_id}/${b.trip_id}`, title: what === 'slip' ? 'Payment slip to check' : b.agent ? `New booking by ${b.agent_name}` : what === 'more' ? 'Seats added to a booking' : 'New booking',
       body: `${b.name}, ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. ${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}.` });
   });
@@ -178,6 +194,6 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     await send([`customer:${mobile}`], { title, body, url: `/fleet/#agent/company/${organizationId}` });
   });
 
-  return { whoOf, boardAsked, boardLater, boardStarted, guest, guestSlip, agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
+  return { whoOf, boardAsked, boardLater, boardStarted, guest, guestSlip, agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, unpaid, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
 };
 module.exports.dayWord = dayWord;

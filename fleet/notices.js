@@ -230,6 +230,7 @@ async function goToNotice(){
   if(boatId === 'me') return go('work');
   if(what === 'leave') return openFleetBoat(boatId, 'leave');
   if(what === 'agents'){ agents.show(''); agents.stale(); return go('agents'); }
+  if(what === 'owed'){ booking.show('owed', ''); booking.stale(); return go('booking'); }
   if(owner && !(await switchBoat(boatId))) return;
   if(!what) return go('dashboard');
   // A cargo trip opens on its own boat, for whoever is on it.

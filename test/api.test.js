@@ -2783,6 +2783,37 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     // Paid: on board like everybody.
     assert.equal((await own('POST', `/bookings/${b.booking.id}/pay`, { method: 'cash' })).status, 200);
     assert.equal((await board(b.booking.id)).status, 200);
+    // The trip ends. Whoever sold a ticket hears who has not paid; the rest goes to the owner and the managers.
+    const byStaff = async (seat, name, mobile, token) => { const r = await own('POST', '/trips/later-trip-1/bookings', body(seat, name, { mobile }), token); assert.equal(r.status, 200, r.error); return r.code; };
+    const ali = (await get(`/api/staff/${boat.boatId}`, boat.token)).people.find(x => x.name === 'Ali');
+    assert.equal((await call('PUT', `/api/staff/${boat.boatId}/people/${ali.id}/allow`, { token: boat.token, body: { sell: true } })).status, 200);
+    const eve = await byStaff(6, 'Eve', '7009922', boat.staff);
+    await byStaff(7, 'Fay', '7009933', boat.manager);
+    await q("UPDATE speed_bookings SET keep_until = NULL WHERE code = $1", [mixed]);
+    const notices = async (token, title) => { await new Promise(r => setTimeout(r, 300)); return (await get('/api/notices', token)).list.filter(x => title.test(x.title)); };
+    assert.deepEqual([(await own('GET', '/owed')).bookings.length, (await own('GET', '')).owed.n], [0, 0]); // not before it has ended
+    await q("UPDATE speed_trips SET day = $1, leaves = $2 WHERE id = 'later-trip-1'", [at5(0).slice(0, 10), at5(0).slice(11, 16)]);
+    for(const step of [0, 1]) assert.equal((await own('POST', '/trips/later-trip-1/next', { step })).status, 200);
+    const names = async token => (await own('GET', '/owed', undefined, token)).bookings.map(x => x.name).sort();
+    assert.deepEqual([await names(boat.token), await names(boat.manager), await names(boat.staff)], [['Ann', 'Cam', 'Eve', 'Fay'], ['Ann', 'Cam', 'Eve', 'Fay'], ['Eve']]);
+    assert.deepEqual((await own('GET', '', undefined, boat.staff)).owed, { n: 1, total: 100, totalUsd: 0 });
+    for(const [token, title, who] of [[boat.staff, 'Trip finished, MVR 100 not paid', /^Eve, MVR 100\. Male to/], [boat.manager, 'Trip finished, MVR 100 not paid', /^Fay/], [boat.token, 'Trip finished, MVR 300 not paid', /^Ann, MVR 100\. Cam, MVR 200\./]]){
+      const [x, ...more] = await notices(token, /^Trip finished/);
+      assert.deepEqual([x.title, more.length, x.url], [title, 0, `/fleet/#go/${boat.boatId}/owed`]); assert.match(x.body, who);
+    }
+    // Asked for the money, once an hour; the seller also when they work on another boat now.
+    const one = (await own('GET', '/owed', undefined, boat.staff)).bookings[0], told = async code => (await q("SELECT title, who FROM notices WHERE url = $1 ORDER BY id DESC", [`/customer/#t/${code}`]));
+    assert.deepEqual([one.code, one.inApp, one.remindedAt, one.trip.boatName !== ''], [eve, false, null, true]);
+    assert.equal((await own('POST', `/bookings/${a.booking.id}/remind`, {}, boat.staff)).status, 409); // not theirs
+    assert.equal((await own('POST', `/bookings/${one.id}/remind`, {}, boat.staff)).status, 200);
+    assert.equal((await own('POST', `/bookings/${one.id}/remind`, {})).status, 429);
+    await new Promise(r => setTimeout(r, 300));
+    assert.deepEqual((await told(eve))[0], { title: 'Please pay for your trip', who: 'customer:7009922' });
+    // Paid: off the list, and no ticket is announced for a trip that is over.
+    assert.equal((await own('POST', `/bookings/${one.id}/pay`, { method: 'cash' }, boat.staff)).status, 200);
+    await new Promise(r => setTimeout(r, 300));
+    assert.equal((await told(eve))[0].title, 'Payment received');
+    assert.deepEqual([await names(boat.staff), (await own('POST', `/bookings/${one.id}/remind`, {})).status], [[], 409]);
   });
   await t.test('a ticket scanned from anywhere, and boarding before its time', async () => {
     const boat = await signUp({ ownerType: 'speedboat' }), other = await signUp({ ownerType: 'speedboat' }), at = `/api/speed/${boat.boatId}`; await crew(boat);

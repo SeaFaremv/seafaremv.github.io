@@ -126,6 +126,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     await sql`ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS slip_refused BOOLEAN NOT NULL DEFAULT false`;
     // The customer added seats to it in the app: paid before boarding, like what they book themselves.
     await sql`ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS pay_first BOOLEAN NOT NULL DEFAULT false`;
+    // Who sold it for the boat (a reader of notify-api.js), and when the passenger was last asked to pay after the trip.
+    await sql`ALTER TABLE speed_bookings ADD COLUMN IF NOT EXISTS sold_by TEXT, ADD COLUMN IF NOT EXISTS reminded_at TIMESTAMPTZ`;
     // Sold by an agent (agent-api.js): who, their share, and whether it goes on their account.
     // collect: the guest pays the agent with the link of the booking. That is
     // between the two of them; paid_at is still about the agent and the boat.
@@ -286,7 +288,19 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   const showParcel = p => ({ id: p.id, code: p.code, tripId: p.trip_id, ...p.data, price: Number(p.price), status: p.status, method: p.method, paidAt: p.paid_at, by: p.made_by });
   async function myBooking(req, id){
     const b = (await sql`SELECT *, slip IS NOT NULL AS has_slip FROM speed_bookings WHERE id = ${id}`)[0];
-    return b && await myTrip(req, b.trip_id) ? b : null;
+    // Whoever sold it looks after its payment, also when they work on another boat now.
+    return b && (await myTrip(req, b.trip_id) || (b.sold_by && b.sold_by === await notices.whoOf(req.session))) ? b : null;
+  }
+  // Trips that have ended with passengers who still have to pay: all of them for
+  // the owner, those of the boat for a manager, and for everybody what they sold.
+  async function owedTo(req){
+    const s = req.session, rows = await sql`
+      SELECT b.*, b.slip IS NOT NULL AS has_slip, t.day, t.leaves, t.run, x.name AS boat_name, EXISTS (SELECT 1 FROM customers c WHERE c.mobile = b.mobile) AS in_app
+      FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats x ON x.id = t.boat_id
+      WHERE t.organization_id = ${orgOf(s)} AND t.status = 'done' AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.agent IS NULL AND b.total + b.total_usd > 0
+        AND (${isOwner(s)}::boolean OR (${isLead(s)}::boolean AND t.boat_id = ${req.boatId}) OR b.sold_by = ${await notices.whoOf(s)})
+      ORDER BY t.day DESC, t.leaves DESC, b.created_at LIMIT 300`;
+    return (await bookingsWhere(rows, null)).map((b, i) => ({ ...b, inApp: rows[i].in_app || rows[i].public, remindedAt: rows[i].reminded_at, trip: { id: rows[i].trip_id, day: rows[i].day, leaves: rows[i].leaves, stops: rows[i].run.stops, boatName: rows[i].boat_name } }));
   }
   async function myParcel(req, id){
     const p = (await sql`SELECT * FROM speed_parcels WHERE id = ${id}`)[0];
@@ -325,7 +339,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     sql`INSERT INTO speed_seats (trip_id, seat, leg, booking_id) SELECT ${t.id}, ${p.seat}, leg, ${bookingId} FROM generate_series(${data.from}::int, ${data.to - 1}::int) AS leg`,
   ]);
   // Saves a booking with its seats, all of it or nothing. Returns { code } or { error }.
-  async function sell(t, id, data, { by, isPublic, method, paidBy, agent, collect }){
+  async function sell(t, id, data, { by, soldBy, isPublic, method, paidBy, agent, collect }){
     const share = agent ? agentRules.commission(agent, data.people) : { mvr: 0, usd: 0 }, later = !!agent && method === 'account';
     const layout = JSON.stringify(layoutOf(t)), code = newCode(), paid = !!method || agentRules.round(data.total + data.totalUsd - (collect ? 0 : share.mvr + share.usd)) <= 0;
     const keep = (isPublic || agent) && !paid ? rules.holdUntil(stepOf(t), t.hold_hours, Date.now()) : null;
@@ -334,8 +348,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         ...(agent ? agentGuard(agent, data, share, later) : []),
         release(t.id),
         sql`UPDATE speed_trips SET layout = CASE WHEN layout IS NOT NULL AND EXISTS (SELECT 1 FROM speed_seats WHERE trip_id = ${t.id}) THEN layout ELSE ${layout}::jsonb END WHERE id = ${t.id}`,
-        sql`INSERT INTO speed_bookings (id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, paid_by, made_by, public, agent, agent_name, commission, commission_usd, on_account, collect)
-            SELECT ${id}, ${code}, id, ${data.from}, ${data.to}, ${data.name}, ${data.mobile}, ${data.total}, ${data.totalUsd}, ${keep ? 'held' : 'booked'}, ${keep}::timestamptz, ${method || null}, CASE WHEN ${paid}::boolean THEN now() END, ${paid ? paidBy || by : null}, ${by}, ${!!isPublic}::boolean, ${agent ? agent.mobile : null}, ${agent ? agent.business : null}, ${share.mvr}, ${share.usd}, ${later}::boolean, ${!!collect}::boolean
+        sql`INSERT INTO speed_bookings (id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, paid_by, made_by, public, agent, agent_name, commission, commission_usd, on_account, collect, sold_by)
+            SELECT ${id}, ${code}, id, ${data.from}, ${data.to}, ${data.name}, ${data.mobile}, ${data.total}, ${data.totalUsd}, ${keep ? 'held' : 'booked'}, ${keep}::timestamptz, ${method || null}, CASE WHEN ${paid}::boolean THEN now() END, ${paid ? paidBy || by : null}, ${by}, ${!!isPublic}::boolean, ${agent ? agent.mobile : null}, ${agent ? agent.business : null}, ${share.mvr}, ${share.usd}, ${later}::boolean, ${!!collect}::boolean, ${soldBy || null}::text
             FROM speed_trips WHERE id = ${t.id} AND status = 'open' AND step <= ${2 * data.from}::int`,
         ...seatRows(t, id, id, data),
       ]);
@@ -358,14 +372,14 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     return rows.filter(b => sameWords(b.name) === sameWords(data.name));
   }
   // The new seats go into the booking `b`, all of them or none. Like sell().
-  async function addSeats(t, id, b, data, isPublic, most){
+  async function addSeats(t, id, b, data, isPublic, most, soldBy){
     const keep = isPublic ? rules.holdUntil(stepOf(t), t.hold_hours, Date.now()) : null;
     try{
       await sql.transaction([
         release(t.id),
         // Paid, cancelled or moved meanwhile: dividing by zero stops it all.
         sql`WITH up AS (
-              UPDATE speed_bookings b SET total = total + ${data.total}, total_usd = total_usd + ${data.totalUsd}, pay_first = b.pay_first OR ${!!isPublic}::boolean,
+              UPDATE speed_bookings b SET total = total + ${data.total}, total_usd = total_usd + ${data.totalUsd}, pay_first = b.pay_first OR ${!!isPublic}::boolean, sold_by = COALESCE(b.sold_by, ${soldBy || null}::text),
                 status = CASE WHEN ${!!isPublic}::boolean THEN b.status ELSE 'booked' END, keep_until = CASE WHEN ${!!isPublic}::boolean AND b.status = 'held' THEN ${keep}::timestamptz END
               WHERE b.id = ${b.id} AND b.trip_id = ${t.id} AND b.from_stop = ${data.from} AND b.to_stop = ${data.to} AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.slip IS NULL
                 AND (SELECT count(*) FROM speed_passengers p WHERE p.booking_id = b.id) + ${data.people.length}::int <= ${most}::int
@@ -409,7 +423,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(b.join){
         const old = list.find(x => x.code === cleanCode(b.join));
         if(!old) return (found = await sent()) ? again(found) : no(res, 409, CHANGED);
-        const done = await addSeats(t, b.id, old, data, isPublic, most);
+        const done = await addSeats(t, b.id, old, data, isPublic, most, more.soldBy);
         if(done.error) return res.status(409).json({ ok:false, taken: done.error === TAKEN, error: done.error });
         if(isPublic) notices.fromCustomer(old.id, 'more'); else notices.booking(old.id, 'more');
         return res.json({ ok:true, code: done.code });
@@ -563,7 +577,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         routes: routes.map(r => ({ id: r.id, ...r.data })),
         schedules: schedules.map(x => ({ id: x.id, boatId: x.boat_id, routeId: x.route_id, back: x.back, days: x.days, leaves: x.leaves, from: x.from_day, to: x.to_day })),
         trips: (await withNumbers(trips)).map((x, i) => ({ ...x, otherCrew: crewChanged(trips[i]) })),
-        mine: later.map(t => ({ id: t.id, day: t.day, leaves: t.leaves, stops: t.run.stops, boatName: t.boat_name })), slips: can.sell ? slips : [], refunds: isLead(s) ? back : [],
+        mine: later.map(t => ({ id: t.id, day: t.day, leaves: t.leaves, stops: t.run.stops, boatName: t.boat_name })), slips: can.sell ? slips : [], refunds: isLead(s) ? back : [], owed: can.sell ? (list => ({ n: list.length, total: agentRules.round(list.reduce((n, b) => n + b.total, 0)), totalUsd: agentRules.round(list.reduce((n, b) => n + b.totalUsd, 0)) }))(await owedTo(req)) : undefined,
       });
     }));
 
@@ -781,6 +795,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         WHERE id = ${t.id} AND step = ${t.step} AND status = ${t.status} RETURNING id`;
       if(!moved.length) return no(res, 409, 'Someone else just changed this. Look at it again.');
       notices.moved(t, next);
+      if(next.status === 'done') notices.unpaid(t);
       res.json({ ok:true });
     }));
     app.post(`${base}/trips/:tripId/cancel`, requireBoat(...LEADS), answer(async (req, res) => {
@@ -829,7 +844,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const t = await myTrip(req, req.params.tripId), method = req.body && req.body.method;
       if(!t) return no(res, 404, GONE);
       if(![undefined, null, '', 'cash', 'transfer'].includes(method)) return no(res, 400, 'Something went wrong. Try again.');
-      await sellRequest(res, t, req.body, false, { by: await nameOf(req.session, req.boatId), method: method || null });
+      await sellRequest(res, t, req.body, false, { by: await nameOf(req.session, req.boatId), soldBy: await notices.whoOf(req.session), method: method || null });
     }));
     app.post(`${base}/bookings/:bookingId/pay`, ...sellers, answer(async (req, res) => {
       const b = await myBooking(req, req.params.bookingId), method = req.body && req.body.method;
@@ -842,6 +857,17 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(!done.length) return no(res, 409, 'This booking is cancelled.');
       notices.booking(b.id, 'issued');
       res.json({ ok:true });
+    }));
+    /* The trip has ended and the money is not there yet */
+    app.get(`${base}/owed`, ...sellers, answer(async (req, res) => res.json({ ok:true, bookings: await owedTo(req) })));
+    app.post(`${base}/bookings/:bookingId/remind`, ...sellers, answer(async (req, res) => {
+      const b = (await owedTo(req)).find(x => x.id === req.params.bookingId);
+      if(!b) return no(res, 409, 'This is paid or cancelled already.');
+      if(b.hasSlip) return no(res, 409, 'They have sent a payment slip. Look at it first.');
+      const now = await sql`UPDATE speed_bookings SET reminded_at = now() WHERE id = ${b.id} AND paid_at IS NULL AND (reminded_at IS NULL OR reminded_at < now() - interval '1 hour') RETURNING id`;
+      if(!now.length) return no(res, 429, 'A reminder was sent less than an hour ago.');
+      notices.booking(b.id, 'owes');
+      res.json({ ok:true, inApp: b.inApp });
     }));
     app.get(`${base}/bookings/:bookingId/slip`, ...sellers, answer(async (req, res) => {
       const b = await myBooking(req, req.params.bookingId);
