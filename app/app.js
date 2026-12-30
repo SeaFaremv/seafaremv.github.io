@@ -1710,6 +1710,7 @@ function openOwnerHome(){
   CURRENT_BOAT_ID = boat.id;
   resumeSessionState('owner', null);
   if((state.orgBoats || []).length > 1) state.tab = 'fleet';
+  if(state.openSetup){ state.openSetup = false; state.tab = 'settings'; state.settingsTab = 'setup'; } // just signed up
   saveSession('owner', null, boat.id);
   history.replaceState(null, '', '#' + state.tab);
   document.getElementById('gate-area').innerHTML = `<div class="empty" style="padding:48px 20px;">${t('Loading\u2026')}</div>`;
@@ -8469,7 +8470,7 @@ function renderFirstBoat(){
       if(!(res.ok && data.ok) && !(loaded && state.orgBoats.length)){ error.textContent = t(data.error || 'Could not add your boat. Try again.'); button.disabled = false; return; }
       if(!loaded){ state.orgData = null; state.orgBoats = null; }
       if(data.boatId) CURRENT_BOAT_ID = data.boatId;
-      const go = () => { state.justSignedUp = false; state.showPlanChoice = PRO_ON && fresh && loaded; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); };
+      const go = () => { state.justSignedUp = false; if(fresh && loaded){ startTips(); state.openSetup = true; } state.showPlanChoice = PRO_ON && fresh && loaded; renderOrgArea(); area.scrollTop = 0; window.scrollTo(0, 0); };
       if(!own || !data.boatId){ go(); return; }
       // The boat is there; now its number, on the same page.
       const form = document.getElementById('first-boat-form'), body = document.createElement('div');

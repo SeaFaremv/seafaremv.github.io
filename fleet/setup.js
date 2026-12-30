@@ -35,6 +35,7 @@ const setupArea = createArea({
       await setupArea.act('PUT', `/api/staff/${pick.to || p.boatId}/people/${encodeURIComponent(id)}/boat`, { from: p.boatId, boatId: pick.to }, { button: b, say: pick.to ? tf('{name} is on {boat}', { name: p.name, boat: name(pick.to) }) : 'Taken off this boat' });
       crewChanged();
     },
+    tips: () => { if(tipsOn()) stopTips(); else startTips(); setupArea.draw(); },
     boat: async () => {
       if(!(await ownBoats())) return;
       if((state.orgBoats || []).length >= MAX_BOATS_PER_ORG){ showMaxBoatsPopup(); return; }
@@ -134,8 +135,9 @@ function setupList(d){
     return more ? `<h3>${t(SETUP_STEPS[s])}</h3>${more}` : '';
   }).join('');
   return `<p class="sub">${t('Fill in what is missing. What you fill in moves down to Filled in. You can change it there or in Settings.')}</p>
+    <button type="button" class="tips-switch" ${arDo('tips')}>${t(tipsOn() ? 'Turn off tips' : 'Show me how, with tips')}</button>
     <div class="fl-card setup-bar"><div><b>${done === need.length ? t('Everything needed is filled in') : tf('{a} of {b} filled in', { a: done, b: need.length })}</b></div><div class="setup-track" aria-hidden="true"><i style="width:${Math.round(done / need.length * 100)}%"></i></div>${missing.length ? `<p class="setup-need">${t('Still needed')}</p>${missingList}` : ''}</div>
-    ${steps.map((s, i) => `<section class="setup-step"><h3>${i + 1}. ${t(SETUP_STEPS[s])}</h3>${inside[s]()}</section>`).join('')}
+    ${steps.map((s, i) => `<section class="setup-step" data-step="${s}"><h3>${i + 1}. ${t(SETUP_STEPS[s])}</h3>${inside[s]()}</section>`).join('')}
     ${filled.length ? `<details class="setup-done"${setupFilled ? ' open' : ''}><summary ${arDo('filled')}><span class="fl-card"><b>${t('Filled in')} (${filled.length})</b>${uiIcon('chev', 'chev')}</span></summary><div>${there}</div></details>` : ''}
     ${sfBtn(t('Setup is done'), `${arDo('done')} style="width:100%;margin-top:18px;"`, 'btn-primary btn-lg')}`;
 }
