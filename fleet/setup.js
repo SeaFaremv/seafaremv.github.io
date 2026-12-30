@@ -85,7 +85,7 @@ function setupLines(d){
   put('company', null, 'bank', 'Bank account', d.company.bank, 'Customers pay into it', 'Company');
   put('rules', null, 'leave', 'Leave days and extra hours', true, 'The same for all your staff', 'Staff', { set: true });
   if(speedboats.length){
-    put('rules', null, 'boarding', 'Boarding time', true, '', 'Fleet', { set: true, why: tf('{n} minutes before a speedboat leaves', { n: d.boardMins }) });
+    put('rules', null, 'boarding', 'Boarding', true, '', 'Fleet', { set: true, why: tf('{n} minutes before a speedboat leaves', { n: d.boardMins }) });
     put('rules', null, 'sales', 'Booking by passengers', true, 'Send your booking link, and how long unpaid seats are kept', 'Speedboat booking', { set: true });
   }
   return lines;

@@ -431,6 +431,8 @@ html[data-theme="dark"]{ --shade-1:.05;--shade-2:.13;--shade-3:.21; }
 .ticket-code::before,.ticket-code::after{ content:'';position:absolute;top:-10px;width:18px;height:18px;border-radius:50%;background:var(--page);border:1px solid var(--line); }
 .ticket-code::before{ left:-26px; }
 .ticket-code::after{ right:-26px; }
+.fl-card.board-code{ margin:0 0 14px;padding:16px;border-top:1px solid var(--line); }
+.fl-card.board-code::before,.fl-card.board-code::after{ display:none; }
 .ticket-code .sf-qr{ width:min(180px,58%);margin:-6px auto 0; }
 .ticket-code b{ display:block;font-size:calc(18px * var(--en-scale));font-weight:500;letter-spacing:1px;line-height:1.3; }
 .ticket-code small{ display:block;color:var(--ink-soft);font-size:calc(13px * var(--en-scale));line-height:1.45;overflow-wrap:anywhere; }

@@ -5026,7 +5026,7 @@ function downloadTripManifest(trip, shipments){
 // Managers get full run of the boat except account details (Owner Settings
 // -- payment info, links), the item list (Rates & Setup), and the customer
 // directory, which stays owner-only.
-const MANAGER_SETTINGS_SUBTABS = ['all', 'staff', 'trip', 'reports'];
+const MANAGER_SETTINGS_SUBTABS = ['all', 'staff', 'trip', 'reports', 'boarding'];
 
 function renderReportsSettingsSection(){
   const body = document.getElementById('settings-body');
@@ -6947,7 +6947,7 @@ function settingsParts(){
     ['company', 'Company', 'staff', [owner && moreRow('staff','Company and owner','data-sub="me"')]],
     ['fleet', 'Fleet', speed ? 'speed' : 'fleet', [
       owner && moreRow(speed ? 'speed' : 'fleet','Boats','data-sub="boats"'),
-      owner && trips && moreRow('seat','Boarding time','data-sub="boarding"'),
+      trips && moreRow('seat','Boarding','data-sub="boarding"'),
       !owner && speed && moreRow('route','Tracking and links','data-sub="trip"'),
     ]],
     ['booking', 'Speedboat booking', 'seat', trips ? [
@@ -7013,7 +7013,7 @@ function renderSettings(){
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
   if(state.settingsTab === 'all'){ renderSettingsList(panel); return; }
   if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
-  const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time', number:'Mobile number' };
+  const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding', number:'Mobile number' };
   const page = ['reports', 'customers', 'setup'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
     <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : window.inBoatSettings?.() ? window.settingsBoatName() : page ? t('More') : settingsName())}</button>

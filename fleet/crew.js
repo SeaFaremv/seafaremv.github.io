@@ -39,12 +39,16 @@ const boardingTime = createArea({
   screens: { '': boardingTimeScreen },
   on: {
     boardmins: async v => { await boardingTime.act('PUT', `/api/speed/${CURRENT_BOAT_ID}/sales`, { boardMins: Number(v) }); booking.stale(); },
+    boardunpaid: async (v, b) => { await boardingTime.act('PUT', `/api/speed/${CURRENT_BOAT_ID}/boarding`, { unpaid: v === 'on' }, { button: b }); booking.stale(); },
     staffsettings: () => navigateToSettingsSubtab('staff'),
   },
 });
 function boardingTimeScreen(data){
-  return `<label for="board-mins">${t('Boarding starts')}</label><select id="board-mins" ${arDo('boardmins')}>${[15, 20, 30, 45, 60, 90, 120].map(n => `<option value="${n}" ${n === data.boardMins ? 'selected' : ''}>${tf('{n} minutes before', { n })}</option>`).join('')}</select>
+  const owner = state.role === 'owner', unpaid = data.boardUnpaid; // an older server doesn't know it
+  return `${owner ? `<label for="board-mins">${t('Boarding starts')}</label><select id="board-mins" ${arDo('boardmins')}>${[15, 20, 30, 45, 60, 90, 120].map(n => `<option value="${n}" ${n === data.boardMins ? 'selected' : ''}>${tf('{n} minutes before', { n })}</option>`).join('')}</select>` : sfSums([[t('Boarding starts'), tf('{n} minutes before', { n: data.boardMins })]])}
     <p class="fl-hint" style="margin:6px 0 14px;">${t('Counted from the time each speedboat trip leaves. Nobody can be put on board before that.')}</p>
+    ${unpaid === undefined ? '' : `${sfList([`<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${unpaid}" ${arDo('boardunpaid', unpaid ? 'off' : 'on')}><div><b>${t('Board before paying')}</b><small>${t(unpaid ? 'Bookings made by you or your staff can board and pay later.' : 'Off: every booking must be paid before boarding.')}</small></div><i></i></button>`])}
+    <p class="fl-hint" style="margin:0 0 14px;">${t('Customers who book by themselves in the app, and agents, always pay before boarding.')}</p>`}
     ${sfList([sfLine(t('Who can board the passengers'), t('Captains. Turn on others in the staff settings.'), '', arDo('staffsettings'))])}`;
 }
 const signInAgain = people => people.some(p => p.signIn) ? `\n${t('They sign in again, and then see the new boat.')}` : '';

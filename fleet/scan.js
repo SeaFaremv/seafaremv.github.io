@@ -66,9 +66,11 @@ async function scannedTicket(code){
   if(r.state === 'cancelled') return ask(t('This ticket is cancelled'), who, [open(), NEXT()]);
   if(x.status === 'cancelled') return ask(t('This trip is cancelled'), who, [open(), NEXT()]);
   if(x.status === 'done' || x.late) return ask(t('This trip is finished'), who, [open(), NEXT()]);
-  if(r.state === 'used') return ask(t('Already on board'), who, [open(), NEXT()]);
-  if(r.state === 'unpaid') return ask(t('Not paid yet'), `${who}\n\n${t(r.can.sell ? 'Take the payment first. Then the passengers can board.' : 'Ask the captain, a manager or the ticket office to take the payment.')}`, [open(r.can.sell), NEXT()]);
-  if(!r.can.board) return ask(t('Good ticket'), `${who}\n\n${t(state.role === 'owner' ? '' : 'You can\u2019t board passengers. The owner can turn this on for you in the staff settings.')}`.trim(), [open(), NEXT()]);
+  // Booked by the boat's own people: on board first, paid later.
+  const owes = b.paidAt ? '' : tf('Not paid yet: {n}.', { n: bothWord(b.due, b.dueUsd) }), whoOwes = owes ? `${who}\n\n${owes}` : who;
+  if(r.state === 'used') return ask(t('Already on board'), whoOwes, [open(), NEXT()]);
+  if(r.state === 'unpaid') return ask(t('Not paid yet'), `${who}\n\n${b.payFirst ? `${t(whyFirst(b))}\n` : ''}${t(r.can.sell ? 'Take the payment first. Then the passengers can board.' : 'Ask the captain, a manager or the ticket office to take the payment.')}`, [open(r.can.sell), NEXT()]);
+  if(!r.can.board) return ask(t(owes ? 'Not paid yet' : 'Good ticket'), `${whoOwes}\n\n${t(state.role === 'owner' ? '' : 'You can\u2019t board passengers. The owner can turn this on for you in the staff settings.')}`.trim(), [open(), NEXT()]);
   if(!x.boardOpen){
     const lead = startsBoarding(r.can), pick = await askChoice(t('Boarding has not started yet'), `${who}\n\n${notYet(x, r.can)}`, x.boardEarly ? [{ label: t(lead ? 'Start boarding now' : 'Ask to start boarding now'), value: true, main: true }] : [], null, t('OK'));
     if(!pick) return;
@@ -76,13 +78,13 @@ async function scannedTicket(code){
     return lead ? scannedTicket(code) : undefined;
   }
   const left = b.people.filter(p => !p.boardedAt);
-  const pick = await askChoice(tf(left.length === 1 ? 'Board {n}?' : 'Board {n} passengers?', { n: left.length === 1 ? left[0].name : left.length }), `${left.map(p => `${tf('Seat {n}', { n: p.seat })}: ${p.name}`).join('\n')}\n\n${trip}`,
+  const pick = await askChoice(tf(left.length === 1 ? 'Board {n}?' : 'Board {n} passengers?', { n: left.length === 1 ? left[0].name : left.length }), `${left.map(p => `${tf('Seat {n}', { n: p.seat })}: ${p.name}`).join('\n')}\n\n${trip}${owes ? `\n\n${owes} ${t('They can board now and pay later.')}` : ''}`,
     [{ label: t(left.length === 1 ? 'Yes, board' : 'Board all'), value: 'all', main: true }, ...(left.length > 1 ? [{ label: t('Choose who boards'), value: 'some' }] : [])], null, t('No'));
   if(pick === 'some') return openBooking(x.boatId, 'ticket', `${x.id}|${b.id}`);
   if(pick !== 'all') return;
   await sfSend('POST', speedPath(`/bookings/${b.id}/board`), { people: left.map(p => p.id), on: true });
   booking.stale(); if(state.tab === 'booking') booking.draw();
-  return ask(t('On board'), `${left.map(p => p.name).join(', ')}\n${trip}`, [{ ...NEXT(), main: true }, { label: t('Open the trip'), value: 'trip' }]);
+  return ask(t('On board'), `${left.map(p => p.name).join(', ')}\n${trip}${owes ? `\n\n${owes}` : ''}`, [{ ...NEXT(), main: true }, ...(owes && r.can.sell ? [open()] : []), { label: t('Open the trip'), value: 'trip' }]);
 }
 
 /* ---------------- Boarding before its time ---------------- */

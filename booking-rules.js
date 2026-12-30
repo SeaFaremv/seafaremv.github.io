@@ -202,13 +202,13 @@ const mayBoardEarly = (trip, now) => trip.status === 'open' && !overdue(trip, no
 // How long seats are kept for somebody who hasn't paid.
 const holdUntil = (trip, hours, now) => new Date(Math.min(now + hours * 3600000, leavesAt(trip))).toISOString();
 
-// What a scanned ticket is, on this trip.
-function ticketState(b, tripId){
+// What a scanned ticket is, on this trip. `later`: it may board before it is paid.
+function ticketState(b, tripId, later){
   if(!b) return 'unknown';
   if(b.status === 'cancelled') return 'cancelled';
   if(b.tripId !== tripId) return 'wrong';
   if(b.people.every(p => p.boardedAt)) return 'used';
-  return b.paidAt ? 'valid' : 'unpaid';
+  return b.paidAt || later ? 'valid' : 'unpaid';
 }
 // Letters, accents and apostrophes don't matter when names are compared.
 const plain = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f'\u2019`.\s-]/g, '').toLowerCase();
