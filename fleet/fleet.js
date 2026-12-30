@@ -338,6 +338,7 @@ function oneBoatSettings(panel){
     <h2>${escapeHtml(settingsBoatName())}</h2><p class="sub">${escapeHtml([t(speed ? 'Speedboat' : 'Cargo boat'), b && b.details.registration].filter(Boolean).join(', '))}</p>
     <div class="fl-list">
       ${speed ? line('seats', 'seat', 'Boat seats', 'Rows, columns and removed seats') : ''}
+      ${speed ? line('reserved', 'seat', 'Reserved seats', 'Seats nobody can book, on all or chosen trips') : ''}
       ${speed ? line('places', 'pin', 'Where the boat leaves from', 'The jetty or harbour at each island') : ''}
       ${line(speed ? 'times' : 'weeks', 'route', 'Trip settings', 'Add or remove daily and weekly trips')}
       ${speed ? line('parcelset', 'cargo', 'Parcels', 'Turn small parcels on or off') : ''}
@@ -358,7 +359,7 @@ function oneBoatSettings(panel){
   panel.querySelectorAll('[data-one]').forEach(x => x.addEventListener('click', async () => {
     const go = x.dataset.one;
     if(go === 'weeks'){ openPlan('weeks'); return; }
-    if(['seats', 'places', 'times', 'parcelset'].includes(go)){ openBookingSetting(go, CURRENT_BOAT_ID); return; }
+    if(['seats', 'reserved', 'places', 'times', 'parcelset'].includes(go)){ openBookingSetting(go, CURRENT_BOAT_ID); return; }
     if(!['details', 'service', 'papers'].includes(go)){ panel.scrollTop = 0; navigateToSettingsSubtab(go); return; }
     if(!(await loadFleetBoat()) && !fleetBoat()){ alert(t('Could not load. Check your connection and try again.')); return; }
     Object.assign(fleet, go === 'papers' ? { view: go, form: null } : { view: 'boat', form: { kind: go, fromMore: true } });

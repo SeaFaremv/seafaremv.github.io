@@ -78,6 +78,7 @@ button.fl-line{ cursor:pointer; }
 .seat.none{ border-color:transparent;background:none; }
 .seat.off{ border-style:dashed;border-color:var(--line);color:var(--ink-soft); }
 .seat.taken{ background:var(--paper-dark);border-color:var(--line);color:var(--ink-soft);cursor:default; }
+.seat.held{ background:color-mix(in srgb,var(--amber) 26%,var(--card));border-color:var(--amber);color:var(--ink); }
 .seat.picked{ background:var(--fill);color:var(--on-fill); }
 .seat-key{ display:flex;justify-content:center;gap:16px;margin-top:12px;font-size:max(10.5px,calc(12.5px * var(--en-scale)));color:var(--ink-soft); }
 .seat-key span{ display:flex;align-items:center;gap:6px; }
@@ -490,3 +491,8 @@ html[data-theme="dark"] .ticket-code .sf-qr{ margin:0 auto 8px; }
 /* The notifications under the bell */
 .bell-tip{ position:absolute;width:16px;height:16px;transform:rotate(45deg);border-radius:4px;background:var(--card); }
 .under-bell > .set-box{ position:relative; }
+
+/* A trip to choose, for its reserved seats. */
+.hold-trip > i{ flex:none;width:24px;height:24px;border:1.5px solid var(--ink-soft);border-radius:7px;display:flex;align-items:center;justify-content:center;color:transparent; }
+.hold-trip > i svg{ width:16px;height:16px; }
+.hold-trip[aria-checked=true] > i{ background:var(--fill);border-color:var(--fill);color:var(--on-fill); }

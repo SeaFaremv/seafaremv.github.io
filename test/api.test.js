@@ -1298,6 +1298,37 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.ok((await get(`${pub}/trips?from=Male&to=Gulhi&day=${far.next[0]}`)).trips.length > 0);
       const none = await get(`${pub}/trips?from=Male&to=Addu&day=${day(3)}`);
       assert.deepEqual([none.trips, none.next], [[], []]);
+      // Reserved seats: nobody can book them, on all trips or on chosen ones.
+      {
+        const keep = (seats, trips, token) => send('PUT', '/reserved', { seats, trips }, token), page = () => send('GET', '/reserved');
+        const [k1, k2] = ['p-0-0', 'p-0-1'], seen = async () => (await get(`${pub}/trips/${T3.id}?from=0&to=2`)).trip.taken.sort(), left = async () => (await find()).trips[0].left;
+        for(const token of [S1.staff, bee]){ assert.equal((await keep([k1], null, token)).status, 403); assert.equal((await send('GET', '/reserved', undefined, token)).status, 403); }
+        for(const [seats, trips] of [['x', null], [[k1], undefined], [[k1], []], [[k1], [5]]]) assert.equal((await keep(seats, trips)).status, 400);
+        assert.equal((await keep(['p-9-9'], null)).status, 409);
+        assert.equal((await keep([k1], ['nothing'])).status, 409);
+        assert.equal((await keep([k1, k2], null, S1.manager)).status, 200);
+        const p = await page(), numbers = (await open(T3.id)).trip.held;
+        assert.deepEqual([p.boat.reserved, p.trips.every(x => x.reserved.length === 2 && !x.own), numbers.length], [[k1, k2], true, 2]);
+        assert.deepEqual([await seen(), await left()], [[...numbers].sort(), 4]);
+        assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([Number(numbers[0])]))).status, 409);
+        for(const token of [S1.token, S1.manager, S1.staff]) assert.equal((await send('POST', `/trips/${T3.id}/bookings`, booking([Number(numbers[1])], { method: 'cash' }), token)).status, 409);
+        // One trip of its own: the others keep what the boat has.
+        assert.equal((await keep([k1], [T3.id])).status, 200);
+        const q2 = await page();
+        assert.deepEqual([q2.trips.filter(x => x.own).map(x => [x.id, x.reserved]), await seen(), await left()], [[[T3.id, [k1]]], [numbers[0]], 5]);
+        // Its schedule is saved again: the trip is made anew and keeps them.
+        const plan = (await send('GET', '')).schedules.find(x => x.id === T3.scheduleId);
+        assert.equal((await send('PUT', `/schedules/${plan.id}`, plan)).status, 200);
+        assert.deepEqual(await seen(), [numbers[0]]);
+        // None at all on this trip, while the boat still has two.
+        assert.equal((await keep([], [T3.id])).status, 200);
+        assert.deepEqual([await seen(), await left()], [[], 6]);
+        // For all trips again, and then off.
+        assert.equal((await keep([k2], null)).status, 200);
+        assert.deepEqual(await seen(), [numbers[1]]);
+        assert.equal((await keep([], null)).status, 200);
+        assert.deepEqual([await seen(), await left()], [[], 6]);
+      }
       // Bought: kept for two hours, told where to pay, nothing private shown.
       const r = await post(`${pub}/trips/${T3.id}/bookings`, { ...booking([1, 2], { from: 0, to: 1 }), method: 'cash', people: [{ name: 'V', seat: '1', visitor: true, idNo: 'X99' }, { name: 'K', seat: '2', child: true }] });
       const ticket = await get(`${pub}/tickets/${r.code.toLowerCase()}`);

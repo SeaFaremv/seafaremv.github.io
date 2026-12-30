@@ -182,7 +182,7 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
     const tripsFor = mobile => async date => {
       await booking.forAgents.keepFilled(null);
       const rows = await sql`
-        SELECT t.*, l.reach, l.islands, l.locals, b.name AS boat_name, b.seats, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
+        SELECT t.*, l.reach, l.islands, l.locals, b.name AS boat_name, b.seats, b.reserved AS boat_reserved, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
         FROM agent_links l JOIN organizations o ON o.id = l.organization_id JOIN speed_trips t ON t.organization_id = o.id JOIN boats b ON b.id = t.boat_id
         WHERE l.mobile = ${mobile} AND l.status = 'active' AND o.status = 'active' AND b.status = 'active' AND b.seats IS NOT NULL AND (l.boats IS NULL OR l.boats @> to_jsonb(t.boat_id))
           AND t.status = 'open' AND t.step = 0 AND t.day >= ${today()} AND (${date}::text IS NULL OR t.day = ${date}) ORDER BY t.day, t.leaves LIMIT 3000`;

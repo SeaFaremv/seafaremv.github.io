@@ -6956,6 +6956,7 @@ function settingsParts(){
     ]],
     ['booking', 'Speedboat booking', 'seat', trips ? [
       owner && moreRow('seat','Seats','data-set="setup"'),
+      moreRow('seat','Reserved seats','data-set="reserved"'),
       owner && moreRow('tag','Routes and prices','data-set="routes"'),
       moreRow('route','Times','data-set="times"'),
       moreRow('pin','Where the boat leaves from','data-set="places"'),

@@ -13,10 +13,12 @@ const sale = { tripId: '', from: 0, to: 1, seats: [] }; // seats being picked
 const place = { tripId: '', boatId: '', day: '', personId: '', job: '', path: '', from: null };
 const crewPath = () => `/api/staff/${place.boatId}/crew?day=${place.day}`;
 let fromMore = false; // the seats, prices and times were opened from the settings under More
-function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'places', 'parcelset', 'sales'].includes(booking.view); }
+function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'places', 'reserved', 'parcelset', 'sales'].includes(booking.view); }
 const setupBack = () => fromMore ? sfBack(arDo('more'), fromSetup ? t('Setup') : inBoatSettings() ? settingsBoatName() : gearLabel() || t('Settings')) : sfBack(arGo(''), t('Speedboat booking'));
-function openBookingSetting(view, arg){ fromMore = true; seatEdit.boatId = ''; booking.show(view, arg); goTab('booking'); }
+function openBookingSetting(view, arg){ fromMore = true; seatEdit.boatId = ''; held.for = ''; booking.show(view, arg); goTab('booking'); }
 const move = { booking: null, day: '', tripId: '', seats: [] };
+// Reserved seats being picked: `for` is the boat, or the boat and one trip.
+const held = { for: '', seats: [], some: false, trips: [], days: 7 };
 const seatEdit = { boatId: '', layout: null, undo: [], passengers: '' };
 let scanned = null, foundText = '';
 const leg = { from: '', to: '' }; // the islands asked for on the first page, '' for all
@@ -27,17 +29,18 @@ const tripInFleet = () => state.entryMode === 'internal' && state.tab === 'fleet
 const booking = createArea({
   tab: 'booking',
   isOpen: () => (state.entryMode === 'internal' && state.tab === 'booking') || tripInFleet(),
-  reset: () => { Object.assign(leg, { from: '', to: '' }); scanned = null; foundText = ''; seatEdit.boatId = ''; sale.tripId = ''; booking.day = ''; },
+  reset: () => { Object.assign(leg, { from: '', to: '' }); scanned = null; foundText = ''; seatEdit.boatId = ''; held.for = ''; sale.tripId = ''; booking.day = ''; },
   source: (view, arg) => {
     const day = booking.day ? `?day=${booking.day}` : '';
     if(['trip', 'sell', 'scan', 'list'].includes(view)) return tripPath(arg);
     if(['ticket', 'parcel'].includes(view)) return tripPath(arg.split('|')[0]);
     if(view === 'move') return [speedPath(`?day=${move.day}`), tripPath(move.booking.tripId)];
     if(view === 'moveseats') return [tripPath(arg), tripPath(move.booking.tripId)];
+    if(view === 'reserved' && arg) return `/api/speed/${arg.split('|')[0]}/reserved`;
     if(view === 'find') return speedPath(`/find?q=${encodeURIComponent(foundText)}`);
     return speedPath(view ? '' : day);
   },
-  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, parcelset: parcelSettings, sales: salesScreen },
+  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, reserved: reservedScreen, parcelset: parcelSettings, sales: salesScreen },
   on: {
     day: d => { booking.day = d === todayHere() ? '' : d; booking.go(''); },
     pickday: d => { if(d){ booking.day = d === todayHere() ? '' : d; booking.go(''); } },
@@ -119,6 +122,18 @@ const booking = createArea({
     },
     camera: id => openQrScanner({ title: 'Scan a ticket', hint: 'Point the camera at the ticket\u2019s QR code.', onCode: text => { if(!/^SEAFARE:/.test(text)) return false; checkCode(id, text); return true; } }),
     typed: () => {},
+    reserved: arg => { held.for = ''; booking.go('reserved', arg); },
+    hold1: key => { held.seats = held.seats.includes(key) ? held.seats.filter(k => k !== key) : [...held.seats, key]; booking.draw(); },
+    holdfor: v => { held.some = v === 'some'; booking.draw(); },
+    holdtrip: id => { held.trips = held.trips.includes(id) ? held.trips.filter(x => x !== id) : [...held.trips, id]; booking.draw(); },
+    holdmore: () => { held.days += 7; booking.draw(); },
+    holdsave: async (_, b) => {
+      const [boat, trip] = booking.arg.split('|');
+      if(!(await booking.send('PUT', `/api/speed/${boat}/reserved`, { seats: held.seats, trips: trip ? [trip] : held.some ? held.trips : null }, { button: b }))) return;
+      held.for = '';
+      if(trip){ booking.go('trip', trip); return; }
+      booking.drop(booking.paths()[0]); booking.draw(); // shown again as it was saved
+    },
     takeparcels: async (id, b) => { await booking.act('PUT', `/api/speed/${id}/parcels`, { on: b.getAttribute('aria-checked') !== 'true' }, { button: b, say: 'Saved' }); },
     parcel: id => { const d = booking.get(tripPath(id)); booking.openForm(parcelForm(d.trip, (d.can || EVERYTHING).pay)); },
     parcelstep: (arg, b) => { const [id, status] = arg.split('|'); booking.act('POST', speedPath(`/parcels/${id}`), { status }, { button: b }); },
@@ -394,7 +409,7 @@ function tripScreen(data, id){
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${tripPill(x)}</div>
     <div class="cols"><div>${overHint(x, lead)}${crewLines(data.people, id, x.status === 'sea' || x.late)}
     ${x.status === 'sea' && x.stops.length > 2 ? `<ol class="trip-steps">${x.stops.map((s, i) => `<li class="${i < stop || (i === stop && !(x.step % 2)) ? 'done' : ''}">${esc(s)}</li>`).join('')}</ol>` : ''}
-    ${sfSums([[t('Sold'), tf('{a} of {b} seats', { a: x.sold, b: x.seats })], x.boards && waits ? [t('Boarding starts'), boardingWord(x)] : null, [t('On board'), x.boarded], x.unpaid ? [t('Bookings not paid'), x.unpaid] : null])}
+    ${sfSums([[t('Sold'), tf('{a} of {b} seats', { a: x.sold, b: x.seats })], x.boards && waits ? [t('Boarding starts'), boardingWord(x)] : null, x.reserved && waits ? [t('Reserved'), countOf(x.reserved, '1 seat', '{n} seats')] : null, [t('On board'), x.boarded], x.unpaid ? [t('Bookings not paid'), x.unpaid] : null])}
     ${againBtn(x, id)}
     ${open && !x.late ? `<div class="fl-pair">${sells && counter ? sfBtn(t('Sell tickets'), arDo('sell', id), 'btn-primary') : ''}${noBoarding || !can.board ? '' : sfBtn(t('Scan tickets'), arGo('scan', id), sells && counter ? '' : 'btn-primary')}</div>${sells && !counter ? `<p class="fl-hint" style="margin:0 0 12px;">${t('Ticket sales are switched off by seePlan right now.')}</p>` : ''}${!waits ? `<p class="fl-hint" style="margin:0 0 12px;">${t(data.takesParcels ? 'The boat has left. Tickets, parcels, the staff and the time of this trip can\u2019t be changed any more.' : 'The boat has left. Tickets, the staff and the time of this trip can\u2019t be changed any more.')}</p>` : sells ? '' : `<p class="fl-hint" style="margin:0 0 12px;">${t('You can\u2019t book seats. The boat owner can turn this on for you.')}</p>`}${!can.sail ? '' : early ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(early)}</p>` : sfBtn(step.label, `${arDo('next', id)} style="width:100%;"`)}` : ''}
     </div><div>${sees || can.board ? sfGroup(t('Passengers')) + (sfList(live.map(line)) || sfEmpty(t('Nobody has booked yet.'))) : ''}
@@ -402,6 +417,7 @@ function tripScreen(data, id){
     ${waits && can.cargo && data.takesParcels ? sfBtn(t('Add a parcel'), `${arDo('parcel', id)} style="width:100%;margin-bottom:14px;"`) : ''}
     ${sfList([
       sees || can.board ? sfLine(t('Passenger list'), t('For the harbour, to print or send'), '', arGo('list', id)) : '',
+      lead && waits && x.held ? sfLine(t('Reserved seats'), t('Seats nobody can book on this trip'), '', arDo('reserved', `${x.boatId}|${id}`)) : '',
       lead && x.status === 'open' ? sfLine(t('Change the departure'), t('Day and time it leaves'), '', arDo('time', id)) : '', lead && x.status === 'open' ? sfLine(t('Cancel this trip'), '', '', arDo('canceltrip', id)) : '',
     ].filter(Boolean))}
     ${gone.length ? sfGroup(t('Cancelled bookings')) + sfList(gone.map(line)) : ''}</div></div>`;
@@ -415,9 +431,10 @@ function stopPickers(x, now){
   return `<div class="sf-two">${pick('from', 'From', from, now.from)}${pick('to', 'To', x.stops.map((s, i) => [i, s]).filter(([i]) => i > now.from), now.to)}</div>`;
 }
 const seatKey = `<div class="seat-key"><span><i class="seat"></i>${'{free}'}</span><span><i class="seat taken"></i>${'{taken}'}</span><span><i class="seat picked"></i>${'{yours}'}</span></div>`;
-const seatWords = yours => seatKey.replace('{free}', t('Free')).replace('{taken}', t('Taken')).replace('{yours}', t(yours));
-function pickMap(layout, taken, picked, action){
-  return seatMap(layout, n => taken.has(n) ? { cls: 'taken', say: tf('Seat {n}, taken', { n }) } : { cls: picked.includes(n) ? 'picked' : '', attr: `${arDo(action, n)} aria-pressed="${picked.includes(n)}"` });
+const heldKey = `<span><i class="seat held"></i>{held}</span>`;
+const seatWords = (yours, some) => seatKey.replace('</div>', some ? `${heldKey.replace('{held}', t('Reserved'))}</div>` : '</div>').replace('{free}', t('Free')).replace('{taken}', t('Taken')).replace('{yours}', t(yours));
+function pickMap(layout, taken, picked, action, kept = []){
+  return seatMap(layout, n => kept.includes(n) && !taken.has(n) ? { cls: 'taken held', say: tf('Seat {n}, reserved', { n }) } : taken.has(n) ? { cls: 'taken', say: tf('Seat {n}, taken', { n }) } : { cls: picked.includes(n) ? 'picked' : '', attr: `${arDo(action, n)} aria-pressed="${picked.includes(n)}"` });
 }
 function sellScreen(data, id){
   const x = data.trip, from = x.status === 'open' ? stopsLeft(x) : [];
@@ -426,12 +443,13 @@ function sellScreen(data, id){
   if(!from.some(([i]) => i === sale.from)) Object.assign(sale, { from: from[0][0], to: 0 });
   if(sale.to <= sale.from) sale.to = x.stops.length - 1;
   const taken = new Set(data.taken.filter(s => s.leg >= sale.from && s.leg < sale.to).map(s => s.seat));
-  sale.seats = sale.seats.filter(n => !taken.has(n));
+  const kept = x.held || [], anyKept = kept.some(n => !taken.has(n));
+  sale.seats = sale.seats.filter(n => !taken.has(n) && !kept.includes(n));
   const fare = x.fares[`${sale.from}-${sale.to}`];
   return `${sfBack(arGo('trip', id), t('Back'))}<h2>${t('Sell tickets')}</h2><p class="sub">${esc(tripTitle(x))}</p><div class="cols"><div>${stopPickers(x, sale)}
     <p class="sub">${[fareWord(fare), ...littleFares(x, fare)].map(esc).join('<br>')}</p>
     ${x.oldSeats ? `<p class="fl-hint" style="margin:0 0 10px;">${t('This trip was sold with the old seats, so it keeps them.')}</p>` : ''}
-    </div><div><div class="fl-card">${pickMap(x.layout, taken, sale.seats, 'pick')}${seatWords('Picked')}</div>
+    </div><div><div class="fl-card">${pickMap(x.layout, taken, sale.seats, 'pick', kept)}${seatWords('Picked', anyKept)}</div>
     ${sfBtn(sale.seats.length ? countOf(sale.seats.length, 'Continue with 1 seat', 'Continue with {n} seats') : t('Tap the seats'), `${arDo('names', id)} ${sale.seats.length ? '' : 'disabled'}`, 'btn-primary btn-lg')}</div></div>`;
 }
 // Who sits where. The same form for the counter and for passengers buying themselves.
@@ -558,9 +576,9 @@ function moveScreen(data){
 }
 function moveSeats(data, id){
   const b = move.booking, old = booking.get(tripPath(b.tripId)).trip, x = data.trip, [from, to] = [b.from, b.to].map(i => x.stops.findIndex(s => sameStop(s, old.stops[i])));
-  const taken = new Set(data.taken.filter(s => s.leg >= from && s.leg < to && s.bookingId !== b.id).map(s => s.seat)), left = b.people.length - move.seats.length;
+  const taken = new Set(data.taken.filter(s => s.leg >= from && s.leg < to && s.bookingId !== b.id).map(s => s.seat)), left = b.people.length - move.seats.length, mine = b.tripId === id ? b.people.map(p => p.seat) : [], kept = (x.held || []).filter(n => !mine.includes(n));
   return `${sfBack(arGo('move'), t('Back'))}<h2>${t('Choose the new seats')}</h2><p class="sub">${esc(tripTitle(x))}</p>
-    <div class="fl-card">${pickMap(x.layout, taken, move.seats, 'movepick')}${seatWords('Picked')}</div>
+    <div class="fl-card">${pickMap(x.layout, taken, move.seats, 'movepick', kept)}${seatWords('Picked', kept.some(n => !taken.has(n)))}</div>
     <p class="fl-hint" style="margin:0 0 12px;">${t('The price stays the same.')}</p>
     ${sfBtn(left ? tf('Pick {n} more', { n: left }) : t('Move here'), `${arDo('movesave', id)} ${left ? 'disabled' : ''}`, 'btn-primary btn-lg')}`;
 }
@@ -798,6 +816,38 @@ function placesScreen(data, boatId){
   const stops = boatStops(data), boats = data.boats.filter(b => !boatId || b.id === boatId);
   return `${setupBack()}<h2>${t('Where the boat leaves from')}</h2><p class="sub">${t('The jetty or harbour at each island. Customers get it with their booking.')}</p>
     ${stops.length ? boats.map(b => `${boats.length > 1 ? sfGroup(b.name) : ''}${sfList(stops.map(s => sfLine(s, placeAt(b, s) || t('Not entered'), '', arDo('places', b.id))))}`).join('') : sfEmpty(t('First add a route.'))}`;
+}
+// Seats that staff, agents and customers can't book. `arg` is a boat, for all or
+// chosen trips, or "boat|trip" for that trip alone.
+function reservedScreen(data, arg){
+  if(!arg){
+    if(data.boats.length === 1){ setTimeout(() => booking.go('reserved', data.boats[0].id), 0); return ''; }
+    return `${setupBack()}<h2>${t('Reserved seats')}</h2><p class="sub">${t('Choose the boat.')}</p>${sfList(data.boats.map(b => sfLine(b.name, b.seats ? countOf(b.seats, '1 seat', '{n} seats') : t('Not entered'), '', arGo('reserved', b.id))))}`;
+  }
+  const [boatId, tripId] = arg.split('|'), one = tripId && data.trips.find(x => x.id === tripId), layout = one ? one.layout : data.boat.layout;
+  const several = !tripId && !!booking.get(speedPath()) && booking.get(speedPath()).boats.length > 1 && !(fromMore && inBoatSettings());
+  const head = `${tripId ? sfBack(arGo('trip', tripId), t('Back')) : several ? sfBack(arGo('reserved'), t('Back')) : setupBack()}<h2>${t('Reserved seats')}</h2><p class="sub">${esc(one ? tripTitle({ ...one, boatName: data.boat.name }) : data.boat.name)}</p>`;
+  if(tripId && !one) return head + sfEmpty(t('Seats on this trip are no longer sold.'));
+  if(!layout) return head + sfEmpty(t('First add the seats of this boat, under Boat seats.'));
+  if(held.for !== arg) Object.assign(held, { for: arg, seats: [...(one || data.boat).reserved], some: false, trips: [], days: 7 });
+  const numbers = seatNumbers(layout), booked = new Set(one ? one.booked : []);
+  held.seats = held.seats.filter(k => numbers[k]); held.trips = held.trips.filter(id => data.trips.some(x => x.id === id));
+  const names = keys => keys.map(k => numbers[k]).filter(Boolean).sort((a, b) => a - b).join(', ');
+  // Tickets sold before stay good: say which seats that is about.
+  const sold = one ? [] : [...new Set(data.trips.filter(x => !held.some || held.trips.includes(x.id)).flatMap(x => x.booked))].filter(k => held.seats.includes(k));
+  const map = seatMap(layout, (n, key) => booked.has(key) ? { cls: 'taken', say: tf('Seat {n}, taken', { n }) } : { cls: held.seats.includes(key) ? 'held' : '', attr: `${arDo('hold1', key)} aria-pressed="${held.seats.includes(key)}"`, say: tf(held.seats.includes(key) ? 'Seat {n}, reserved' : 'Seat {n}', { n }) });
+  const last = dayPlus(todayHere(), held.days - 1), near = data.trips.filter(x => x.day <= last), days = [...new Set(near.map(x => x.day))];
+  const line = x => `<button type="button" role="checkbox" class="fl-line hold-trip" aria-checked="${held.trips.includes(x.id)}" ${arDo('holdtrip', x.id)}><i>${uiIcon('check')}</i><div><b>${esc(`${x.leaves} ${sfWay(x.stops)}`)}</b><small>${esc(x.reserved.length ? tf('Reserved now: {n}', { n: namesOn(x) }) : t('No reserved seats now'))}</small></div></button>`;
+  const namesOn = x => { const no = seatNumbers(x.layout); return x.reserved.map(k => no[k]).filter(Boolean).sort((a, b) => a - b).join(', '); };
+  const own = data.trips.filter(x => x.own).length, ready = one || !held.some || held.trips.length;
+  return `${head}<div class="cols"><div><p class="fl-hint" style="margin:0 0 12px;">${t('Tap the seats to reserve. Staff, agents and customers can\u2019t book them. Tap again to free a seat.')}</p>
+    <div class="fl-card">${map}<div class="seat-key"><span><i class="seat"></i>${t('Free')}</span><span><i class="seat held"></i>${t('Reserved')}</span>${one ? `<span><i class="seat taken"></i>${t('Sold')}</span>` : ''}</div>
+      <div class="load-total" style="padding-bottom:0;"><span>${held.seats.length ? countOf(held.seats.length, '1 seat reserved', '{n} seats reserved') : t('No reserved seats')}</span><small>${esc(names(held.seats))}</small></div></div>
+    ${sold.length ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Already sold on some trips: {n}. Those tickets stay good.', { n: names(sold) }))}</p>` : ''}</div><div>
+    ${one ? '' : `<label for="hold-for">${t('For which trips')}</label><select id="hold-for" ${arDo('holdfor')}><option value="all" ${held.some ? '' : 'selected'}>${t('All trips')}</option><option value="some" ${held.some ? 'selected' : ''}>${t('Selected trips')}</option></select>
+    ${held.some ? days.map(d => sfGroup(dayName(d)) + `<div class="fl-list">${near.filter(x => x.day === d).map(line).join('')}</div>`).join('') + (near.length ? '' : sfEmpty(t('No trips in these days.'))) + (near.length < data.trips.length ? sfBtn(t('Show more days'), `${arDo('holdmore')} style="width:100%;margin-bottom:14px;"`) : '')
+      : `<p class="fl-hint" style="margin:8px 0 12px;">${t('Also for the trips added later.')}${own ? ` ${countOf(own, '1 trip has its own reserved seats now. It changes too.', '{n} trips have their own reserved seats now. They change too.')}` : ''}</p>`}`}</div></div>
+    <div class="sf-foot page-foot">${sfBtn(ready ? one ? t('Save for this trip') : held.some ? countOf(held.trips.length, 'Save for 1 trip', 'Save for {n} trips') : t('Save for all trips') : t('Choose the trips'), `${arDo('holdsave')} ${ready ? '' : 'disabled'}`, 'btn-primary btn-lg')}</div>`;
 }
 // Small parcels on the trips of one speedboat, on or off.
 function parcelSettings(data, boatId){
