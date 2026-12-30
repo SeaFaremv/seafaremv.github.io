@@ -548,17 +548,18 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 .size-line u{ display:flex;justify-content:space-between;text-decoration:none; }
 .size-line u b{ width:3px;height:9px;margin:-3px -1.5px 0;border-radius:2px;background:var(--line); }
 .size-line u b:nth-child(5){ height:15px;margin-top:-6px;background:var(--fill); }
-.size-line svg{ position:absolute;left:var(--x);top:18px;width:44px;height:25px;margin-left:-22px;fill:var(--brand);transition:left .28s cubic-bezier(.3,.8,.4,1);animation:size-bob 2.6s ease-in-out infinite alternate;transform-origin:50% 90%; }
+.size-boat{ position:absolute;left:var(--x);top:0;width:60px;height:58px;margin-left:-30px;cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:left .28s cubic-bezier(.3,.8,.4,1); }
+.size-boat svg{ position:absolute;left:8px;top:18px;width:44px;height:25px;fill:var(--brand);pointer-events:none;transform-origin:50% 90%;transition:scale .18s;animation:size-bob 2.6s ease-in-out infinite alternate; }
 .size-line.back svg{ scale:-1 1; }
-.size-line input{ position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;background:none;-webkit-appearance:none;appearance:none;cursor:pointer;touch-action:pan-y; }
-.size-line input::-webkit-slider-runnable-track{ height:58px;background:none; }
-.size-line input::-webkit-slider-thumb{ -webkit-appearance:none;width:44px;height:58px;border:0;background:none;box-shadow:none; }
-.size-line input::-moz-range-thumb{ width:44px;height:58px;border:0;background:none; }
+.size-line.held .size-boat{ cursor:grabbing;transition:none; }
+.size-line.held svg{ scale:1.25; }
+.size-line.held.back svg{ scale:-1.25 1.25; }
+.size-line input{ position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;border:0;background:none;opacity:0;pointer-events:none; }
 .size-line input:focus{ outline:none;box-shadow:none; }
 .size-line:has(input:focus-visible) i{ outline:2px solid var(--brand);outline-offset:4px; }
 .size-word{ margin:0 0 6px;text-align:center;color:var(--ink-soft);font-size:calc(14px * var(--en-scale)); }
 @keyframes size-bob{ from{ transform:rotate(-3deg); } to{ transform:translateY(1.5px) rotate(3deg); } }
-@media (prefers-reduced-motion:reduce){ .size-line svg{ animation:none;transition:none; } }
+@media (prefers-reduced-motion:reduce){ .size-boat,.size-boat svg{ animation:none;transition:none; } }
 /* The words under the pictures in the bottom bar stay inside their buttons. */
 @media (max-width:900px){ nav.tabs button[data-tab]{ font-size:min(calc(12.5px * var(--en-scale)),13.5px); } }
 

@@ -352,24 +352,39 @@ function setTextSize(n){
   try{ localStorage.setItem(FONT_SCALE_KEY, String(n)); }catch(e){}
 }
 // A line with a small boat on it: to the left the text gets smaller, to the
-// right bigger. The boat follows a range control, which does the work.
+// right bigger. The boat is held and moved; keys and screen readers use the
+// range control under it.
 const textSizeWord = n => t(n ? n < 0 ? 'Smaller' : 'Bigger' : 'Medium');
 function textSizeHtml(){
   return `<div class="text-size"><span aria-hidden="true">A</span><div class="size-line"><i></i><u>${TEXT_SIZES.map(() => '<b></b>').join('')}</u>
-      <svg viewBox="50 130 425 235" aria-hidden="true"><path d="M222 212V160Q222 144 238 144H290Q304 144 315 154L380 212ZM78 232H148A28 28 0 0 0 204 232H450Q467 232 458 247Q418 316 354 342Q341 347 327 347H204A28 28 0 0 0 148 347H126Q107 347 100 329L63 251Q56 232 78 232Z"/></svg>
-      <input type="range" min="-4" max="4" step="1" value="${textSize()}" aria-label="${t('Text size')}"></div><span aria-hidden="true">A</span></div><p class="size-word"></p>`;
+      <input type="range" min="-4" max="4" step="1" value="${textSize()}" aria-label="${t('Text size')}"><div class="size-boat"><svg viewBox="50 130 425 235" aria-hidden="true"><path d="M222 212V160Q222 144 238 144H290Q304 144 315 154L380 212ZM78 232H148A28 28 0 0 0 204 232H450Q467 232 458 247Q418 316 354 342Q341 347 327 347H204A28 28 0 0 0 148 347H126Q107 347 100 329L63 251Q56 232 78 232Z"/></svg></div></div><span aria-hidden="true">A</span></div><p class="size-word"></p>`;
 }
 function wireTextSize(root){
   const range = root.querySelector('.text-size input'), line = range.parentElement, word = root.querySelector('.size-word');
   let last = Number(range.value);
-  const show = n => { line.style.setProperty('--at', (n + 4) / 8); word.textContent = textSizeWord(n); range.setAttribute('aria-valuetext', textSizeWord(n)); };
+  const show = (n, at = (n + 4) / 8) => { line.style.setProperty('--at', at); word.textContent = textSizeWord(n); range.setAttribute('aria-valuetext', textSizeWord(n)); };
   show(last);
+  const pick = n => { if(n !== last){ last = n; range.value = n; setTextSize(n); } };
   range.addEventListener('input', () => {
     const n = Number(range.value);
-    if(n === last) return;
-    line.classList.toggle('back', n < last); last = n;
-    show(n); setTextSize(n);
+    line.classList.toggle('back', n < last);
+    pick(n); show(n);
   });
+  // Held, the boat goes where the finger goes; let go, it stops at the nearest mark.
+  const boat = root.querySelector('.size-boat');
+  let from = null;
+  boat.addEventListener('pointerdown', e => {
+    if(e.button) return;
+    e.preventDefault(); boat.setPointerCapture(e.pointerId);
+    from = { x: e.clientX, at: (last + 4) / 8, turn: e.clientX }; line.classList.add('held');
+  });
+  boat.addEventListener('pointermove', e => {
+    if(!from) return;
+    const at = Math.min(1, Math.max(0, from.at + (e.clientX - from.x) / (line.clientWidth - 44)));
+    if(Math.abs(e.clientX - from.turn) > 3){ line.classList.toggle('back', e.clientX < from.turn); from.turn = e.clientX; }
+    pick(Math.round(at * 8) - 4); show(last, at);
+  });
+  for(const end of ['pointerup', 'pointercancel', 'lostpointercapture']) boat.addEventListener(end, () => { if(from){ from = null; line.classList.remove('held'); show(last); } });
 }
 // Small pill-style chip shared by every Light/Dark/Classic/Glass/font-size
 // control in the Preferences popup -- plain inline styles rather than the
