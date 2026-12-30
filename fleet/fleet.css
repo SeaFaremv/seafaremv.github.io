@@ -372,6 +372,7 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .setup-boat .fl-list{ margin:14px -15px -15px;border:0;border-top:1px solid var(--line);border-radius:0 0 18px 18px;box-shadow:none;background:none; }
 /* Which boat goes, on a trip card in Speedboat booking. */
 .fl-top .trip-boat{ display:flex; align-items:center; gap:6px; color:var(--ink); overflow-wrap:anywhere; }
+small.trip-owing{ color:var(--red);font-weight:500; }
 .trip-boat svg{ width:18px; height:18px; flex:none; }
 /* A day with a down arrow. A date box lies over it, so a tap opens the calendar. */
 .sf-pick{ position:relative; display:flex; align-items:center; gap:6px; min-height:44px; padding:0 12px; min-width:0; }

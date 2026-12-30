@@ -2796,6 +2796,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     for(const step of [0, 1]) assert.equal((await own('POST', '/trips/later-trip-1/next', { step })).status, 200);
     const names = async token => (await own('GET', '/owed', undefined, token)).bookings.map(x => x.name).sort();
     assert.deepEqual([await names(boat.token), await names(boat.manager), await names(boat.staff)], [['Ann', 'Cam', 'Eve', 'Fay'], ['Ann', 'Cam', 'Eve', 'Fay'], ['Eve']]);
+    assert.deepEqual([(await own('GET', '/trips/later-trip-1')).trip.owing, (await own('GET', '?day=' + at5(0).slice(0, 10))).trips.find(x => x.id === 'later-trip-1').owing], Array(2).fill({ people: 5, total: 500, totalUsd: 0 }));
     assert.deepEqual((await own('GET', '', undefined, boat.staff)).owed, { n: 1, total: 100, totalUsd: 0 });
     for(const [token, title, who] of [[boat.staff, 'Trip finished, MVR 100 not paid', /^Eve, MVR 100\. Male to/], [boat.manager, 'Trip finished, MVR 100 not paid', /^Fay/], [boat.token, 'Trip finished, MVR 300 not paid', /^Ann, MVR 100\. Cam, MVR 200\./]]){
       const [x, ...more] = await notices(token, /^Trip finished/);

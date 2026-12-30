@@ -261,22 +261,25 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   // Trips with the numbers shown in a list.
   async function withNumbers(trips){
     const ids = trips.map(t => t.id);
-    const [legs, people, parcels] = await Promise.all([
+    const [legs, people, owing, parcels] = await Promise.all([
       sql`SELECT trip_id, leg, array_agg(seat) AS seats FROM speed_seats WHERE trip_id = ANY(${ids}::text[]) GROUP BY trip_id, leg`,
       sql`SELECT b.trip_id, count(p.id)::int AS sold, count(p.boarded_at)::int AS boarded, count(DISTINCT b.id) FILTER (WHERE b.paid_at IS NULL AND b.slip IS NOT NULL)::int AS slips, count(DISTINCT b.id) FILTER (WHERE b.paid_at IS NULL)::int AS unpaid
           FROM speed_bookings b JOIN speed_passengers p ON p.booking_id = b.id WHERE b.trip_id = ANY(${ids}::text[]) AND b.status <> 'cancelled' GROUP BY b.trip_id`,
+      // Trips that have ended: customers who still have to pay the boat.
+      sql`SELECT trip_id, sum((SELECT count(*) FROM speed_passengers p WHERE p.booking_id = b.id))::int AS people, sum(total)::float8 AS total, sum(total_usd)::float8 AS "totalUsd"
+          FROM speed_bookings b WHERE trip_id = ANY(${trips.filter(t => t.status === 'done').map(t => t.id)}::text[]) AND status <> 'cancelled' AND paid_at IS NULL AND agent IS NULL AND total + total_usd > 0 GROUP BY trip_id`,
       sql`SELECT trip_id, count(*)::int AS n FROM speed_parcels WHERE trip_id = ANY(${ids}::text[]) GROUP BY trip_id`,
     ]);
     return trips.map(t => {
       const p = people.find(x => x.trip_id === t.id) || { sold: 0, boarded: 0, slips: 0, unpaid: 0 }, seats = rules.seatList(layoutOf(t)).length;
       const mine = legs.filter(x => x.trip_id === t.id), held = heldSeats(t), booked = new Set(mine.flatMap(x => x.seats));
       const most = Math.max(held.length, ...mine.map(x => new Set([...x.seats, ...held]).size));
-      return { ...showTrip(t), seats, left: Math.max(0, seats - most), reserved: held.filter(n => !booked.has(n)).length, sold: p.sold, boarded: p.boarded, slips: p.slips, unpaid: p.unpaid, parcels: (parcels.find(x => x.trip_id === t.id) || { n: 0 }).n };
+      return { ...showTrip(t), seats, left: Math.max(0, seats - most), reserved: held.filter(n => !booked.has(n)).length, sold: p.sold, boarded: p.boarded, slips: p.slips, unpaid: p.unpaid, owing: (o => o && { people: o.people, total: o.total, totalUsd: o.totalUsd })(owing.find(x => x.trip_id === t.id)), parcels: (parcels.find(x => x.trip_id === t.id) || { n: 0 }).n };
     });
   }
   const showBooking = (b, people, organizationId) => ({
     id: b.id, code: b.code, tripId: b.trip_id, from: b.from_stop, to: b.to_stop, name: b.name, mobile: b.mobile, total: Number(b.total), totalUsd: Number(b.total_usd), status: b.status,
-    keepUntil: b.keep_until, hasSlip: b.has_slip, slipRefused: b.slip_refused, method: b.method, paidAt: b.paid_at, refund: Number(b.refund), refundUsd: Number(b.refund_usd), refundedAt: b.refunded_at, ended: b.ended, by: b.made_by, isPublic: b.public, payFirst: paysFirst(b),
+    keepUntil: b.keep_until, hasSlip: b.has_slip, slipRefused: b.slip_refused, method: b.method, paidAt: b.paid_at, refund: Number(b.refund), refundUsd: Number(b.refund_usd), refundedAt: b.refunded_at, ended: b.ended, by: b.made_by, isPublic: b.public, payFirst: paysFirst(b), remindedAt: b.reminded_at || undefined,
     // What the boat gets: the price without the agent's share.
     due: agentRules.round(b.total - b.commission), dueUsd: agentRules.round(b.total_usd - b.commission_usd), ...(b.agent && { agent: b.agent, agentName: b.agent_name, commission: Number(b.commission), commissionUsd: Number(b.commission_usd), onAccount: b.on_account, collect: b.collect, guestPaid: !!b.guest_paid_at }),
     people: people.filter(p => p.booking_id === b.id).map(p => ({ id: p.id, seat: p.seat, name: p.name, visitor: p.visitor, child: p.child, infant: p.infant, fare: Number(p.fare), usd: p.usd, boardedAt: p.boarded_at, ...(organizationId && { idNo: p.id_no ? decryptField(p.id_no, organizationId) : '' }) })),
@@ -745,7 +748,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(!t) return no(res, 404, GONE);
       const [can, rows, seats, parcels, [aboard], trips] = await Promise.all([
         allowOf(req.session, req.boatId),
-        sql`SELECT id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, refund, refund_usd, refunded_at, ended, made_by, public, pay_first, agent, agent_name, commission, commission_usd, on_account, collect, guest_paid_at, slip_refused, slip IS NOT NULL AS has_slip FROM speed_bookings WHERE trip_id = ${t.id} ORDER BY created_at`,
+        sql`SELECT id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, refund, refund_usd, refunded_at, ended, made_by, public, pay_first, reminded_at, agent, agent_name, commission, commission_usd, on_account, collect, guest_paid_at, slip_refused, slip IS NOT NULL AS has_slip FROM speed_bookings WHERE trip_id = ${t.id} ORDER BY created_at`,
         sql`SELECT seat, leg, booking_id FROM speed_seats WHERE trip_id = ${t.id}`,
         sql`SELECT * FROM speed_parcels WHERE trip_id = ${t.id} ORDER BY created_at`,
         onTrip(t.organization_id, [t]),

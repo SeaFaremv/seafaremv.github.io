@@ -8,6 +8,18 @@ const owedTrip = b => `${sfWay([b.trip.stops[b.from], b.trip.stops[b.to]])}, ${d
 const sailed = b => b.people.some(p => p.boardedAt);
 const owedPill = b => b.hasSlip ? fleetPill('pending', t('Slip sent')) : justAsked(b) ? fleetPill('in_transit', t('Reminded')) : fleetPill('bad', t('Not paid'));
 const owedSum = list => bothWord(list.reduce((n, b) => n + b.total, 0), list.reduce((n, b) => n + b.totalUsd, 0));
+// A trip that has ended: how many customers still have to pay, for the owner and the managers.
+const owingWords = x => `${countOf(x.owing.people, '1 customer', '{n} customers')}, ${bothWord(x.owing.total, x.owing.totalUsd)}`;
+const owingLine = x => x.owing && isTripLead() ? `<small class="trip-owing">${esc(tf('Not paid: {n}', { n: owingWords(x) }))}</small>` : '';
+const hasToPay = b => !b.paidAt && !b.agent && b.total + b.totalUsd > 0;
+// Their names, on the page of that trip.
+function owesHere(x, live){
+  const list = x.status === 'done' && isTripLead() ? live.filter(hasToPay) : [];
+  return list.length ? sfGroup(t('Trip finished, not paid')) + owedList(list, x.id) : '';
+}
+const owedList = (list, trip) => sfList(list.map(b => sfLine(b.name + (b.people.length > 1 ? ` +${b.people.length - 1}` : ''), [bothWord(b.total, b.totalUsd), sailed(b) ? '' : t('did not board')].filter(Boolean).join(', '), owedPill(b), arGo('owes', trip ? `${b.id}|${trip}` : b.id))));
+// Back to where the name was tapped: the trip, or the list of all trips.
+const owedBack = () => { const trip = booking.arg.split('|')[1]; if(trip) booking.go('trip', trip); else booking.go('owed'); };
 // On the Speedboat booking page, only when there is something to get.
 function owedLine(data){
   const o = data.owed;
@@ -17,11 +29,11 @@ function owedScreen(data){
   const list = data.bookings, trips = [...new Set(list.map(b => b.trip.id))], ask = list.filter(b => !b.hasSlip && b.inApp && !justAsked(b));
   return `${sfBack(arGo(''), t('Speedboat booking'))}<h2>${t('Not paid after the trip')}</h2>
     ${list.length ? `<p class="sub">${t('These trips have ended. Tap a name to ask for the money.')}</p>${sfSums([[t('To get'), owedSum(list)]])}` : sfEmpty(t('Everybody has paid.'))}
-    ${trips.map(id => { const here = list.filter(b => b.trip.id === id), x = here[0].trip; return sfGroup(`${sfWay(x.stops)}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`) + sfList(here.map(b => sfLine(b.name + (b.people.length > 1 ? ` +${b.people.length - 1}` : ''), [bothWord(b.total, b.totalUsd), sailed(b) ? '' : t('did not board')].filter(Boolean).join(', '), owedPill(b), arGo('owes', b.id)))); }).join('')}
+    ${trips.map(id => { const here = list.filter(b => b.trip.id === id), x = here[0].trip; return sfGroup(`${sfWay(x.stops)}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`) + owedList(here); }).join('')}
     ${ask.length > 1 ? sfBtn(tf('Remind all {n} in the app', { n: ask.length }), `${arDo('remindall')} style="width:100%;margin-bottom:14px;"`, 'btn-primary btn-lg') : ''}`;
 }
-function owesScreen(data, id){
-  const b = data.bookings.find(x => x.id === id), back = sfBack(arGo('owed'), t('Not paid after the trip'));
+function owesScreen(data, arg){
+  const [id, trip] = arg.split('|'), b = data.bookings.find(x => x.id === id), back = trip ? sfBack(arGo('trip', trip), t('Trip')) : sfBack(arGo('owed'), t('Not paid after the trip'));
   if(!b) return `${back}${sfEmpty(t('This booking is paid or no longer here.'))}`;
   return `${back}<div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(b.name)}</h2><small>${telLink(b.mobile)}</small><small>${esc(`${owedTrip(b)}, ${b.trip.boatName}`)}</small></div>${owedPill(b)}</div>
     ${sfSums([[t('To pay'), bothWord(b.total, b.totalUsd)], [t('Seats'), seatsWord(b.people)], [t('On board'), sailed(b) ? tf('{a} of {b}', { a: b.people.filter(p => p.boardedAt).length, b: b.people.length }) : t('No')], [t('Sold by'), b.isPublic ? t('Booked in the app') : b.by], b.remindedAt ? [t('Last reminder'), fleetWhen(b.remindedAt)] : null])}
@@ -49,11 +61,11 @@ const owedDo = {
   owedpay: async (arg, button) => {
     const [id, method] = arg.split('|'), b = owedOne(id);
     if(!b || !(await booking.ask(method === 'cash' ? 'Did you get the cash?' : 'Has the money arrived in the bank?', `${b.name}, ${bothWord(b.total, b.totalUsd)}`, 'Yes'))) return;
-    if(await booking.send('POST', speedPath(`/bookings/${id}/pay`), { method }, { button, say: 'Marked as paid' })) booking.go('owed');
+    if(await booking.send('POST', speedPath(`/bookings/${id}/pay`), { method }, { button, say: 'Marked as paid' })) owedBack();
   },
   owedcancel: async id => {
     const b = owedOne(id);
     if(!b || !(await booking.ask('Cancel this booking?', `${b.name}, ${bothWord(b.total, b.totalUsd)}`, 'Yes, cancel the booking', 'No, keep the booking'))) return;
-    if(await booking.send('POST', speedPath(`/bookings/${id}/cancel`), {}, { say: 'Booking cancelled' })) booking.go('owed');
+    if(await booking.send('POST', speedPath(`/bookings/${id}/cancel`), {}, { say: 'Booking cancelled' })) owedBack();
   },
 };
