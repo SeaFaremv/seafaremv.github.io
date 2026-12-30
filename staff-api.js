@@ -327,8 +327,8 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
         people: people.map(p => ({
           id: p.id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p),
           ...(isOwner(s) && { pay: p.pay, allow: p.loginRole === 'manager' ? { ...ALL, board: rules.allowed(p.job, p.allow).board } : rules.allowed(p.job, p.allow) }),
-          // A manager decides only who boards the passengers and who accepts customers' cargo.
-          ...(!isOwner(s) && mayChange(s, boatId, p) && { allow: { board: rules.allowed(p.job, p.allow).board, ...(p.loginRole !== 'manager' && (({ accept, cargo }) => ({ accept, cargo }))(rules.allowed(p.job, p.allow))) } }),
+          // A manager decides only who boards the passengers, which captain starts boarding early and who accepts customers' cargo.
+          ...(!isOwner(s) && mayChange(s, boatId, p) && { allow: { board: rules.allowed(p.job, p.allow).board, ...(p.loginRole !== 'manager' && (({ accept, cargo, early }) => ({ accept, cargo, ...(p.job === 'captain' && { early }) }))(rules.allowed(p.job, p.allow))) } }),
           now: rules.dayStatus(days.find(d => d.person_id === p.id && d.day === now), leaves.filter(l => l.personId === p.id), now, worksFrom(p) ? 'work' : ''), worksFrom: worksFrom(p),
           leaveLeft: rules.leaveLeft(set, year, book(p.id).days, approved(book(p.id).leave)),
           papers: papers.filter(x => x.person_id === p.id).map(x => ({ id: x.id, type: x.type, name: x.name, ends: x.ends, hasPhoto: x.has_photo, due: rules.paperDue(x, now) })),
@@ -401,8 +401,8 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     app.put('/api/staff/:boatId/people/:personId/allow', requireBoat(...LEADS), answer(async (req, res) => {
       const p = await find(req.session, req.boatId, req.params.personId), change = rules.cleanAllow(req.body);
       if(!p) return no(res, 404, NOT_HERE);
-      if(!change || (p.loginRole === 'manager' && Object.keys(change).some(k => k !== 'board'))) return no(res, 400, 'Something went wrong. Try again.');
-      if(!isOwner(req.session) && Object.keys(change).some(k => k !== 'board' && k !== 'accept')) return no(res, 403, 'Only the owner can change this.');
+      if(!change || (p.loginRole === 'manager' && Object.keys(change).some(k => k !== 'board')) || ('early' in change && p.job !== 'captain')) return no(res, 400, 'Something went wrong. Try again.');
+      if(!isOwner(req.session) && Object.keys(change).some(k => !['board', 'early', 'accept'].includes(k))) return no(res, 403, 'Only the owner can change this.');
       await sql`UPDATE staff_people SET allow = COALESCE(allow, '{}'::jsonb) || ${JSON.stringify(change)}::jsonb WHERE id = ${p.id}`;
       res.json({ ok:true });
     }));

@@ -240,7 +240,7 @@ async function goToNotice(){
   // Somebody put on one trip of another speedboat opens it from their own.
   booking.show(then === 'scan' ? 'scan' : 'trip', what); booking.stale();
   go('booking');
-  if(then === 'board' && isTripLead()) answerBoarding(what);
+  if(then === 'board') answerBoarding(what);
 }
 
 /* ---------------- Running ---------------- */

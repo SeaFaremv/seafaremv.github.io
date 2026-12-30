@@ -829,7 +829,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
     await t.test('the owner turns things on and off for one person', async () => {
       const who = (await get(`/api/staff/${S1.boatId}`, S1.token)).people.find(x => x.name === 'Bee'), path = `/api/staff/${S1.boatId}/people/${who.id}`;
-      assert.deepEqual(who.allow, { sell: false, board: false, sail: false, cargo: true, accept: false, pay: true, fuel: true });
+      assert.deepEqual(who.allow, { sell: false, board: false, early: false, sail: false, cargo: true, accept: false, pay: true, fuel: true });
       const allow = (body, token = S1.token) => call('PUT', path + '/allow', { token, body });
       for(const token of [S1.manager, S1.staff, bee]) assert.equal((await allow({ sell: true }, token)).status, 403);
       // A manager decides who boards and who accepts customers' cargo.
@@ -2738,9 +2738,25 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     // Another departure time: boarding goes by the usual minutes again.
     assert.equal((await own('PUT', '/trips/early-trip-1/time', { leaves: at5(4).slice(11, 16), day: at5(4).slice(0, 10) })).status, 200);
     assert.deepEqual([(await scan(open)).trip.boardOpen, (await scan(open)).trip.boardBy, (await scan(open)).trip.boards.time], [false, undefined, at5(3.5).slice(11, 16)]);
+    // A captain changes the boarding time only when the owner or a manager lets them.
+    const lets = (body, token = boat.token, who = ali.id) => call('PUT', `/api/staff/${boat.boatId}/people/${who}/allow`, { token, body }).then(x => x.status), seen = async token => (await get(`/api/staff/${boat.boatId}`, token)).people.find(x => x.id === ali.id).allow.early;
+    assert.deepEqual([await lets({ early: true }), await seen(boat.manager)], [400, undefined]); // not a captain
+    await q("UPDATE staff_people SET job = 'captain' WHERE id = $1", [ali.id]);
+    assert.deepEqual([await seen(boat.token), await seen(boat.manager), (await start(boat.staff)).status, (await scan(open, boat.staff)).can.early], [false, false, 403, false]);
+    assert.deepEqual([await lets({ early: true }, boat.staff), await lets({ early: true }, boat.manager), await seen(boat.token)], [403, 200, true]);
+    assert.equal(await lets({ board: false }), 200); assert.equal((await start(boat.staff)).status, 403); await lets({ board: true });
+    assert.equal(await lets({ board: true }, boat.token, (await get(`/api/staff/${boat.boatId}`, boat.token)).people.find(x => x.name === 'Bee').id), 200);
+    // Another crew member asks: the captain is asked too, and the owner and the manager hear who started it.
+    await ask(bee);
+    assert.equal((await told(boat.staff, 'Start boarding now?')).length, 1);
+    assert.equal((await start(boat.staff)).status, 200);
+    assert.deepEqual([(await scan(open)).trip.boardOpen, (await scan(open)).trip.boardBy], [true, 'Ali']);
+    assert.match((await told(bee, 'Boarding can start now'))[0].body, /^Ali approved it\./);
+    for(const token of [boat.token, boat.manager]) assert.equal((await get('/api/notices', token)).list.filter(x => /boarding started early$/.test(x.title)).length, 1);
     // Somebody taken off the trip can't look into its tickets.
     await q('UPDATE speed_trips SET crew = $1 WHERE id = $2', [JSON.stringify({ add: [], off: [ali.id], at: {} }), 'early-trip-2']);
     r = await scan(later, boat.staff); assert.deepEqual([r.state, r.booking], ['wrong', undefined]);
+    assert.equal((await start(boat.staff, true, 'early-trip-2')).status, 404);
   });
   await t.test('guests pay to the account of an agent who may collect', async () => {
     const boat = await signUp({ ownerType: 'speedboat' }), at = `/api/speed/${boat.boatId}`, A = '7654311', far = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), trip = 'collect-trip';

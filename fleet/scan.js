@@ -70,7 +70,7 @@ async function scannedTicket(code){
   if(r.state === 'unpaid') return ask(t('Not paid yet'), `${who}\n\n${t(r.can.sell ? 'Take the payment first. Then the passengers can board.' : 'Ask the captain, a manager or the ticket office to take the payment.')}`, [open(r.can.sell), NEXT()]);
   if(!r.can.board) return ask(t('Good ticket'), `${who}\n\n${t(state.role === 'owner' ? '' : 'You can\u2019t board passengers. The owner can turn this on for you in the staff settings.')}`.trim(), [open(), NEXT()]);
   if(!x.boardOpen){
-    const lead = isTripLead(), pick = await askChoice(t('Boarding has not started yet'), `${who}\n\n${notYet(x)}`, x.boardEarly ? [{ label: t(lead ? 'Start boarding now' : 'Ask to start boarding now'), value: true, main: true }] : [], null, t('OK'));
+    const lead = startsBoarding(r.can), pick = await askChoice(t('Boarding has not started yet'), `${who}\n\n${notYet(x, r.can)}`, x.boardEarly ? [{ label: t(lead ? 'Start boarding now' : 'Ask to start boarding now'), value: true, main: true }] : [], null, t('OK'));
     if(!pick) return;
     if(!(await (lead ? startBoarding(x.id, true) : askBoarding(x.id)))) return;
     return lead ? scannedTicket(code) : undefined;
@@ -86,8 +86,10 @@ async function scannedTicket(code){
 }
 
 /* ---------------- Boarding before its time ---------------- */
-const notYet = x => !x.boardEarly ? tf('Boarding starts at {time}. Scan the ticket again then.', { time: boardingWord(x) })
-  : tf(isTripLead() ? 'Boarding starts at {time}. You can start it now.' : x.boardAsk ? 'Boarding starts at {time}. {name} has asked to start it now. Wait for the owner or a manager, or scan the ticket again then.' : 'Boarding starts at {time}. Scan the ticket again then, or ask the owner and the manager to start it now.', { time: boardingWord(x), name: x.boardAsk && x.boardAsk.name });
+// The owner, a manager, or a captain they let do it.
+const startsBoarding = can => isTripLead() || !!(can && can.early);
+const notYet = (x, can) => !x.boardEarly ? tf('Boarding starts at {time}. Scan the ticket again then.', { time: boardingWord(x) })
+  : tf(startsBoarding(can) ? 'Boarding starts at {time}. You can start it now.' : x.boardAsk ? 'Boarding starts at {time}. {name} has asked to start it now. Wait for the owner or a manager, or scan the ticket again then.' : 'Boarding starts at {time}. Scan the ticket again then, or ask the owner and the manager to start it now.', { time: boardingWord(x), name: x.boardAsk && x.boardAsk.name });
 async function askBoarding(id, b){
   const r = await booking.send('POST', `${tripPath(id)}/boarding/ask`, {}, { button: b, say: '' });
   if(r) showToast(t(r.open ? 'Boarding has started' : 'Sent to the owner and the manager. You get a notification when it can start.'), 5000);
@@ -100,10 +102,11 @@ async function startBoarding(id, start, b){
   if(state.tab === 'booking') booking.draw();
   return r;
 }
-// Opened from the notification: the owner or a manager answers.
+// Opened from the notification: whoever may start it answers.
 async function answerBoarding(id){
   try{
-    const { trip: x } = await fleetGet(tripPath(id));
+    const { trip: x, can } = await fleetGet(tripPath(id));
+    if(!startsBoarding(can)) return;
     if(x.boardOpen || x.boardEarly === undefined) return x.boardBy ? showToast(tf('{name} has started boarding already', { name: x.boardBy }), 4000) : undefined;
     if(!x.boardEarly) return;
     const pick = await askChoice(t('Start boarding now?'), `${x.boardAsk ? `${tf('{name} asks for it.', { name: x.boardAsk.name })}\n` : ''}${sfWay(x.stops)}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}\n\n${tf('Otherwise boarding starts at {time}.', { time: boardingWord(x) })}`,
@@ -115,7 +118,7 @@ async function answerBoarding(id){
 // On the page of the trip and where tickets are scanned.
 function boardingCard(x, can){
   if(!x.boardEarly || x.status !== 'open') return '';
-  if(isTripLead()) return x.boardAsk ? `<div class="fl-stop"><b>${esc(tf('{name} asks to start boarding now', { name: x.boardAsk.name }))}</b>${esc(tf('Otherwise boarding starts at {time}.', { time: boardingWord(x) }))}</div><div class="fl-pair" style="margin-bottom:12px;">${sfBtn(t('Start boarding now'), arDo('boardnow', x.id), 'btn-primary')}${sfBtn(t('Not yet'), arDo('boardlater', x.id))}</div>`
+  if(startsBoarding(can)) return x.boardAsk ? `<div class="fl-stop"><b>${esc(tf('{name} asks to start boarding now', { name: x.boardAsk.name }))}</b>${esc(tf('Otherwise boarding starts at {time}.', { time: boardingWord(x) }))}</div><div class="fl-pair" style="margin-bottom:12px;">${sfBtn(t('Start boarding now'), arDo('boardnow', x.id), 'btn-primary')}${sfBtn(t('Not yet'), arDo('boardlater', x.id))}</div>`
     : `${sfBtn(t('Start boarding now'), `${arDo('boardnow', x.id)} style="width:100%;margin-bottom:12px;"`)}`;
   if(!can.board) return '';
   return x.boardAsk ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('{name} has asked to start boarding now. Wait for the owner or a manager.', { name: x.boardAsk.name }))}</p>` : sfBtn(t('Ask to start boarding now'), `${arDo('boardask', x.id)} style="width:100%;margin-bottom:12px;"`);
@@ -131,8 +134,40 @@ function drawScanButton(){
   pages.forEach((b, i) => b.style.setProperty('--w', (i < half ? pages.length - half : half) || 1));
   const b = document.createElement('button');
   b.type = 'button'; b.className = 'scan-tab'; b.setAttribute('aria-label', t('Scan a QR code'));
-  b.innerHTML = `<i>${uiIcon('qr')}</i><span>${t('Scan a QR code')}</span>`;
+  b.innerHTML = `<svg class="scan-edge" viewBox="0 0 140 60"><path/></svg><i>${uiIcon('qr')}</i><span>${t('Scan a QR code')}</span>`;
   b.addEventListener('click', scanAnything);
   pages[half - 1].after(b);
+  shapeBar();
 }
+// The curve of the bar around the button: its size, how far its middle is under
+// the edge, and the room around it. The corners of the curve are round too.
+function shapeBar(){
+  const small = innerWidth <= 350, d = small ? 54 : 64, y = small ? 9 : 12, r = d / 2 + 6, round = 10;
+  const dx = Math.sqrt((r + round) ** 2 - (y - round) ** 2), k = r / (r + round), n = v => v.toFixed(2);
+  const curve = `H${n(70 - dx)}A${round} ${round} 0 0 1 ${n(70 - dx * k)} ${n(y - (y - round) * k)}A${r} ${r} 0 ${y > round ? 1 : 0} 0 ${n(70 + dx * k)} ${n(y - (y - round) * k)}A${round} ${round} 0 0 1 ${n(70 + dx)} 0H140`;
+  const root = document.documentElement.style;
+  root.setProperty('--scan-d', `${d}px`); root.setProperty('--scan-r', `${r}px`); root.setProperty('--scan-y', `${y}px`);
+  root.setProperty('--notch', `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='140' height='60' viewBox='0 0 140 60'><path d='M0 0${curve}V60H0Z'/></svg>`)}")`);
+  document.querySelector('.scan-edge path')?.setAttribute('d', `M${n(70 - dx)} .5${curve.slice(curve.indexOf('A'), curve.lastIndexOf('H'))}`);
+}
+// Locked buttons that stand right above the bar are cut out in the same circle.
+function cutAbove(){
+  const ring = document.querySelector('.scan-tab i')?.getBoundingClientRect(), on = ring && ring.width && matchMedia('(max-width:900px)').matches;
+  const x = on && ring.left + ring.width / 2, y = on && ring.top + ring.height / 2, r = on && ring.width / 2 + 6;
+  document.querySelectorAll('.sf-foot .btn').forEach(b => {
+    const at = on && b.getBoundingClientRect(), near = on && Math.hypot(Math.max(at.left - x, 0, x - at.right), Math.max(at.top - y, 0, y - at.bottom)) < r + 1;
+    b.classList.toggle('scan-cut', !!near);
+    if(near){ b.style.setProperty('--cut-x', `${x - at.left}px`); b.style.setProperty('--cut-y', `${y - at.top}px`); }
+  });
+}
+let cutUntil = 0, cutting = 0;
+// Followed for a moment, as a new page still moves in.
+function followCut(ms){
+  cutUntil = Math.max(cutUntil, Date.now() + ms);
+  const step = () => { cutAbove(); cutting = Date.now() < cutUntil ? requestAnimationFrame(step) : 0; };
+  if(!cutting) step();
+}
+for(const id of ['panel', 'gate-area']) new MutationObserver(() => followCut(500)).observe(document.getElementById(id), { childList: true, subtree: true });
+document.addEventListener('scroll', () => followCut(100), { capture: true, passive: true });
+addEventListener('resize', () => { shapeBar(); followCut(500); });
 new MutationObserver(drawScanButton).observe(document.getElementById('tabs'), { childList: true });

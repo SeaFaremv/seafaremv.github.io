@@ -502,9 +502,25 @@ nav.tabs button[data-tab]{ flex:var(--w,1) 1 0;width:0; }
 nav.tabs .scan-tab{ flex:none;width:64px;min-height:56px;padding:0;justify-content:center;align-items:center;background:none; }
 nav.tabs .scan-tab:not(.active):hover{ background:none; }
 nav.tabs .scan-tab i{ display:grid;place-items:center;width:54px;height:54px;border-radius:50%;color:var(--on-fill);background:linear-gradient(180deg,rgba(255,255,255,.35),rgba(255,255,255,0) 60%),var(--fill);box-shadow:0 6px 14px -5px rgba(3,40,44,.5);transition:transform .15s; }
-nav.tabs .scan-tab:active i{ transform:scale(.93); }
+nav.tabs .scan-tab:active i{ transform:scale(.94); }
 nav.tabs .scan-tab:focus-visible{ outline:none; }
 nav.tabs .scan-tab:focus-visible i{ outline:3px solid var(--brand);outline-offset:2px; }
-nav.tabs .scan-tab svg{ width:28px;height:28px; }
-nav.tabs .scan-tab span{ display:none; }
-@media (max-width:350px){ nav.tabs .scan-tab{ width:54px; } nav.tabs .scan-tab i{ width:48px;height:48px; } nav.tabs button[data-tab]{ padding-inline:0;letter-spacing:-.02em; } }
+nav.tabs .scan-tab i svg{ width:28px;height:28px; }
+nav.tabs .scan-tab span,.scan-edge{ display:none; }
+/* On a phone it stands on the edge of the bar, and the bar curves around it. */
+@media (max-width:900px){
+  nav.tabs:has(.scan-tab){ overflow:visible;border:0;box-shadow:none;background:none;-webkit-backdrop-filter:none;backdrop-filter:none; }
+  nav.tabs:has(.scan-tab)::before{ content:'';position:absolute;inset:0;z-index:-1;border-top:1px solid var(--line);background:var(--glass-bar);-webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+    --m:var(--notch) 50% 0 / 140px 60px no-repeat,linear-gradient(#000 0 0) 0 0 / calc(50% - 69.5px) 100% no-repeat,linear-gradient(#000 0 0) 100% 0 / calc(50% - 69.5px) 100% no-repeat,linear-gradient(#000 0 0) 50% 100% / 140px calc(100% - 59.5px) no-repeat;
+    -webkit-mask:var(--m);mask:var(--m); }
+  nav.tabs .scan-tab{ width:calc(2 * var(--scan-r) + 2px);position:relative; }
+  nav.tabs .scan-tab i{ position:absolute;left:50%;top:calc(var(--scan-y) - var(--scan-d) / 2 - 6px);width:var(--scan-d);height:var(--scan-d);margin-left:calc(var(--scan-d) / -2); }
+  nav.tabs .scan-tab i svg{ width:32px;height:32px; }
+  nav.tabs .scan-tab .scan-edge{ display:block;position:absolute;left:50%;top:-6px;width:140px;height:60px;margin-left:-70px;fill:none;stroke:var(--line);pointer-events:none; }
+  body:has(.scan-cut) nav.tabs .scan-tab .scan-edge{ fill:var(--card); } /* no page behind the gap then */
+  body:has(.scan-tab) .app-toast{ bottom:calc(var(--nav-h,70px) + 32px); } /* above the button */
+  /* The locked buttons right above it make room as well. */
+  .sf-foot .btn.scan-cut{ position:relative;-webkit-mask:var(--cut);mask:var(--cut);--cut:radial-gradient(circle at var(--cut-x) var(--cut-y),#0000 calc(var(--scan-r) - .5px),#000 calc(var(--scan-r) + .5px)) border-box; }
+  .sf-foot .btn.scan-cut::after{ content:'';position:absolute;inset:-1px;pointer-events:none;background:radial-gradient(circle at var(--cut-x) var(--cut-y),#0000 calc(var(--scan-r) - .5px),var(--line) calc(var(--scan-r) + .2px),var(--line) calc(var(--scan-r) + 1px),#0000 calc(var(--scan-r) + 1.6px)); }
+}
+@media (max-width:350px){ nav.tabs button[data-tab]{ padding-inline:0;letter-spacing:-.02em; } }

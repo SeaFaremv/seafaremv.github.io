@@ -26,13 +26,16 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
       body: `${n.sold === 1 ? 'The passenger is' : `All ${n.sold} passengers are`} on board at ${name}. ${line(t)}.` });
   });
   /* Boarding before its time */
-  const boardAsked = (t, name, session) => tell(async () => send(await leadsOf(t.organization_id, t.boat_id, false), {
+  const crewWhoMay = async (t, mayDo, what) => (await mayDo((await onTrip(t.organization_id, [t]))[0].map(p => p.id), what)).map(personOf);
+  const boardAsked = (t, name, mayDo, session) => tell(async () => send([...await leadsOf(t.organization_id, t.boat_id, false), ...await crewWhoMay(t, mayDo, 'early')], {
     title: 'Start boarding now?', body: `${name} asks to start boarding. ${line(t)}, ${t.boat_name}.`, url: `${tripUrl(t)}/board` }, await whoOf(session)));
   const boardLater = (t, by, asker, time) => tell(() => send([asker], { title: 'Boarding does not start yet', body: `${by} said not yet. Boarding starts at ${time}. ${line(t)}, ${t.boat_name}.`, url: tripUrl(t) }));
   // Those on the trip who may board passengers, and whoever asked.
   const boardStarted = (t, by, asker, mayDo, session) => tell(async () => {
-    const crew = (await onTrip(t.organization_id, [t]))[0].map(p => p.id);
-    await send([asker, ...(await mayDo(crew, 'board')).map(personOf)], { title: 'Boarding can start now', body: `${by} approved it. You can now board the passengers of this trip: ${line(t)}, ${t.boat_name}.`, url: `${tripUrl(t)}/scan` }, await whoOf(session));
+    const crew = await crewWhoMay(t, mayDo, 'board'), me = await whoOf(session), leads = await leadsOf(t.organization_id, t.boat_id, false);
+    await send([asker, ...crew], { title: 'Boarding can start now', body: `${by} approved it. You can now board the passengers of this trip: ${line(t)}, ${t.boat_name}.`, url: `${tripUrl(t)}/scan` }, me);
+    // Started by a captain: the owner and the managers know of it.
+    if(!leads.includes(me)) await send(leads.filter(x => x !== asker), { title: `${t.boat_name}: boarding started early`, body: `${by} started it. ${line(t)}.`, url: tripUrl(t) }, me);
   });
   // The boat left a stop or reached the next one. `t` is the trip before that.
   const moved = (t, next) => tell(async () => {

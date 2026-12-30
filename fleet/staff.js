@@ -112,7 +112,7 @@ function leaveRequest(data, l){
 // The switches for one person. Seats are for speedboats; payment for cargo, and
 // moving a cargo trip on, need the cargo.
 const ALLOW_NAMES = {
-  sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Board the passengers', 'Scan tickets or tap a name, on every boat they are put on'], sail: ['Mark the trip status', 'When loading starts, the boat leaves, arrives and is finished'],
+  sell: ['Book seats and take the money', 'Sell tickets, move or cancel bookings not paid'], board: ['Board the passengers', 'Scan tickets or tap a name, on every boat they are put on'], early: ['Change the boarding time', 'Start boarding before its time, on every trip they are put on'], sail: ['Mark the trip status', 'When loading starts, the boat leaves, arrives and is finished'],
   cargo: ['Cargo and parcels', 'See, add, load and deliver'], accept: ['Accept customers\u2019 cargo', 'Before it can be loaded, on every trip they are put on'], pay: ['Take payment for cargo', 'Cash or bank transfer'], fuel: ['Fuel and engine hours', 'Log fuel and read the meter'],
 };
 const canBoard = (data, p) => !!p.allow && p.allow.board && (data.boats.find(b => b.id === p.boatId) || {}).kind !== 'cargo' && data.boats.some(b => b.kind === 'speedboat');
@@ -121,14 +121,16 @@ function allowKeys(data, p){
   if(!p.allow) return [];
   const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
   const more = data.boats.some(b => b.kind === 'cargo') ? ['accept'] : [];
-  if(state.role !== 'owner') return [...(speed ? ['board'] : []), ...(p.allow.accept === undefined ? [] : more)];
-  return p.signIn === 'manager' ? (speed ? ['board'] : []) : [...(speed ? ['sell', 'board'] : []), 'sail', 'cargo', ...more, 'pay', 'fuel'];
+  // For captains only, and not known to a server from before this.
+  const early = speed && p.job === 'captain' && p.signIn !== 'manager' && p.allow.early !== undefined ? ['early'] : [];
+  if(state.role !== 'owner') return [...(speed ? ['board'] : []), ...early, ...(p.allow.accept === undefined ? [] : more)];
+  return p.signIn === 'manager' ? (speed ? ['board'] : []) : [...(speed ? ['sell', 'board'] : []), ...early, 'sail', 'cargo', ...more, 'pay', 'fuel'];
 }
 function allowCard(data, p){
   const title = sfGroup(tf('What {name} can use', { name: p.name }));
   if(!p.allow) return '';
   const boat = data.boats.find(b => b.id === p.boatId), speed = boat ? boat.kind === 'speedboat' : data.boats.some(b => b.kind === 'speedboat');
-  const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${!p.allow.cargo && (k === 'pay' || k === 'accept' || (k === 'sail' && !speed)) ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
+  const row = k => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${p.allow[k]}" ${arDo('allow', `${p.id}|${k}`)} ${(k === 'early' && !p.allow.board) || !p.allow.cargo && (k === 'pay' || k === 'accept' || (k === 'sail' && !speed)) ? 'disabled' : ''}><div><b>${t(ALLOW_NAMES[k][0])}</b><small>${t(ALLOW_NAMES[k][1])}</small></div><i></i></button>`;
   const rows = allowKeys(data, p);
   if(state.role !== 'owner'){
     return rows.length ? `${title}${sfList(rows.map(row))}` : '';
@@ -149,7 +151,7 @@ async function staffListIn(box){
   catch(e){ console.error('staff list failed', e); if(box.isConnected && !known) box.innerHTML = `<div class="empty">${t(fleetFailure(e))}</div>`; }
 }
 // Staff settings by what they are about: everybody in one list, each opening only that part.
-const ALLOW_SHORT = { sell: 'Seats', board: 'Boarding', sail: 'Trip status', cargo: 'Cargo', accept: 'Customers\u2019 cargo', pay: 'Cargo payment', fuel: 'Fuel' };
+const ALLOW_SHORT = { sell: 'Seats', board: 'Boarding', early: 'Boarding time', sail: 'Trip status', cargo: 'Cargo', accept: 'Customers\u2019 cargo', pay: 'Cargo payment', fuel: 'Fuel' };
 const PARTS = { allow: ['Permissions', 'Tap a person to choose what they can use.'], salary: ['Salaries', 'Tap a person to set their salary.'], sign: ['Sign-in', 'Tap a person for their link or a new PIN.'], papers: ['Papers', 'Tap a person to see or add their papers.'], captains: ['Captains\u2019 annual leave', 'For annual leave only. Medical and other leave can be on the same dates.'] };
 const payTerms = p => p.pay && [p.pay.basic ? tf('{n} a month', { n: fmtMoney(p.pay.basic) }) : '', p.pay.rate ? tf('{n} a trip', { n: fmtMoney(p.pay.rate) }) : ''].filter(Boolean).join(', ');
 const papersCard = (data, p) => `${sfGroup(t('Papers'))}${sfList(p.papers.map(x => sfLine(crewPaperName(x), tf('Ends {date}', { date: fmtDMY(x.ends) }), x.ends < data.today ? fleetPill('bad', t('Ended')) : x.due ? fleetPill('pending', t('Soon')) : fleetPill('delivered', t('In date')), p.canEdit ? arDo('paper', `${p.id}|${x.id}`) : '')))}

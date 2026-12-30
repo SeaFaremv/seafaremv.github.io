@@ -836,7 +836,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(v.on !== false) notices.boarded(t);
       res.json({ ok:true });
     }));
-    /* Boarding before its time. Who boards passengers asks for it, the owner or a manager starts it. */
+    /* Boarding before its time. Who boards passengers asks for it; the owner, a manager or a captain they let do it starts it. */
     app.post(`${base}/trips/:tripId/boarding/ask`, requireBoat(...EVERYONE), needs('board'), answer(async (req, res) => {
       const t = await myTrip(req, req.params.tripId);
       if(!t) return no(res, 404, GONE);
@@ -845,10 +845,10 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const ask = { who: await notices.whoOf(req.session), name: await nameOf(req.session, req.boatId), at: new Date().toISOString() };
       // Tapped again, or by two people at once: the owner is asked once in five minutes.
       const asked = await sql`UPDATE speed_trips SET board_ask = ${JSON.stringify(ask)}::jsonb WHERE id = ${t.id} AND status = 'open' AND board_from IS NULL AND (board_ask IS NULL OR (board_ask->>'at')::timestamptz < now() - interval '5 minutes') RETURNING id`;
-      if(asked.length) notices.boardAsked(t, ask.name, req.session);
+      if(asked.length) notices.boardAsked(t, ask.name, mayDo, req.session);
       res.json({ ok:true });
     }));
-    app.post(`${base}/trips/:tripId/boarding`, requireBoat(...LEADS), answer(async (req, res) => {
+    app.post(`${base}/trips/:tripId/boarding`, requireBoat(...EVERYONE), needs('early'), answer(async (req, res) => {
       const t = await myTrip(req, req.params.tripId), start = (req.body || {}).start;
       if(!t) return no(res, 404, GONE);
       if(typeof start !== 'boolean') return no(res, 400, 'Something went wrong. Try again.');

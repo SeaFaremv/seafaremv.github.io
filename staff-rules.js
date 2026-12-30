@@ -7,11 +7,14 @@ const { mobileKeys } = require('./access');
 // them follows their job: seats are sold by the captain and the ticket office,
 // and the captain puts passengers on board and marks when the trip leaves and
 // arrives. Cargo a customer sends is accepted by the captain too.
-const ALLOW = ['sell', 'board', 'sail', 'cargo', 'accept', 'pay', 'fuel'];
+// A captain who boards passengers may also be let start boarding before its
+// time ('early'), as the owner and the managers do.
+const ALLOW = ['sell', 'board', 'early', 'sail', 'cargo', 'accept', 'pay', 'fuel'];
 function allowed(job, chosen){
-  const captain = job === 'captain', usual = { sell: captain || job === 'office', board: captain, sail: captain, accept: captain };
+  const captain = job === 'captain', usual = { sell: captain || job === 'office', board: captain, early: false, sail: captain, accept: captain };
   const all = Object.fromEntries(ALLOW.map(k => [k, k in usual ? usual[k] : true]));
   for(const k of ALLOW) if(chosen && typeof chosen[k] === 'boolean') all[k] = chosen[k];
+  if(!captain || !all.board) all.early = false;
   if(!all.cargo) all.pay = all.accept = false; // both need the cargo
   return all;
 }

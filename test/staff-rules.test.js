@@ -48,6 +48,7 @@ test('what a person may do follows their job until the owner decides', () => {
   assert.deepEqual(['captain', 'crew', 'engineer', 'office', 'other', null].map(j => r.allowed(j).board), [true, false, false, false, false, false]);
   assert.deepEqual(['captain', 'crew', 'engineer', 'office', 'other', null].map(j => r.allowed(j).sail), [true, false, false, false, false, false]);
   assert.deepEqual([r.allowed('crew', { sail: true }).sail, r.allowed('captain', { sail: false }).sail], [true, false]);
+  assert.deepEqual([r.allowed('captain'), r.allowed('captain', { early: true }), r.allowed('captain', { early: true, board: false }), r.allowed('crew', { early: true, board: true })].map(x => x.early), [false, true, false, false]);
   assert.deepEqual([r.allowed('crew', { board: true }).board, r.allowed('captain', { board: false }).board], [true, false]);
   assert.deepEqual(r.cleanAllow({ sell: true }), { sell: true });
   for(const bad of [null, {}, [], { sell: 'yes' }, { boss: true }]) assert.equal(r.cleanAllow(bad), null);
