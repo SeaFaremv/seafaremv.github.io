@@ -90,7 +90,7 @@ const booking = createArea({
     pick: n => { sale.seats = sale.seats.includes(n) ? sale.seats.filter(x => x !== n) : [...sale.seats, n]; booking.draw(); },
     names: id => booking.openForm(passengersForm(booking.get(tripPath(id)).trip, sale, {
       method: true, submit: body => sfSend('POST', `${tripPath(id)}/bookings`, body), taken: () => { booking.closeForm(); },
-      done: async (answer, v) => { showToast(t(v.method ? 'Sold' : 'Booked')); booking.show('trip', id); booking.stale(); await booking.refresh(); const b = booking.get(tripPath(id)).bookings.find(x => x.code === answer.code); booking.go(b ? 'ticket' : 'trip', b ? `${id}|${b.id}` : id); },
+      done: async (answer, v) => { showToast(t(v.method ? 'Sold' : answer.added ? 'Added to the booking' : 'Booked')); booking.show('trip', id); booking.stale(); await booking.refresh(); const b = booking.get(tripPath(id)).bookings.find(x => x.code === answer.code); booking.go(b ? 'ticket' : 'trip', b ? `${id}|${b.id}` : id); },
     })),
     pay: async (arg, b) => {
       const [id, method] = arg.split('|'), x = openTicket().b;
@@ -500,10 +500,25 @@ function passengersForm(trip, pick, o){
       update();
     },
     check: v => !val('name-0') ? 'Enter the name.' : o.guest && !v.mobile ? '' : v.mobile.replace(/\D/g, '').length < 7 ? 'Check the mobile number.' : '',
-    submit: v => o.submit({ id, from: pick.from, to: pick.to, mobile: v.mobile, name: val('name-0'), method: v.method || undefined, people: seats.map((seat, i) => ({ seat, name: val(`name-${i}`) || val('name-0'), idNo: val(`id-${i}`), visitor: val(`kind-${i}`).includes('v'), child: val(`kind-${i}`).includes('c'), infant: val(`kind-${i}`).includes('i') })) }),
+    submit: v => sendBooking(o, { id, from: pick.from, to: pick.to, mobile: v.mobile, name: val('name-0'), method: v.method || undefined, people: seats.map((seat, i) => ({ seat, name: val(`name-${i}`) || val('name-0'), idNo: val(`id-${i}`), visitor: val(`kind-${i}`).includes('v'), child: val(`kind-${i}`).includes('c'), infant: val(`kind-${i}`).includes('i') })) }),
     done: (answer, v) => { pick.seats = []; o.done(answer, v); },
     failed: e => { if(e.data && e.data.taken){ alert(t(e.message)); pick.seats = []; o.taken(); } },
   };
+}
+
+// An unpaid booking of the same name and number is there already: one booking to pay, or two?
+async function sendBooking(o, body){
+  if(o.guest || body.method) return o.submit(body); // an agent's, or paid at once: always its own booking
+  try{ return await o.submit({ ...body, ask: true }); }
+  catch(e){
+    const x = e.data && e.data.same;
+    if(!x) throw e;
+    const add = await askChoice(t('Add to the booking made before?'), `${tf('{name} has a booking on this trip that is not paid yet.', { name: x.name })}\n${tf('Seat {n}', { n: x.seats.join(', ') })}, ${bothWord(x.total, x.totalUsd)}\n\n${t('In the same booking, all seats are paid together.')}`,
+      [{ label: t('Add to the same booking'), value: 'add', main: true }, { label: t('Keep as a separate booking'), value: 'own' }]);
+    if(!add) throw Object.assign(e, { kept: true });
+    const answer = await o.submit(add === 'add' ? { ...body, join: x.code } : body);
+    return add === 'add' ? { ...answer, added: true } : answer;
+  }
 }
 
 /* ---------------- One ticket ---------------- */

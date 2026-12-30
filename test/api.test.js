@@ -1477,6 +1477,46 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await open('trip-now-xx')).trip.status, 'done');
       assert.equal((await send('POST', `/trips/${T1.id}/next`, { step: 0 })).status, 400); // tomorrow
     });
+    await t.test('new seats go with an unpaid booking of the same name and number, when asked', async () => {
+      const T = (await trips(day(14)))[0], path = `/trips/${T.id}/bookings`, who = { name: 'Bassam', mobile: '7808080' };
+      const make = (seats, more) => send('POST', path, booking(seats, { ...who, ...more })), of = async code => (await open(T.id)).bookings.filter(b => b.code === code)[0];
+      const first = await make([1, 2]);
+      const asked = await make([3], { name: ' bassam ', mobile: '+960 780 8080', ask: true });
+      assert.deepEqual([asked.status, asked.same], [409, { code: first.code, name: 'Bassam', seats: ['1', '2'], total: 260, totalUsd: 0 }]);
+      assert.equal((await open(T.id)).bookings.length, 1);
+      // Another name, number, way, or paid at once: no question.
+      for(const [seat, more] of [[3, { name: 'Bakku' }], [4, { mobile: '7808081' }], [5, { from: 0, to: 1 }], [6, { method: 'cash' }]]){
+        const r = await make([seat], { ask: true, ...more }); assert.equal(r.status, 200, JSON.stringify(more));
+        const b = await of(r.code); await send('POST', `/bookings/${b.id}/cancel`, { refund: b.paidAt ? b.total : 0 });
+      }
+      // Added: one booking, one total. The same request sent again adds nothing.
+      const more = booking([3], { ...who, join: first.code }), added = await Promise.all([send('POST', path, more), send('POST', path, more)]);
+      assert.deepEqual(added.map(r => [r.status, r.code]), [[200, first.code], [200, first.code]]);
+      let b = await of(first.code);
+      assert.deepEqual([b.total, b.people.map(p => p.seat), b.status], [390, ['1', '2', '3'], 'booked']);
+      // A seat that is gone, or a booking of somebody else, changes nothing.
+      const gone = await make([3], { join: first.code }); assert.deepEqual([gone.status, gone.taken], [409, true]);
+      assert.equal((await make([4], { name: 'Hass', join: first.code })).status, 409);
+      assert.equal((await of(first.code)).total, 390);
+      // Kept apart, it is a booking of its own; the next question is about the latest one.
+      const apart = await make([4]); assert.notEqual(apart.code, first.code);
+      assert.equal((await make([5], { ask: true })).same.code, apart.code);
+      // Paid, or with a slip that was sent: closed for more.
+      await send('POST', `/bookings/${(await of(apart.code)).id}/pay`, { method: 'cash' });
+      await q("UPDATE speed_bookings SET slip = 'x' WHERE code = $1", [first.code]);
+      assert.equal((await make([5], { join: apart.code })).status, 409);
+      const own = await make([5], { ask: true }); assert.equal(own.status, 200); assert.ok(![first.code, apart.code].includes(own.code));
+    });
+    await t.test('a customer is asked only about bookings made on their phone or under their sign-in', async () => {
+      const T = (await trips(day(15)))[0], path = `${pub}/trips/${T.id}/bookings`, make = (seats, more) => post(path, booking(seats, { name: 'Hass', mobile: '7809090', ...more }));
+      const first = await make([1]); assert.equal(first.status, 200);
+      for(const more of [{ ask: true }, { ask: true, codes: ['AAAAAA'] }]){ const r = await make([2], more); assert.deepEqual([r.status, r.same], [200, undefined]); await post(`${pub}/tickets/${r.code}/cancel`, {}); }
+      assert.equal((await make([2], { join: first.code })).status, 409);
+      const asked = await make([2], { ask: true, codes: [first.code] }); assert.deepEqual([asked.status, asked.same.code], [409, first.code]);
+      const added = await make([2], { join: first.code, codes: [first.code] }); assert.deepEqual([added.status, added.code], [200, first.code]);
+      const { ticket } = await get(`${pub}/tickets/${first.code}`); assert.deepEqual([ticket.total, ticket.people.length, ticket.status, !!ticket.keepUntil], [260, 2, 'held', true]);
+      await post(`${pub}/tickets/${first.code}/cancel`, {});
+    });
     await t.test('moving to other seats or another trip', async () => {
       const paid = await send('POST', `/trips/${T1.id}/bookings`, booking([6], { method: 'cash' })), id = (await open(T1.id)).bookings.find(b => b.code === paid.code).id;
       const other = (await trips(day(4)))[0], back = (await trips(day(4)))[1];

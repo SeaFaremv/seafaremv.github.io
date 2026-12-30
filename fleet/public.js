@@ -84,9 +84,11 @@ const passenger = createArea({
       passenger.openForm(passengersForm(x, pick, {
         me: customerNow(), // signed in: their number, so it shows under My tickets
         note: x.holdHours === 1 ? t('We keep the seats for 1 hour. Pay by bank transfer and send a photo of the slip.') : tf('We keep the seats for {n} hours. Pay by bank transfer and send a photo of the slip.', { n: x.holdHours }),
-        submit: body => sfSend('POST', openPath(`/trips/${x.id}/bookings`), body), taken: () => { trip4.seats = []; passenger.closeForm(); },
+        submit: body => sfSend('POST', openPath(`/trips/${x.id}/bookings`), { ...body, codes: myTickets().map(y => y.code) }), taken: () => { trip4.seats = []; passenger.closeForm(); },
         ...(x.terms && { me: null, ...agentBooks(x) }),
-        done: answer => { trip4.seats = []; if(!x.terms) keepTicket({ code: answer.code, title: `${sfWay([x.stops[x.from], x.stops[x.to]])}, ${x.day}`, day: x.day }); location.hash = `t/${answer.code}`; },
+        done: answer => { trip4.seats = []; if(!x.terms) keepTicket({ code: answer.code, title: `${sfWay([x.stops[x.from], x.stops[x.to]])}, ${x.day}`, day: x.day });
+          if(location.hash === `#t/${answer.code}`) dispatchEvent(new Event('hashchange')); // added to the ticket they came from
+          else location.hash = `t/${answer.code}`; },
       }));
     },
     // The payment, step by step: sign in if needed, account details, slip.

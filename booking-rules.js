@@ -224,7 +224,7 @@ function cleanParcel(raw, run){
 }
 
 module.exports = {
-  HOLD_HOURS, BOARD_MINS, boards, boardingOpen, mayBoardEarly, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
+  HOLD_HOURS, BOARD_MINS, boards, boardingOpen, mayBoardEarly, PUBLIC_MAX, COUNTER_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
   leavesAt, LATEST, overdue, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
   TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

@@ -56,6 +56,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
   const WORDS = {
     issued: b => ['Ticket issued', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it for the QR code.`],
     booked: b => ['Seats booked for you', `${b.trip}. ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay.`],
+    more: b => ['Seats added to your booking', `${b.trip}. Now ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay.`],
     refused: b => ['Payment slip not accepted', `${b.trip}. Send another slip to keep your seats.`],
     cancelled: b => ['Booking cancelled', `${b.trip}. ${b.back ? `${b.back} ${b.on_account ? 'is taken off your account' : b.agent ? 'is on your account now' : 'will be given back'}.` : 'Call the boat if you have a question.'}`],
     changed: b => ['Your booking has changed', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it to see your seats.`],
@@ -88,7 +89,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     const b = await bookingRow(id);
     if(!b) return;
     await send(await leadsOf(b.organization_id, b.boat_id), {
-      url: `/fleet/#go/${b.boat_id}/${b.trip_id}`, title: what === 'slip' ? 'Payment slip to check' : b.agent ? `New booking by ${b.agent_name}` : 'New booking',
+      url: `/fleet/#go/${b.boat_id}/${b.trip_id}`, title: what === 'slip' ? 'Payment slip to check' : b.agent ? `New booking by ${b.agent_name}` : what === 'more' ? 'Seats added to a booking' : 'New booking',
       body: `${b.name}, ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. ${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}.` });
   });
 

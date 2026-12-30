@@ -310,6 +310,13 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     ];
   };
 
+  // A request that was saved before: as a booking, or as seats added to one.
+  const sentBefore = async id => (await sql`SELECT code, trip_id FROM speed_bookings WHERE id = ${id} OR id = (SELECT booking_id FROM speed_passengers WHERE id = ${`${id}:0`})`)[0];
+  // In one order, so two groups wanting the same seats don't wait for each other.
+  const seatRows = (t, id, bookingId, data) => [...data.people].sort((a, b) => a.seat - b.seat).flatMap((p, i) => [
+    sql`INSERT INTO speed_passengers (id, booking_id, seat, name, visitor, child, infant, id_no, fare, usd) VALUES (${`${id}:${i}`}, ${bookingId}, ${p.seat}, ${p.name}, ${p.visitor}, ${p.child}, ${p.infant}, ${p.idNo ? encryptField(p.idNo, t.organization_id) : null}, ${p.fare}, ${p.usd})`,
+    sql`INSERT INTO speed_seats (trip_id, seat, leg, booking_id) SELECT ${t.id}, ${p.seat}, leg, ${bookingId} FROM generate_series(${data.from}::int, ${data.to - 1}::int) AS leg`,
+  ]);
   // Saves a booking with its seats, all of it or nothing. Returns { code } or { error }.
   async function sell(t, id, data, { by, isPublic, method, paidBy, agent, collect }){
     const share = agent ? agentRules.commission(agent, data.people) : { mvr: 0, usd: 0 }, later = !!agent && method === 'account';
@@ -323,17 +330,47 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         sql`INSERT INTO speed_bookings (id, code, trip_id, from_stop, to_stop, name, mobile, total, total_usd, status, keep_until, method, paid_at, paid_by, made_by, public, agent, agent_name, commission, commission_usd, on_account, collect)
             SELECT ${id}, ${code}, id, ${data.from}, ${data.to}, ${data.name}, ${data.mobile}, ${data.total}, ${data.totalUsd}, ${keep ? 'held' : 'booked'}, ${keep}::timestamptz, ${method || null}, CASE WHEN ${paid}::boolean THEN now() END, ${paid ? paidBy || by : null}, ${by}, ${!!isPublic}::boolean, ${agent ? agent.mobile : null}, ${agent ? agent.business : null}, ${share.mvr}, ${share.usd}, ${later}::boolean, ${!!collect}::boolean
             FROM speed_trips WHERE id = ${t.id} AND status = 'open' AND step <= ${2 * data.from}::int`,
-        // In one order, so two groups wanting the same seats don't wait for each other.
-        ...[...data.people].sort((a, b) => a.seat - b.seat).flatMap((p, i) => [
-          sql`INSERT INTO speed_passengers (id, booking_id, seat, name, visitor, child, infant, id_no, fare, usd) VALUES (${`${id}:${i}`}, ${id}, ${p.seat}, ${p.name}, ${p.visitor}, ${p.child}, ${p.infant}, ${p.idNo ? encryptField(p.idNo, t.organization_id) : null}, ${p.fare}, ${p.usd})`,
-          sql`INSERT INTO speed_seats (trip_id, seat, leg, booking_id) SELECT ${t.id}, ${p.seat}, leg, ${id} FROM generate_series(${data.from}::int, ${data.to - 1}::int) AS leg`,
-        ]),
+        ...seatRows(t, id, id, data),
       ]);
       return { code };
     }catch(e){
       const why = refusal(e);
       if(!why) throw e;
-      const same = (await sql`SELECT code, trip_id FROM speed_bookings WHERE id = ${id}`)[0]; // the same request, sent again
+      const same = await sentBefore(id); // the same request, sent again
+      return same && same.trip_id === t.id ? { code: same.code } : { error: why };
+    }
+  }
+  // An unpaid booking of the same person, for the same islands on this trip: new
+  // seats can go with it. Not once a slip was sent: that is for the old amount.
+  const sameWords = v => String(v || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  async function unpaidOf(t, data){
+    const rows = await sql`
+      SELECT b.id, b.code, b.name, b.public, b.total, b.total_usd, ARRAY(SELECT seat FROM speed_passengers p WHERE p.booking_id = b.id ORDER BY length(seat), seat) AS seats
+      FROM speed_bookings b WHERE b.trip_id = ${t.id} AND b.mobile = ${data.mobile} AND b.from_stop = ${data.from} AND b.to_stop = ${data.to} AND b.agent IS NULL
+        AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.slip IS NULL AND (b.keep_until IS NULL OR b.keep_until > now()) ORDER BY b.created_at DESC`;
+    return rows.filter(b => sameWords(b.name) === sameWords(data.name));
+  }
+  // The new seats go into the booking `b`, all of them or none. Like sell().
+  async function addSeats(t, id, b, data, isPublic, most){
+    const keep = isPublic ? rules.holdUntil(stepOf(t), t.hold_hours, Date.now()) : null;
+    try{
+      await sql.transaction([
+        release(t.id),
+        // Paid, cancelled or moved meanwhile: dividing by zero stops it all.
+        sql`WITH up AS (
+              UPDATE speed_bookings b SET total = total + ${data.total}, total_usd = total_usd + ${data.totalUsd},
+                status = CASE WHEN ${!!isPublic}::boolean THEN b.status ELSE 'booked' END, keep_until = CASE WHEN ${!!isPublic}::boolean AND b.status = 'held' THEN ${keep}::timestamptz END
+              WHERE b.id = ${b.id} AND b.trip_id = ${t.id} AND b.from_stop = ${data.from} AND b.to_stop = ${data.to} AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.slip IS NULL
+                AND (SELECT count(*) FROM speed_passengers p WHERE p.booking_id = b.id) + ${data.people.length}::int <= ${most}::int
+                AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'open' AND step <= ${2 * data.from}::int) RETURNING 1)
+            SELECT 1 / (SELECT count(*) FROM up)::int AS ok`,
+        ...seatRows(t, id, b.id, data),
+      ]);
+      return { code: b.code };
+    }catch(e){
+      const why = refusal(e);
+      if(!why) throw e;
+      const same = await sentBefore(id);
       return same && same.trip_id === t.id ? { code: same.code } : { error: why };
     }
   }
@@ -342,7 +379,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   // count for them too; who they are and what they owe decides the rest.
   async function sellRequest(res, t, body, isPublic, more){
     const agent = more.agent, own = isPublic || !!agent;
-    const b = body || {}, sent = async () => (await sql`SELECT code, trip_id FROM speed_bookings WHERE id = ${b.id}`)[0];
+    const b = body || {}, sent = () => sentBefore(b.id);
     if(!goodId(b.id)) return no(res, 400, 'Something went wrong. Try again.');
     // The same request sent again, also when the first one was saved while this one was being checked.
     const again = found => found.trip_id === t.id ? res.json({ ok:true, code: found.code }) : no(res, 409, 'Something went wrong. Try again.');
@@ -356,6 +393,25 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     const { data, error, taken } = rules.cleanBooking(b, t.run, free, own, agent ? AGENT_MOST : set.mostSeats);
     if(taken && (found = await sent())) return again(found);
     if(error) return res.status(taken ? 409 : 400).json({ ok:false, taken: !!taken, error });
+    // The page asks first (`ask`), then sends `join`: the code of that booking.
+    if(!agent && !more.method && (b.ask === true || b.join)){
+      const most = isPublic ? set.mostSeats : rules.COUNTER_MAX, codes = isPublic && Array.isArray(b.codes) ? b.codes.slice(0, 20).map(cleanCode) : [];
+      // A customer hears only about bookings that are theirs: signed in, or made on this phone.
+      const signedIn = isPublic && await more.customer() === data.mobile;
+      const list = (await unpaidOf(t, data)).filter(x => (!isPublic || signedIn || codes.includes(x.code)) && x.seats.length + data.people.length <= most);
+      if(b.join){
+        const old = list.find(x => x.code === cleanCode(b.join));
+        if(!old) return (found = await sent()) ? again(found) : no(res, 409, CHANGED);
+        const done = await addSeats(t, b.id, old, data, isPublic, most);
+        if(done.error) return res.status(409).json({ ok:false, taken: done.error === TAKEN, error: done.error });
+        if(isPublic) notices.fromCustomer(old.id, 'more'); else notices.booking(old.id, 'more');
+        return res.json({ ok:true, code: done.code });
+      }
+      if(list.length){
+        const [x] = list;
+        return res.status(409).json({ ok:false, error: 'There is already a booking that is not paid yet.', same: { code: x.code, name: x.name, seats: x.seats, total: Number(x.total), totalUsd: Number(x.total_usd) } });
+      }
+    }
     if(isPublic){
       const open = await sql`SELECT count(*)::int AS n FROM speed_bookings WHERE mobile = ${data.mobile} AND status = 'held'`;
       if(open[0].n >= 3 && (found = await sent())) return again(found);
@@ -977,7 +1033,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     app.post(`${open}/trips/:tripId/bookings`, limit('book', 20, 60), answer(async (req, res) => {
       const t = await tripRow(req.params.tripId);
       if(!isPublicTrip(t)) return no(res, 404, 'This trip is no longer here.');
-      await sellRequest(res, t, req.body, true, { by: 'Passenger' });
+      await sellRequest(res, t, req.body, true, { by: 'Passenger', customer: () => auth.customerOf(req) });
     }));
     // Seats booked by the boat are paid by a signed-in customer. A visitor's
     // number from abroad gets no text messages, so there the link is enough.
