@@ -289,7 +289,7 @@ function placeShort(stop){
   return some.length > 2 ? some.slice(0, 3) : name.slice(0, 3);
 }
 // The trips of a day in a small box: when each leaves, and from where to where.
-const dutyShort = trips => trips.map(x => `<b>${esc(x.leaves || t('Trip'))}</b>${x.stops.length > 1 ? `<small class="way"><i>(</i>${placeShort(x.stops[0])}-<wbr>${placeShort(x.stops[x.stops.length - 1])}<i>)</i></small>` : ''}`).join('');
+const dutyShort = trips => trips.map(x => `<span class="day-trip"><b>${esc(x.leaves || t('Trip'))}</b>${x.stops.length > 1 ? `<small class="way"><i>(</i>${placeShort(x.stops[0])}-${placeShort(x.stops[x.stops.length - 1])}<i>)</i></small>` : ''}</span>`).join('');
 const dutyWay = x => [x.leaves, sfWay(x.stops)].filter(Boolean).join(' ');
 // The day somebody has: off, sick or on leave, as entered; '' is as usual.
 const dutyDay = (d, id, day) => (d.days.find(x => x.personId === id && x.day === day) || {}).status || (d.leave.some(l => l.personId === id && l.from <= day && l.to >= day) ? 'leave' : '');

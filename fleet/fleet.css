@@ -562,13 +562,24 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 /* The words under the pictures in the bottom bar stay inside their buttons. */
 @media (max-width:900px){ nav.tabs button[data-tab]{ font-size:min(calc(12.5px * var(--en-scale)),13.5px); } }
 
-/* From where to where, under the time in the calendar and the duty roster. */
-.week .way{ max-width:100%;line-height:1.15;text-align:center;opacity:1;white-space:normal; }
-.week .way + b{ margin-top:4px; }
+/* The trips of a day in the calendar and the duty roster: small, so that two of
+   them fit and every day keeps the same box, whatever the text size is. */
+.week .day-trip{ display:flex;gap:2px;justify-content:center;max-width:100%;white-space:nowrap;line-height:1.2; }
+.week .day-trip b{ font-size:8.5px;letter-spacing:-.1px; }
+.week .day-trip .way{ font-size:8px;letter-spacing:-.15px;opacity:1; }
+.week .day-trip + .day-trip{ margin-top:2px; }
 .week .way i{ font-style:normal; }
+.month-cal button{ min-height:58px;padding:3px 0; }
+.month-cal button > small:first-child{ font-size:11px;min-width:18px;line-height:18px; }
+.week.duty button > small:first-child{ font-size:10px; }
 @media (max-width:900px){
   .fl-card:has(> .month-cal),.fl-card:has(> .week.duty){ padding-inline:8px; }
   .week.month-cal,.week.duty{ gap:3px; }
-  .week .way{ font-size:max(9.5px,calc(10px * var(--en-scale)));letter-spacing:-.3px; }
+  .week .day-trip b{ font-size:9px; }
+  .week .day-trip{ flex-direction:column;align-items:center;gap:0;line-height:9px; }
+  .week .day-trip .way{ font-size:8px;line-height:9px; }
+  .month-cal button{ padding:2px 0; }
+  .month-cal button > small:first-child{ line-height:15px; }
   .week .way i{ display:none; }
+  .week .day-trip + .day-trip{ margin-top:1px; }
 }
