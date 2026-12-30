@@ -1123,7 +1123,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       // The stand-in opens that trip from their own boat, and no other.
       assert.equal((await get(`${at2}/trips/${t1.id}`, bToken)).status, 200);
       assert.equal((await get(`${at2}/trips/${t2.id}`, bToken)).status, 404);
-      assert.deepEqual((await get(at2, bToken)).mine.map(x => x.id), [t1.id]);
+      // It is their next trip, so their list opens on its day; on another day it is among their other trips.
+      const opens = await get(at2, bToken);
+      assert.deepEqual([opens.day, opens.trips.map(x => x.id), opens.mine], [day(9), [t1.id], []]);
+      assert.deepEqual((await get(`${at2}?day=${day(8)}`, bToken)).mine.map(x => x.id), [t1.id]);
       // The one taken off no longer sees it, only the other trips of the boat.
       assert.equal((await get(`${base}/trips/${t1.id}`, a)).status, 404);
       assert.equal((await get(`${base}/trips/${t2.id}`, a)).status, 200);
@@ -2757,6 +2760,23 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     await q('UPDATE speed_trips SET crew = $1 WHERE id = $2', [JSON.stringify({ add: [], off: [ali.id], at: {} }), 'early-trip-2']);
     r = await scan(later, boat.staff); assert.deepEqual([r.state, r.booking], ['wrong', undefined]);
     assert.equal((await start(boat.staff, true, 'early-trip-2')).status, 404);
+  });
+  await t.test('the trips open on the day of the next trip when today has none left', async () => {
+    const boat = await signUp({ ownerType: 'speedboat' }), at = `/api/speed/${boat.boatId}`, now = new Date(Date.now() + 5 * 3600000).toISOString().slice(0, 10), plus = n => new Date(Date.parse(now) + n * 864e5).toISOString().slice(0, 10);
+    await crew(boat);
+    const send = (method, path, body) => call(method, at + path, { token: boat.token, body }), seen = async (more = '', token = boat.token) => { const x = await get(at + more, token); return [x.day, x.skipped, x.trips.length]; };
+    await send('PUT', '/seats', { port: { rows: 5, cols: 2 }, star: { rows: 5, cols: 2 }, off: [], passengers: 20 });
+    await send('PUT', '/routes/next-route', { stops: ['Male', 'Maafushi'], fares: { '0-1': { local: 100, usd: 20 } }, childPct: 100, parcel: 0 });
+    assert.deepEqual(await seen(), [now, undefined, 0]); // no trip at all
+    for(const [id, n] of [['next-trip-1', 1], ['next-trip-2', 3], ['next-trip-0', 2]]) assert.equal((await send('POST', '/trips', { id, boatId: boat.boatId, routeId: 'next-route', day: plus(n), leaves: '10:00' })).status, 200);
+    assert.deepEqual(await seen(), [plus(1), 'none', 1]);
+    // Cancelled trips of tomorrow are passed over as well.
+    await q("UPDATE speed_trips SET status = 'cancelled' WHERE id = 'next-trip-1'");
+    assert.deepEqual([await seen(), await seen('', boat.staff)], [[plus(2), 'none', 1], [plus(2), 'none', 1]]);
+    const today = status => q("UPDATE speed_trips SET day = $1, leaves = '23:59', status = $2 WHERE id = 'next-trip-1'", [now, status]);
+    await today('cancelled'); assert.deepEqual([await seen(), await seen('?day=' + now)], [[plus(2), 'cancelled', 1], [now, undefined, 1]]);
+    await today('done'); assert.deepEqual(await seen(), [plus(2), 'over', 1]);
+    for(const status of ['open', 'sea']){ await today(status); assert.deepEqual(await seen(), [now, undefined, 1]); }
   });
   await t.test('guests pay to the account of an agent who may collect', async () => {
     const boat = await signUp({ ownerType: 'speedboat' }), at = `/api/speed/${boat.boatId}`, A = '7654311', far = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), trip = 'collect-trip';

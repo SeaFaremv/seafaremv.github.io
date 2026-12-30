@@ -333,34 +333,43 @@ function setDarkTheme(on){
   applyTheme();
   if(state.darkTheme !== !!on) putTheme(state.darkTheme = !!on); // a phone that keeps nothing
 }
-window.addEventListener('storage', e => { if(e.key === THEME_KEY) applyTheme(); }); // chosen in another tab
+window.addEventListener('storage', e => { if(e.key === THEME_KEY) applyTheme(); else if(e.key === FONT_SCALE_KEY) applyTextSize(textSize()); }); // chosen in another tab
 // ---------------- Glass theme + font size (device-level Preferences) ----
 // Kept on this phone, like the theme.
 const FONT_SCALE_KEY = 'seafare_font_scale';
-const FONT_SCALE_STEPS = [
-  { key:'small',  label:'Small',       value:0.88 },
-  { key:'medium', label:'Medium',      value:1 },
-  { key:'large',  label:'Large',       value:1.15 },
-  { key:'xlarge', label:'Extra Large', value:1.3 },
-];
-function loadFontScalePref(){
-  try{
-    const step = FONT_SCALE_STEPS.find(s => s.key === localStorage.getItem(FONT_SCALE_KEY));
-    return step ? step.value : 1;
-  }catch(e){ return 1; }
+// From -4 (smallest) to 4 (biggest); 0 is Medium, what everybody starts with.
+const TEXT_SIZES = [.76, .79, .82, .85, .88, .985, 1.09, 1.195, 1.3];
+const OLD_TEXT_SIZES = { small: 0, medium: 0, large: 3, xlarge: 4 }; // kept before the slider
+function textSize(){
+  let kept = null;
+  try{ kept = localStorage.getItem(FONT_SCALE_KEY); }catch(e){}
+  const n = kept in OLD_TEXT_SIZES ? OLD_TEXT_SIZES[kept] : Number(kept);
+  return Number.isInteger(n) && Math.abs(n) <= 4 ? n : 0;
 }
-function applyFontScale(value){
-  state.fontScale = value;
-  document.documentElement.style.setProperty('--font-scale', value);
+function applyTextSize(n){ document.documentElement.style.setProperty('--font-scale', TEXT_SIZES[n + 4]); }
+function setTextSize(n){
+  applyTextSize(n);
+  try{ localStorage.setItem(FONT_SCALE_KEY, String(n)); }catch(e){}
 }
-function setFontScale(key){
-  const step = FONT_SCALE_STEPS.find(s => s.key === key) || FONT_SCALE_STEPS[1];
-  applyFontScale(step.value);
-  try{ localStorage.setItem(FONT_SCALE_KEY, step.key); }catch(e){}
+// A line with a small boat on it: to the left the text gets smaller, to the
+// right bigger. The boat follows a range control, which does the work.
+const textSizeWord = n => t(n ? n < 0 ? 'Smaller' : 'Bigger' : 'Medium');
+function textSizeHtml(){
+  return `<div class="text-size"><span aria-hidden="true">A</span><div class="size-line"><i></i><u>${TEXT_SIZES.map(() => '<b></b>').join('')}</u>
+      <svg viewBox="50 130 425 235" aria-hidden="true"><path d="M222 212V160Q222 144 238 144H290Q304 144 315 154L380 212ZM78 232H148A28 28 0 0 0 204 232H450Q467 232 458 247Q418 316 354 342Q341 347 327 347H204A28 28 0 0 0 148 347H126Q107 347 100 329L63 251Q56 232 78 232Z"/></svg>
+      <input type="range" min="-4" max="4" step="1" value="${textSize()}" aria-label="${t('Text size')}"></div><span aria-hidden="true">A</span></div><p class="size-word"></p>`;
 }
-function currentFontScaleKey(){
-  const step = FONT_SCALE_STEPS.find(s => Math.abs(s.value - (state.fontScale || 1)) < 0.001);
-  return step ? step.key : 'medium';
+function wireTextSize(root){
+  const range = root.querySelector('.text-size input'), line = range.parentElement, word = root.querySelector('.size-word');
+  let last = Number(range.value);
+  const show = n => { line.style.setProperty('--at', (n + 4) / 8); word.textContent = textSizeWord(n); range.setAttribute('aria-valuetext', textSizeWord(n)); };
+  show(last);
+  range.addEventListener('input', () => {
+    const n = Number(range.value);
+    if(n === last) return;
+    line.classList.toggle('back', n < last); last = n;
+    show(n); setTextSize(n);
+  });
 }
 // Small pill-style chip shared by every Light/Dark/Classic/Glass/font-size
 // control in the Preferences popup -- plain inline styles rather than the
@@ -481,7 +490,6 @@ function openPreferencesPopup(){
   overlay.addEventListener('mousedown', (e) => { if(e.target === overlay) closePreferencesPopup(); });
 
   function draw(){
-    const fsKey = currentFontScaleKey();
     menu.innerHTML = `
       <div class="custom-select-title" style="padding:16px 18px 2px;font-size:calc(13px * var(--en-scale));">${t('Text size and dark mode')}</div>
       <div style="padding:10px 18px 6px;">
@@ -491,9 +499,7 @@ function openPreferencesPopup(){
           ${prefChipHtml('data-pref-dark', '1', t('Dark'), !!state.darkTheme)}
         </div>
         <div class="custom-select-title" style="padding:0 0 8px;">${t('Text size')}</div>
-        <div style="display:flex;gap:6px;margin-bottom:4px;">
-          ${FONT_SCALE_STEPS.map(s => prefChipHtml('data-pref-font', s.key, s.label, fsKey === s.key)).join('')}
-        </div>
+        ${textSizeHtml()}
       </div>
       <button type="button" id="preferences-close-btn" style="margin:6px 18px 18px;width:calc(100% - 36px);background:var(--paper-dark);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px;cursor:pointer;font-family:'Figtree',sans-serif;font-size:max(10.5px,calc(12px * var(--en-scale)));">${t('Close')}</button>
     `;
@@ -501,10 +507,7 @@ function openPreferencesPopup(){
       setDarkTheme(b.getAttribute('data-pref-dark') === '1');
       draw();
     }));
-    menu.querySelectorAll('[data-pref-font]').forEach(b => b.addEventListener('click', () => {
-      setFontScale(b.getAttribute('data-pref-font'));
-      draw();
-    }));
+    wireTextSize(menu);
     document.getElementById('preferences-close-btn').addEventListener('click', closePreferencesPopup);
   }
   draw();
@@ -1450,7 +1453,7 @@ const INTERNAL_ROLES = ['owner','manager','staff'];
 // Glass theme + font size are device-level (not per-boat), so they're
 // applied immediately here rather than waiting on refreshData()/login --
 // this is what makes them visible on the gate/login screens too.
-applyFontScale(loadFontScalePref());
+applyTextSize(textSize());
 
 
 

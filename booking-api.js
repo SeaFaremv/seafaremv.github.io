@@ -462,12 +462,24 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       ...(agent && { who: whoFor(agent), terms: { pay: agent.pay, collect: agent.collect && agent.hasBank, commOn: agent.commOn, kind: agent.kind, comm: agent.comm, commUsd: agent.commUsd, limit: agent.limit, limitUsd: agent.limitUsd, owed: agentRules.round(now.mvr), owedUsd: agentRules.round(now.usd) } }) } });
   }
 
+  // The day to open the list of trips on: today, or the day of the next trip
+  // when none of today's still goes. `skipped` says why today is not shown.
+  async function firstDay(s, boatId, me, now){
+    const rows = await sql`
+      SELECT t.day, t.leaves, t.status, t.step FROM speed_trips t
+      WHERE t.organization_id = ${orgOf(s)} AND (${isOwner(s)}::boolean OR (t.boat_id = ${boatId} AND NOT (${me.deck}::boolean AND (COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false) OR t.id = ANY(${me.away}::text[])))) OR jsonb_exists(t.crew->'add', ${me.id}))
+        AND (t.day = ${now} OR t.status = 'sea' OR (t.day > ${now} AND t.status = 'open')) ORDER BY t.day, t.leaves LIMIT 200`;
+    const next = rows.find(t => t.status === 'sea' || (t.status === 'open' && !rules.overdue(t))), here = rows.filter(t => t.day === now);
+    if(!next || next.status === 'sea' || next.day <= now) return { day: now };
+    return { day: next.day, skipped: !here.length ? 'none' : here.every(t => t.status === 'cancelled') ? 'cancelled' : 'over' };
+  }
+
   function addRoutes(app){
     const base = '/api/speed/:boatId';
     app.get(base, requireBoat(...EVERYONE), answer(async (req, res) => {
-      const { session: s, boatId } = req, org = orgOf(s), date = dateOf(req.query.day), now = today(), show = date && !Number.isNaN(date) ? date : now;
+      const { session: s, boatId } = req, org = orgOf(s), date = dateOf(req.query.day), now = today(), chosen = !!date && !Number.isNaN(date);
       await keepFilled(org); await releaseAll(); await closeOverdue(org);
-      const me = await personOf(s);
+      const me = await personOf(s), first = chosen ? { day: date } : await firstDay(s, boatId, me, now), show = first.day;
       const [can, boats, orgs, routes, schedules, trips, slips, back, later] = await Promise.all([
         allowOf(s, boatId),
         boatsFor(s, boatId),
@@ -483,7 +495,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       ]);
       const set = await switches.all();
       res.json({
-        ok:true, today: now, day: show, can, canSell: can.sell, counterOpen: set.boatTickets, customersOpen: set.customerTickets, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins,
+        ok:true, today: now, day: show, skipped: first.skipped, can, canSell: can.sell, counterOpen: set.boatTickets, customersOpen: set.customerTickets, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins,
         boats: boats.map(b => ({ id: b.id, name: b.name, places: b.places || [], parcels: b.parcels, layout: b.seats, seats: rules.seatList(b.seats).length, passengers: (b.fleet && b.fleet.passengers) || 0 })),
         routes: routes.map(r => ({ id: r.id, ...r.data })),
         schedules: schedules.map(x => ({ id: x.id, boatId: x.boat_id, routeId: x.route_id, back: x.back, days: x.days, leaves: x.leaves, from: x.from_day, to: x.to_day })),
