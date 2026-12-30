@@ -3,14 +3,19 @@
    hold settings; the logs and lists are on More and on the tabs. */
 
 let gearReturn = null; // the page to go back to
-function gearLabel(){ return gearReturn ? gearReturn.label : ''; }
+// `part`: the gear opened a list of settings. Back from one of them leads to that list first.
+function gearPart(){ return (gearReturn && gearReturn.part) || ''; }
+function gearLabel(){
+  const part = !(state.tab === 'settings' && state.settingsTab === 'all') && settingsParts().find(p => p.id === gearPart());
+  return part ? tf('{name} settings', { name: t(part.name) }) : gearReturn ? gearReturn.label : '';
+}
 function forgetGear(){ gearReturn = null; }
 
 // What the gear opens on this page: { name, open }, or null without settings.
 function pageGear(){
   const owner = state.role === 'owner';
   if(typeof fleet === 'undefined' || state.entryMode !== 'internal' || !(owner || state.role === 'manager') || document.querySelector('#panel #sf-form, #panel #fl-form, #create-trip-btn')) return null;
-  const part = (id, name) => settingsParts().some(p => p.id === id) ? { name, open: () => openSettingsPopup(id) } : null;
+  const part = (id, name) => settingsParts().some(p => p.id === id) ? { name, part: id, open: () => navigateToSettingsSubtab('all') } : null;
   const sub = (name, to) => ({ name, open: () => navigateToSettingsSubtab(to) });
   const pages = {
     fleet: () => {
@@ -45,7 +50,7 @@ function openGear(){
   const area = { booking, people: staff, money }[state.tab];
   leaveBoatSettings();
   gearReturn = {
-    label: t(g.name), direct: g.direct, oneBoat: g.oneBoat, tab: state.tab, settingsTab: state.settingsTab, boatId: state.tab === 'fleet' && !fleet.view ? '' : CURRENT_BOAT_ID,
+    label: t(g.name), direct: g.direct, part: g.part, oneBoat: g.oneBoat, tab: state.tab, settingsTab: state.settingsTab, boatId: state.tab === 'fleet' && !fleet.view ? '' : CURRENT_BOAT_ID,
     fleet: { view: fleet.view, record: fleet.record }, plan: { shown: plan.shown, fromFleet: plan.fromFleet }, planAt: [plan.view, plan.arg], area, at: area && [area.view, area.arg],
   };
   document.getElementById('panel').scrollTop = 0;

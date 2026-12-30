@@ -5024,7 +5024,7 @@ function downloadTripManifest(trip, shipments){
 // Managers get full run of the boat except account details (Owner Settings
 // -- payment info, links), the item list (Rates & Setup), and the customer
 // directory, which stays owner-only.
-const MANAGER_SETTINGS_SUBTABS = ['staff', 'trip', 'reports'];
+const MANAGER_SETTINGS_SUBTABS = ['all', 'staff', 'trip', 'reports'];
 
 function renderReportsSettingsSection(){
   const body = document.getElementById('settings-body');
@@ -6882,7 +6882,7 @@ function openTicketShop(){ location.href = siteLink('customer'); }
 function moreRow(icon, label, attr, end, cls){
   return `<button type="button" class="sf-row ${cls||''}" ${attr}>${uiIcon(icon)}<span class="grow">${t(label)}</span>${end ? `<span class="end">${end}</span>` : ''}${cls ? '' : uiIcon('chev','chev')}</button>`;
 }
-// The pages of every day, where things are entered; all settings are in one popup.
+// The pages of every day, where things are entered; all settings are on one page of their own.
 // On a computer they stand in the menu at the side (fleet/site.js).
 // `all`: the pages of the supply boat too while a speedboat of the same owner is open.
 function moreGroups(all){
@@ -6910,17 +6910,16 @@ const MADE_BY = '<p class="made-by">seePlan<br>by <a href="https://viyafaari.app
 function setupRow(){ return state.role === 'owner' ? moreRow('check','Setup','data-sub="setup" hidden','<span class="setup-left"></span>') : ''; }
 function renderMore(){
   const panel = document.getElementById('panel');
-  if(window.siteOn?.()){ settingsAgain = false; renderSettingsPage(panel); return; }
+  if(window.siteOn?.()){ renderSettingsPage(panel); return; }
   panel.innerHTML = `
     <h2>${t('More')}</h2>
     ${moreGroups().map(([title, rows]) => `<div class="sf-group">${t(title)}</div><div class="sf-list">${rows.join('')}</div>`).join('')}
-    <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open" aria-haspopup="dialog"', waitingBadge())}${setupRow()}</div>
+    <div class="sf-list" style="margin-top:14px;">${moreRow('gear','Settings','id="settings-open"', waitingBadge())}${setupRow()}</div>
     <div class="sf-list" style="margin-top:22px;">${moreRow('out','Log out','data-act="logout"','','danger')}</div>
     ${MADE_BY}`;
   wireMorePages(panel);
   window.forgetGear?.();
-  document.getElementById('settings-open').addEventListener('click', () => { settingsPart = ''; openSettingsPopup(); });
-  if(settingsAgain){ settingsAgain = false; openSettingsPopup(); }
+  document.getElementById('settings-open').addEventListener('click', () => { settingsPart = ''; panel.scrollTop = 0; navigateToSettingsSubtab('all'); });
 }
 function wireMorePages(root){
   root.querySelectorAll('[data-go]').forEach(b => b.addEventListener('click', () => { window.areaOf?.(b.dataset.go)?.show(''); if(state.tab === b.dataset.go) render(); else location.hash = b.dataset.go; }));
@@ -6939,7 +6938,7 @@ function wireMoreRows(root, before){
 }
 
 /* ---------------- Settings, by what they are about ---------------- */
-let settingsPart = '', settingsAgain = false; // the part that is open, and whether More opens the popup by itself
+let settingsPart = ''; // the part that is open
 function settingsParts(){
   const owner = state.role === 'owner', speed = window.isSpeedboat?.(), both = window.ownsBoth?.(), trips = speed || both;
   return [
@@ -6972,50 +6971,44 @@ function settingsParts(){
     ]],
   ].map(([id, name, icon, rows]) => ({ id, name, icon, rows: rows.filter(Boolean) })).filter(p => p.rows.length);
 }
-// `only`: the gear of a page opens just that part.
-function openSettingsPopup(only){
-  closeSettingsPopup();
-  const overlay = document.createElement('div');
-  overlay.id = 'settings-overlay';
-  // Held at the top, so it grows downwards and nothing moves under the finger.
-  overlay.style.cssText = 'position:fixed;inset:0;background:var(--scrim);z-index:2100;display:flex;align-items:flex-start;justify-content:center;padding:calc(env(safe-area-inset-top) + 56px) 16px 16px;';
-  overlay.innerHTML = `
-    <div class="panel set-box" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-      <div class="set-head"><h3 id="settings-title">${only ? tf('{name} settings', { name: t(settingsParts().find(p => p.id === only).name) }) : t('Settings')}</h3><button type="button" class="set-close" aria-label="${t('Close')}">\u2715</button></div>
-      ${only ? `<div class="sf-list">${settingsParts().find(p => p.id === only).rows.join('')}</div>` : `<div class="sf-list">${settingsParts().map(p => `<button type="button" class="sf-row set-part" data-part="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="set-${escapeHtml(p.id)}">${uiIcon(p.icon)}<span class="grow">${t(p.name)}</span>${p.id === 'staff' ? `<span class="end">${waitingBadge()}</span>` : ''}${uiIcon('chev','chev')}</button><div class="set-rows" id="set-${escapeHtml(p.id)}" hidden>${p.rows.join('')}</div>`).join('')}</div>`}
-    </div>`;
+// All of them on one screen. The gear of a page opens just its own part.
+function renderSettingsList(panel){
+  const only = settingsParts().find(p => p.id === window.gearPart?.());
+  if(!only){
+    if(window.siteOn?.()){ renderSettingsPage(panel); return; }
+    window.forgetGear?.();
+  }
+  panel.innerHTML = `
+    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(only ? window.gearLabel() : t('More'))}</button>
+    <h2 style="margin-bottom:14px;">${only ? tf('{name} settings', { name: t(only.name) }) : t('Settings')}</h2>
+    <div class="sf-list" id="settings-list">${only ? only.rows.join('') : settingsParts().map(p => `<button type="button" class="sf-row set-part" data-part="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="set-${escapeHtml(p.id)}">${uiIcon(p.icon)}<span class="grow">${t(p.name)}</span>${p.id === 'staff' ? `<span class="end">${waitingBadge()}</span>` : ''}${uiIcon('chev','chev')}</button><div class="set-rows" id="set-${escapeHtml(p.id)}" hidden>${p.rows.join('')}</div>`).join('')}</div>`;
+  const parts = panel.querySelectorAll('[data-part]');
   const show = id => {
     settingsPart = id;
-    overlay.querySelectorAll('[data-part]').forEach(b => {
+    parts.forEach(b => {
       const on = b.dataset.part === id;
       b.setAttribute('aria-expanded', on);
       document.getElementById(b.getAttribute('aria-controls')).hidden = !on;
     });
   };
-  lockBodyScroll();
-  document.body.appendChild(overlay);
   if(!only) show(settingsPart);
-  overlay.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click', () => show(settingsPart === b.dataset.part ? '' : b.dataset.part)));
-  overlay.addEventListener('click', e => { if(e.target === overlay || e.target.closest('.set-close')){ closeSettingsPopup(); if(only) forgetGear(); } });
-  wireMoreRows(overlay, () => { closeSettingsPopup(); window.leaveBoatSettings?.(); });
+  parts.forEach(b => b.addEventListener('click', () => show(settingsPart === b.dataset.part ? '' : b.dataset.part)));
+  document.getElementById('settings-back-btn').addEventListener('click', () => { panel.scrollTop = 0; if(only) gearBack(); else navigateToSettingsSubtab('menu'); });
+  wireMoreRows(panel, () => window.leaveBoatSettings?.());
 }
-function closeSettingsPopup(){
-  const overlay = document.getElementById('settings-overlay');
-  if(overlay){ overlay.remove(); unlockBodyScroll(); }
-}
-window.addEventListener('hashchange', () => { if(location.hash !== '#settings') closeSettingsPopup(); });
-// Back from one setting: the popup is open again where it was.
+// Back from one setting: to the settings, open where they were.
 function backToSettings(){
   if(fromSetup){ backToSetup(); return; }
   if(window.inBoatSettings?.()){ navigateToSettingsSubtab('boat'); document.getElementById('panel').scrollTop = 0; return; }
-  if(window.gearLabel?.()){ gearBack(); return; }
-  settingsAgain = true; navigateToSettingsSubtab('menu'); document.getElementById('panel').scrollTop = 0;
+  if(window.gearLabel?.() && !gearPart()){ gearBack(); return; }
+  navigateToSettingsSubtab('all'); document.getElementById('panel').scrollTop = 0;
 }
 function renderSettings(){
   const panel = document.getElementById('panel');
   const isManager = state.role === 'manager';
-  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat','number','setup'];
+  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['all','owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat','number','setup'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
+  if(state.settingsTab === 'all'){ renderSettingsList(panel); return; }
   if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
   const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time', number:'Mobile number' };
   const page = ['reports', 'customers', 'setup'].includes(state.settingsTab); // these are on More itself
