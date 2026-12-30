@@ -561,3 +561,14 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 @media (prefers-reduced-motion:reduce){ .size-line svg{ animation:none;transition:none; } }
 /* The words under the pictures in the bottom bar stay inside their buttons. */
 @media (max-width:900px){ nav.tabs button[data-tab]{ font-size:min(calc(12.5px * var(--en-scale)),13.5px); } }
+
+/* From where to where, under the time in the calendar and the duty roster. */
+.week .way{ max-width:100%;line-height:1.15;text-align:center;opacity:1;white-space:normal; }
+.week .way + b{ margin-top:4px; }
+.week .way i{ font-style:normal; }
+@media (max-width:900px){
+  .fl-card:has(> .month-cal),.fl-card:has(> .week.duty){ padding-inline:8px; }
+  .week.month-cal,.week.duty{ gap:3px; }
+  .week .way{ font-size:max(9.5px,calc(10px * var(--en-scale)));letter-spacing:-.3px; }
+  .week .way i{ display:none; }
+}

@@ -280,6 +280,16 @@ function openRoster(from){
   if(location.hash === '#people') staff.draw(); else location.hash = 'people';
 }
 const dutyTrips = (d, id, day) => d.trips.filter(x => x.day === day && x.on.includes(id));
+// An island in three letters: the first one and the next that are no vowels, so
+// that Maalhos (MLH) and Maafushi (MFS) differ. Male is MLE, as everybody writes it.
+function placeShort(stop){
+  const name = placeOf(stop).name.toUpperCase().replace(/[^A-Z]/g, '');
+  if(name === 'MALE') return 'MLE';
+  const some = name.slice(0, 1) + name.slice(1).replace(/[AEIOU]/g, '').replace(/(.)\1+/g, '$1');
+  return some.length > 2 ? some.slice(0, 3) : name.slice(0, 3);
+}
+// The trips of a day in a small box: when each leaves, and from where to where.
+const dutyShort = trips => trips.map(x => `<b>${esc(x.leaves || t('Trip'))}</b>${x.stops.length > 1 ? `<small class="way"><i>(</i>${placeShort(x.stops[0])}-<wbr>${placeShort(x.stops[x.stops.length - 1])}<i>)</i></small>` : ''}`).join('');
 const dutyWay = x => [x.leaves, sfWay(x.stops)].filter(Boolean).join(' ');
 // The day somebody has: off, sick or on leave, as entered; '' is as usual.
 const dutyDay = (d, id, day) => (d.days.find(x => x.personId === id && x.day === day) || {}).status || (d.leave.some(l => l.personId === id && l.from <= day && l.to >= day) ? 'leave' : '');
@@ -292,9 +302,9 @@ function rosterScreen(d, from){
   const days = Array.from({ length: 7 }, (_, i) => dayPlus(from, i)), short = { off: t('Off'), sick: t('Sick'), absent: '\u2715', leave: t('Leave') };
   const cell = (p, day) => {
     const trips = dutyTrips(d, p.id, day), s = dutyDay(d, p.id, day), not = s && s !== 'work';
-    const words = trips.length ? trips[0].leaves || t('Trip') : not ? short[s] : s === 'work' ? '\u2713' : '\u2013', more = trips.length > 1 ? `+${trips.length - 1}` : trips.length && not ? short[s] : '';
+    const words = not ? short[s] : s === 'work' ? '\u2713' : '\u2013', more = trips.length && not ? short[s] : '';
     const say = [trips.map(x => `${dutyWay(x)}, ${boatNameOf(d, x.boatId)}`).join('; '), s ? t(DAY_NAMES[s]) : ''].filter(Boolean).join('. ') || t('No trip');
-    return `<button type="button" class="${trips.length ? not ? 'sick' : 'work' : not ? s : 'none'}${day === d.today ? ' now' : ''}" ${p.canEdit || p.sails ? arDo('duty', `${p.id}|${day}`) : 'disabled'} aria-label="${esc(`${p.name}, ${dayName(day)}: ${say}`)}"><small>${t(weekdayOf(day))}</small><b>${esc(words)}</b>${more ? `<small>${esc(more)}</small>` : ''}</button>`;
+    return `<button type="button" class="${trips.length ? not ? 'sick' : 'work' : not ? s : 'none'}${day === d.today ? ' now' : ''}" ${p.canEdit || p.sails ? arDo('duty', `${p.id}|${day}`) : 'disabled'} aria-label="${esc(`${p.name}, ${dayName(day)}: ${say}`)}"><small>${t(weekdayOf(day))}</small>${dutyShort(trips) || `<b>${esc(words)}</b>`}${more ? `<small>${esc(more)}</small>` : ''}</button>`;
   };
   const card = p => `<div class="fl-card"><div class="duty-name"><b class="week-name">${esc(p.name)}</b><small>${t({ manager: 'Manager', ...JOB_NAMES }[p.job])}</small></div><div class="week duty">${days.map(x => cell(p, x)).join('')}</div></div>`;
   const group = (title, list) => list.length ? sfGroup(title) + list.map(card).join('') : '';
@@ -547,10 +557,10 @@ function workCalendar(data, c, open){
   const short = { off: 'Off', sick: 'Sick', absent: '\u2715', leave: 'Leave', work: '\u2713' };
   const cell = day => {
     const { leave, trips, status: s } = workDay(data, c, day), not = s && s !== 'work', asked = !s && leave;
-    const look = trips.length ? not ? 'sick' : 'work' : not ? s : asked ? 'asked' : 'none', words = trips.length ? trips[0].leaves || t('Trip') : t(short[s] || (asked ? 'Asked' : ''));
-    const more = trips.length && (not || asked) ? t(not ? short[s] : 'Asked') : trips.length > 1 ? `+${trips.length - 1}` : '';
+    const look = trips.length ? not ? 'sick' : 'work' : not ? s : asked ? 'asked' : 'none', words = t(short[s] || (asked ? 'Asked' : ''));
+    const more = trips.length && (not || asked) ? t(not ? short[s] : 'Asked') : '';
     const say = [trips.map(x => `${dutyWay(x)}, ${x.boat}`).join('; '), s ? t(DAY_NAMES[s]) : asked ? t('Leave asked for') : ''].filter(Boolean).join('. ');
-    return `<button type="button" class="${look}${day === data.today ? ' now' : ''}" aria-pressed="${day === open}" ${arDo('calday', day)} aria-label="${esc([dayName(day), say].filter(Boolean).join(': '))}"><small>${+day.slice(8)}</small><b>${esc(words)}</b>${more ? `<small>${esc(more)}</small>` : ''}</button>`;
+    return `<button type="button" class="${look}${day === data.today ? ' now' : ''}" aria-pressed="${day === open}" ${arDo('calday', day)} aria-label="${esc([dayName(day), say].filter(Boolean).join(': '))}"><small>${+day.slice(8)}</small>${dutyShort(trips) || `<b>${esc(words)}</b>`}${more ? `<small>${esc(more)}</small>` : ''}</button>`;
   };
   return `${sfStepper(monthName(c.month), arDo('month', monthPlus(c.month, -1)), arDo('month', monthPlus(c.month, 1)))}
     <div class="fl-card"><div class="week month-cal">${WEEK.map(d => `<span>${t(d)}</span>`).join('')}${'<i></i>'.repeat(new Date(`${c.month}-01`).getUTCDay())}${daysIn(c.month).map(cell).join('')}</div></div>`;
