@@ -1732,6 +1732,7 @@ function renderTabs(){
     const id = b.dataset.tab;
     state.addCustomerOpen = false;
     if(id === 'settings') state.settingsTab = 'menu';
+    settingsPart = '';
     window.leaveBoatSettings?.(); window.closePlan?.(); window.forgetGear?.();
     if(id === 'fleet') window.fleetHome?.();
     window.areaOf?.(id)?.show('');
@@ -6931,14 +6932,14 @@ function wireMorePages(root){
 function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
 function wireMoreRows(root, before){
   const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
-  const acts = { notices:openNoticeSettings, tickets:openTicketShop, prefs:openPreferencesPopup, authenticator:() => openAuthenticator(), roster:() => openRoster('more'), weeks:() => openPlan('weeks'), pro:openUpgradeToProPopup, logout:logoutInternal };
+  const acts = { notices:openNoticeSettings, tickets:openTicketShop, prefs:openPreferencesPopup, authenticator:() => openAuthenticator(), roster:() => openRoster('more'), weeks:() => { openPlan('weeks', undefined, false, true); }, pro:openUpgradeToProPopup, logout:logoutInternal };
   wire('sub', x => { document.getElementById('panel').scrollTop = 0; if(before && window.asksBoat?.(x) && !window.gearLabel?.()) openBoatSetting(x); else navigateToSettingsSubtab(x); });
   wire('set', x => openBookingSetting(x));
   wire('act', x => acts[x]());
 }
 
 /* ---------------- Settings, by what they are about ---------------- */
-let settingsPart = ''; // the part that is open
+let settingsPart = ''; // the part on the screen, or '' for the list
 function settingsParts(){
   const owner = state.role === 'owner', speed = window.isSpeedboat?.(), both = window.ownsBoth?.(), trips = speed || both;
   return [
@@ -6971,32 +6972,33 @@ function settingsParts(){
     ]],
   ].map(([id, name, icon, rows]) => ({ id, name, icon, rows: rows.filter(Boolean) })).filter(p => p.rows.length);
 }
-// All of them on one screen. The gear of a page opens just its own part.
+// The list of parts, and a screen for each part. The gear of a page opens its own
+// part. A part with a single setting opens that setting at once.
 function renderSettingsList(panel){
-  const only = settingsParts().find(p => p.id === window.gearPart?.());
-  if(!only){
-    if(window.siteOn?.()){ renderSettingsPage(panel); return; }
-    window.forgetGear?.();
-  }
+  const gear = window.gearPart?.(), only = settingsParts().find(p => p.id === (gear || settingsPart));
+  if(!gear && window.siteOn?.()){ renderSettingsPage(panel); return; }
+  if(!only || !gear) window.forgetGear?.();
+  const row = p => p.rows.length > 1 ? moreRow(p.icon, p.name, `data-part="${escapeHtml(p.id)}"`) : moreRow(p.icon, p.name, p.rows[0].match(/data-\w+="[^"]*"/)[0], p.id === 'staff' ? waitingBadge() : '');
   panel.innerHTML = `
-    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(only ? window.gearLabel() : t('More'))}</button>
-    <h2 style="margin-bottom:14px;">${only ? tf('{name} settings', { name: t(only.name) }) : t('Settings')}</h2>
-    <div class="sf-list" id="settings-list">${only ? only.rows.join('') : settingsParts().map(p => `<button type="button" class="sf-row set-part" data-part="${escapeHtml(p.id)}" aria-expanded="false" aria-controls="set-${escapeHtml(p.id)}">${uiIcon(p.icon)}<span class="grow">${t(p.name)}</span>${p.id === 'staff' ? `<span class="end">${waitingBadge()}</span>` : ''}${uiIcon('chev','chev')}</button><div class="set-rows" id="set-${escapeHtml(p.id)}" hidden>${p.rows.join('')}</div>`).join('')}</div>`;
-  const parts = panel.querySelectorAll('[data-part]');
-  const show = id => {
-    settingsPart = id;
-    parts.forEach(b => {
-      const on = b.dataset.part === id;
-      b.setAttribute('aria-expanded', on);
-      document.getElementById(b.getAttribute('aria-controls')).hidden = !on;
-    });
-  };
-  if(!only) show(settingsPart);
-  parts.forEach(b => b.addEventListener('click', () => show(settingsPart === b.dataset.part ? '' : b.dataset.part)));
-  document.getElementById('settings-back-btn').addEventListener('click', () => { panel.scrollTop = 0; if(only) gearBack(); else navigateToSettingsSubtab('menu'); });
+    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!only ? t('More') : gear ? window.gearLabel() : t('Settings'))}</button>
+    <h2 style="margin-bottom:14px;">${only ? partTitle(only) : t('Settings')}</h2>
+    <div class="sf-list" id="settings-list">${(only ? only.rows : settingsParts().map(row)).join('')}</div>`;
+  const open = id => { settingsPart = id; panel.scrollTop = 0; renderSettingsList(panel); };
+  panel.querySelectorAll('[data-part]').forEach(b => b.addEventListener('click', () => open(b.dataset.part)));
+  document.getElementById('settings-back-btn').addEventListener('click', () => {
+    if(!only){ panel.scrollTop = 0; navigateToSettingsSubtab('menu'); }
+    else if(gear){ panel.scrollTop = 0; gearBack(); }
+    else open('');
+  });
   wireMoreRows(panel, () => window.leaveBoatSettings?.());
 }
-// Back from one setting: to the settings, open where they were.
+const partTitle = p => tf('{name} settings', { name: t(p.name) });
+// Where one setting leads back to.
+function settingsName(){
+  const part = !window.siteOn?.() && settingsParts().find(p => p.id === settingsPart);
+  return window.gearLabel?.() || (part ? partTitle(part) : t('Settings'));
+}
+// Back from one setting: to the screen it was opened from.
 function backToSettings(){
   if(fromSetup){ backToSetup(); return; }
   if(window.inBoatSettings?.()){ navigateToSettingsSubtab('boat'); document.getElementById('panel').scrollTop = 0; return; }
@@ -7013,7 +7015,7 @@ function renderSettings(){
   const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding time', number:'Mobile number' };
   const page = ['reports', 'customers', 'setup'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
-    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : window.inBoatSettings?.() ? window.settingsBoatName() : page ? t('More') : window.gearLabel?.() || t('Settings'))}</button>
+    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : window.inBoatSettings?.() ? window.settingsBoatName() : page ? t('More') : settingsName())}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>${window.whichBoat?.(state.settingsTab) || ''}
     <div id="settings-body"></div>`;
   document.getElementById('settings-back-btn').addEventListener('click', () => { if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });

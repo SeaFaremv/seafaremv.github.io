@@ -7,7 +7,7 @@ let gearReturn = null; // the page to go back to
 function gearPart(){ return (gearReturn && gearReturn.part) || ''; }
 function gearLabel(){
   const part = !(state.tab === 'settings' && state.settingsTab === 'all') && settingsParts().find(p => p.id === gearPart());
-  return part ? tf('{name} settings', { name: t(part.name) }) : gearReturn ? gearReturn.label : '';
+  return part ? partTitle(part) : gearReturn ? gearReturn.label : '';
 }
 function forgetGear(){ gearReturn = null; }
 
@@ -48,10 +48,10 @@ function openGear(){
   if(!g) return;
   if(g.stays){ g.open(); return; }
   const area = { booking, people: staff, money }[state.tab];
-  leaveBoatSettings();
+  leaveBoatSettings(); settingsPart = '';
   gearReturn = {
     label: t(g.name), direct: g.direct, part: g.part, oneBoat: g.oneBoat, tab: state.tab, settingsTab: state.settingsTab, boatId: state.tab === 'fleet' && !fleet.view ? '' : CURRENT_BOAT_ID,
-    fleet: { view: fleet.view, record: fleet.record }, plan: { shown: plan.shown, fromFleet: plan.fromFleet }, planAt: [plan.view, plan.arg], area, at: area && [area.view, area.arg],
+    fleet: { view: fleet.view, record: fleet.record }, plan: { shown: plan.shown, fromFleet: plan.fromFleet, fromSettings: false }, planAt: [plan.view, plan.arg], area, at: area && [area.view, area.arg],
   };
   document.getElementById('panel').scrollTop = 0;
   g.open();

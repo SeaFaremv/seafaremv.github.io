@@ -14,7 +14,7 @@ const place = { tripId: '', boatId: '', day: '', personId: '', job: '', path: ''
 const crewPath = () => `/api/staff/${place.boatId}/crew?day=${place.day}`;
 let fromMore = false; // the seats, prices and times were opened from the settings under More
 function setupFromSettings(){ return fromMore && ['setup', 'seats', 'routes', 'times', 'places', 'reserved', 'parcelset', 'sales'].includes(booking.view); }
-const setupBack = () => fromMore ? sfBack(arDo('more'), fromSetup ? t('Setup') : inBoatSettings() ? settingsBoatName() : gearLabel() || t('Settings')) : sfBack(arGo(''), t('Speedboat booking'));
+const setupBack = () => fromMore ? sfBack(arDo('more'), fromSetup ? t('Setup') : inBoatSettings() ? settingsBoatName() : settingsName()) : sfBack(arGo(''), t('Speedboat booking'));
 function openBookingSetting(view, arg){ fromMore = true; seatEdit.boatId = ''; held.for = ''; booking.show(view, arg); goTab('booking'); }
 const move = { booking: null, day: '', tripId: '', seats: [] };
 // Reserved seats being picked: `for` is the boat, or the boat and one trip.

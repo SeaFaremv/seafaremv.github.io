@@ -82,13 +82,13 @@ const tripWhen = x => [x.day && dayName(x.day), x.leaves].filter(Boolean).join('
 
 /* ---------------- Opening and leaving ---------------- */
 function planOpen(){ return plan.shown && state.entryMode === 'internal' && state.tab === 'dashboard' && !isSpeedboat(); }
-function openPlan(view, arg, fromFleet){
-  Object.assign(plan, { shown: true, fromFleet: fromFleet || (plan.shown && plan.fromFleet) });
+function openPlan(view, arg, fromFleet, fromSettings){
+  Object.assign(plan, { shown: true, fromSettings: !!view && (fromSettings || (plan.shown && plan.fromSettings)), fromFleet: fromFleet || (plan.shown && plan.fromFleet) });
   plan.show(view, arg);
   if(state.tab !== 'dashboard'){ location.hash = 'dashboard'; return; }
   plan.clear(); renderDashboard();
 }
-function closePlan(){ Object.assign(plan, { shown: false, fromFleet: false, day: '' }); plan.show(''); }
+function closePlan(){ Object.assign(plan, { shown: false, fromFleet: false, fromSettings: false, day: '' }); plan.show(''); }
 function leavePlan(){
   closePlan();
   plan.clear(); renderDashboard();
@@ -162,7 +162,7 @@ function weeklyTrips(data){
   if(weeksOfBoat()) return `${sfBack(arDo('setup'), settingsBoatName())}<h2>${t('Trip settings')}</h2><p class="sub">${t(TRIP_SETTINGS)}</p>
     ${regularTrips(data.plans, line)}
     <div class="fl-pair">${sfBtn(t('Add a daily trip'), arDo('form', 'day'), 'btn-primary')}${sfBtn(t('Add a weekly trip'), arDo('form', 'week'), 'btn-primary')}</div>`;
-  return `${fromSetup || gearReturn ? sfBack(arDo('setup'), fromSetup ? t('Setup') : gearLabel()) : sfBack(arGo(''), t('Coming trips'))}<h2>${t('Weekly trips')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
+  return `${fromSetup || gearReturn || plan.fromSettings ? sfBack(arDo('setup'), fromSetup ? t('Setup') : settingsName()) : sfBack(arGo(''), t('Coming trips'))}<h2>${t('Weekly trips')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
     ${sfTrips(data.plans.map(line)) || sfEmpty(t('No weekly trips yet.'))}
     ${sfBtn(t('Add a weekly trip'), `${arDo('form', 'week')} style="width:100%;"`, 'btn-primary')}`;
 }

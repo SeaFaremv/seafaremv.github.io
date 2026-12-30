@@ -43,7 +43,7 @@ function drawSite(){
 // What the tabs do as well before another page opens.
 function leaveSitePage(){
   state.addCustomerOpen = false;
-  leaveBoatSettings(); closePlan(); forgetGear();
+  leaveBoatSettings(); closePlan(); forgetGear(); settingsPart = '';
   document.getElementById('panel').scrollTop = 0;
 }
 function markSite(){

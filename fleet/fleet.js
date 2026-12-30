@@ -319,7 +319,7 @@ function renderBoatSettings(panel){
   state.settingsTab = 'boats'; leaveBoatSettings();
   const usable = new Set(usableBoats().map(b => b.id)), boats = state.orgBoats;
   const row = b => `<button type="button" class="fl-line" ${usable.has(b.id) ? 'data-set-boat' : 'data-fl-closed'}="${escapeHtml(b.id)}"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(b.name)}</b><small>${t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat')}</small></div>${usable.has(b.id) ? '' : fleetPill('bad', t(b.status === 'suspended' ? 'Suspended' : 'Needs Pro'))}${uiIcon('chev', 'chev')}</button>`;
-  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(gearLabel() || t('Settings'))}</button><h2>${t('Boats')}</h2><p class="sub">${t('Tap a boat to change its settings.')}</p>
+  panel.innerHTML = `<button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(settingsName())}</button><h2>${t('Boats')}</h2><p class="sub">${t('Tap a boat to change its settings.')}</p>
     ${boats ? `<div class="fl-list">${boats.map(row).join('')}</div><button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>` : `<div class="empty">${t('Loading\u2026')}</div>`}`;
   document.getElementById('settings-back-btn').addEventListener('click', () => backToSettings());
   if(!boats) ownBoats().then(ok => { if(ok && state.tab === 'settings' && state.settingsTab === 'boats') renderSettings(); });
