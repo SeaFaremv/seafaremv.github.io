@@ -1006,7 +1006,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(path, {}, F.manager)).status, 404); // not their own
       assert.equal((await post(path, {}, F.staff)).status, 403);
       const before = (await get(`/api/data/${F.boatId}/settings`, F.token)).value.managerUsers.length, { pin } = await post(path, {}, F.token);
-      assert.match(pin, /^\d{4}$/);
+      assert.match(pin, /^\d{6}$/);
       assert.equal((await get(`/api/fleet/${F.boatId}`, F.manager)).status, 401); // the old phone is out
       const again = await post('/api/manager-login/' + F.boatId, { pin });
       assert.equal(again.name, boss.name);
@@ -1018,7 +1018,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const who = (await list()).find(x => x.name === 'Ali');
       assert.equal((await post(path(who.id) + '/pin', {}, F.staff)).status, 403);
       const { pin } = await post(path(who.id) + '/pin', {}, F.token);
-      assert.match(pin, /^\d{4}$/);
+      assert.match(pin, /^\d{6}$/);
       assert.equal((await get(`/api/fleet/${F.boatId}`, F.staff)).status, 401); // the old phone is out
       assert.equal((await post('/api/staff-login/' + F.boatId, { pin: '1111' })).status, 401);
       const again = await post('/api/staff-login/' + F.boatId, { pin }); assert.equal(again.name, 'Ali');
@@ -2471,6 +2471,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const bad = await ask('/api/org-login', { method: 'POST', headers: json, body: '{bad' }), gone = await ask('/api/nothing');
     for(const [r, status] of [[bad, 400], [gone, 404]]){ assert.equal(r.status, status); assert.doesNotMatch(await r.text(), /<|at |\.js/); }
     assert.equal((await ask('/api/org-login', { method: 'POST', headers: json, body: JSON.stringify({ mobile: 'x'.repeat(300000) }) })).status, 413);
+    // Something big is read only for somebody who is really signed in.
+    const big = JSON.stringify({ value: [], pad: 'x'.repeat(300000) }), put = token => ask(`/api/data/${A.boatId}/shipments`, { method: 'PUT', headers: { ...json, authorization: `Bearer ${token}` }, body: big });
+    assert.equal((await put('x'.repeat(43))).status, 401);
+    assert.notEqual((await put(A.token)).status, 413);
+    assert.notEqual((await put(A.token)).status, 401);
     for(const p of ['/api/signup/send-code', '/api/signup/send-email-code', '/api/admin/boat-requests/seed']) assert.equal((await post(p, {}, admin)).status, 404, p);
   });
   await t.test('records can\u2019t carry markup in their codes', async () => {

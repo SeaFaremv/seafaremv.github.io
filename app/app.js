@@ -1566,7 +1566,7 @@ function renderStaffGate(){
     body.innerHTML = `
       <div class="pin-box">
         <div class="rname">${t("Enter your PIN")}</div>
-        <input type="password" inputmode="numeric" id="staffgate-pin" maxlength="6" placeholder="&bull;&bull;&bull;&bull;">
+        <input type="password" inputmode="numeric" id="staffgate-pin" maxlength="6" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;">
         <div class="pin-error" id="staffgate-error">${escapeHtml(t(state.notice))}</div>
         <button class="btn btn-primary" id="staffgate-submit" style="width:100%;">${t("Enter")}</button>
       </div>
@@ -1643,7 +1643,7 @@ function renderManagerGate(){
         </div>
         <div class="pin-box">
           <div class="rname">${t("Enter your PIN")}</div>
-          <input type="password" inputmode="numeric" id="managergate-pin" maxlength="6" placeholder="&bull;&bull;&bull;&bull;">
+          <input type="password" inputmode="numeric" id="managergate-pin" maxlength="6" placeholder="&bull;&bull;&bull;&bull;&bull;&bull;">
           <div class="pin-error" id="managergate-error">${escapeHtml(t(state.notice))}</div>
           <button class="btn btn-primary" id="managergate-submit" style="width:100%;">${t("Enter")}</button>
         </div>
@@ -5332,7 +5332,7 @@ function renderStaffManagement(){
           // longer help avoid collisions -- only PINs generated earlier in
           // this same screen-open (justSetPins) can be usefully checked here.
           const usedPins = new Set(Object.values(justSetPins));
-          do { newPin = String(Math.floor(1000 + Math.random()*9000)); } while(usedPins.has(newPin));
+          do { newPin = makePin(); } while(usedPins.has(newPin));
           newUsername = await generateStaffUsername(target.name, target.mobile, users.map(u => u.username).filter(Boolean));
           const newId = 'staff-'+Date.now();
           users.push({id:newId, name:target.name, mobile:target.mobile, pin:newPin, username:newUsername, status:'approved'});
@@ -5402,7 +5402,7 @@ function renderStaffManagement(){
           await withFreshSettings(async fresh => {
             const managers = fresh.managerUsers || (fresh.managerUsers = []);
             const usedPins = new Set(Object.values(justSetPins));
-            do { newPin = String(Math.floor(1000 + Math.random()*9000)); } while(usedPins.has(newPin));
+            do { newPin = makePin(); } while(usedPins.has(newPin));
             const allUsernames = managers.map(u => u.username).concat((fresh.staffUsers||[]).map(u => u.username)).filter(Boolean);
             newUsername = await generateStaffUsername(name, mobile, allUsernames);
             newId = 'manager-'+Date.now();
@@ -6197,6 +6197,8 @@ function uiIcon(name, cls){
 // The sign of WhatsApp or Viber, beside its name.
 function appIcon(name){ return `<img class="app-icon" src="/fleet/${name}.png" alt="" width="22" height="22">`; }
 // Fills {placeholders} in a translated sentence.
+// Six numbers nobody can foresee.
+const makePin = () => String(100000 + crypto.getRandomValues(new Uint32Array(1))[0] % 900000);
 function tf(s, vars){
   return Object.keys(vars).reduce((out,k) => out.split('{'+k+'}').join(vars[k]), t(s));
 }

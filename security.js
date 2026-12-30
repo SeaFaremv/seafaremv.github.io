@@ -29,11 +29,18 @@ const HEADERS = {
 // not signed in needs more than a form, except for the slip of a ticket.
 const keep = (req, res, buf) => { req.rawBody = buf; }; // the exact bytes, for signed messages
 const [small, photo, records] = ['200kb', '5mb', '25mb'].map(limit => express.json({ limit, verify: keep }));
-function readBody(req, res, next){
-  const signedIn = /^Bearer\s+[\w-]{20,}$/i.test(req.get('authorization') || '');
+const SMALL = 200 * 1024, SLIP = /^\/api\/public\/speed\/tickets\/[^/]+\/slip$/;
+// `known`: whether the sign-in sent along is a real one. Asked before anything
+// big is read; `Content-Length` missing counts as big.
+const readBody = known => async (req, res, next) => {
+  let signedIn = /^Bearer\s+[\w-]{20,}$/i.test(req.get('authorization') || '');
+  if(signedIn && !['GET', 'HEAD', 'DELETE'].includes(req.method) && !(Number(req.get('content-length')) <= SMALL)){
+    try{ signedIn = await known(req); }catch(e){ return next(e); }
+    if(!signedIn && !SLIP.test(req.path)) return res.status(401).json({ ok:false, signedOut:true, error: 'Refresh this page and sign in again.' });
+  }
   if(signedIn && req.method === 'PUT' && req.path.startsWith('/api/data/')) return records(req, res, next);
-  return (signedIn || /^\/api\/public\/speed\/tickets\/[^/]+\/slip$/.test(req.path) ? photo : small)(req, res, next);
-}
+  return (signedIn || SLIP.test(req.path) ? photo : small)(req, res, next);
+};
 
 function first(app){
   app.disable('x-powered-by');

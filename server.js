@@ -78,7 +78,7 @@ app.use(compression());
 
 security.first(app);
 app.use(limit('all', 3000, 1)); // far above what many phones behind one address use
-app.use(security.readBody);
+app.use(security.readBody(async req => !!(await auth.sessionOf(req))));
 app.use('/api/admin', (req, res, next) => admin.watch(req, res, next)); // keeps the list of what was done there
 
 const RESET_TOKEN_TTL_MS = 30 * 60 * 1000; // 30 minutes

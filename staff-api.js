@@ -408,7 +408,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     }));
     const newPin = others => {
       let pin;
-      do pin = String(crypto.randomInt(1000, 10000)); while(others.some(u => u.pin && verifySecret(pin, u.pin)));
+      do pin = String(crypto.randomInt(100000, 1000000)); while(others.some(u => u.pin && verifySecret(pin, u.pin)));
       return pin;
     };
     // A new PIN to hand over. It is shown this once and kept only as a hash.
