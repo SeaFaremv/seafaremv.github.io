@@ -42,7 +42,7 @@ const tripCrew = require('./trip-crew')({ sql, elsewhere, onTrip: (...x) => staf
 const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), mayAccept: (...x) => staff.mayAccept(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
 const forgetPhones = personId => notify.forget(notify.personOf(personId));
 const fleet = require('./fleet-api')({ sql, auth, encryptField, decryptField, speedStatus: ids => booking.statusOf(ids), cargoTrips: cargo, allowOf, crewOf: (organizationId, days) => staff.crewOf(organizationId, days), everyone: id => staff.everyone(id) });
-const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, onTrip: (...x) => staff.onTrip(...x), tripCrew, notices, switches });
+const booking = require('./booking-api')({ sql, auth, encryptField, decryptField, stoppedBy: fleet.stoppedBy, notifyAdmin, allowOf, mayDo: (...x) => staff.mayAccept(...x), onTrip: (...x) => staff.onTrip(...x), tripCrew, notices, switches });
 const admin = require('./admin-api')({ sql, auth, notify, booking, switches, encrypted: !!process.env.APP_DATA_ENCRYPTION_KEY });
 const { PRO_ON } = require('./plans');
 const logins = require('./staff-logins')(sql);

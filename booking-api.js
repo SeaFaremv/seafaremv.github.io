@@ -19,7 +19,8 @@ const newCode = () => Array.from(crypto.randomBytes(10), n => LETTERS[n % 32]).j
 const cleanCode = v => String(v || '').toUpperCase().replace(/^SEAFARE:/, '').replace(/[^A-Z0-9]/g, '').slice(0, 10);
 const DAYS_AHEAD = 30;
 
-module.exports = function createBooking({ sql, auth, encryptField, decryptField, stoppedBy, notifyAdmin, allowOf, onTrip, tripCrew, notices, switches }){
+const NOT_NOW = 'Boarding can\u2019t start now. The trip is on another day, or it is over.';
+module.exports = function createBooking({ sql, auth, encryptField, decryptField, stoppedBy, notifyAdmin, allowOf, mayDo, onTrip, tripCrew, notices, switches }){
   const { requireBoat, limit, requireAdmin } = auth;
   const nameOf = createNames(sql);
   const today = () => maldivesDay(Date.now());
@@ -82,6 +83,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         left_at          TIMESTAMPTZ,
         done_at          TIMESTAMPTZ
       )`;
+    // Boarding that the owner or a manager started earlier: since when and by whom. board_ask: who asked for it.
+    await sql`ALTER TABLE speed_trips ADD COLUMN IF NOT EXISTS board_from TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS board_by TEXT, ADD COLUMN IF NOT EXISTS board_ask JSONB`;
     // Who sails this one trip instead of the boat's own people: { add: [ids], off: [ids] }.
     await sql`ALTER TABLE speed_trips ADD COLUMN IF NOT EXISTS crew JSONB`;
     // Cancelled by the app, as nobody marked it as leaving (closeOverdue).
@@ -224,7 +227,12 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   // The seats of a trip that the owner or a manager keeps back from everyone.
   const heldKeys = t => t.reserved || t.boat_reserved || [];
   const heldSeats = t => { const keys = new Set(heldKeys(t)); return rules.seatList(layoutOf(t)).filter(s => keys.has(s.key)).map(s => s.n); };
-  const stepOf = t => ({ status: t.status, step: t.step, day: t.day, leaves: t.leaves, stops: t.run.stops });
+  const stepOf = t => ({ status: t.status, step: t.step, day: t.day, leaves: t.leaves, stops: t.run.stops, boardFrom: t.board_from });
+  // Boarding of a trip: from when, is it open, and can it be started earlier.
+  function boardingOf(t){
+    const x = stepOf(t), open = rules.boardingOpen(x, t.board_mins, Date.now());
+    return { boards: rules.boards(x, t.board_mins), boardOpen: open, boardEarly: !open && rules.mayBoardEarly(x, Date.now()), boardBy: t.board_by || undefined, boardAsk: !open && t.board_ask ? { name: t.board_ask.name, at: t.board_ask.at } : undefined };
+  }
   // What the customers of this trip are told: where the boat leaves from at each
   // stop, its tracking link, where to pay and the number to call.
   const placeAt = (places, stop) => ((places || []).find(p => rules.sameStop(p.stop, stop)) || {}).place || '';
@@ -651,7 +659,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const to = can.sell || can.board ? await payTo(t) : {}; // for what a customer gets
       if(!can.sell) delete to.bank;
       const people = isLead(req.session) && ['open', 'sea'].includes(t.status) ? aboard : undefined;
-      res.json({ ok:true, can, canSell: can.sell, counterOpen: (await switches.all()).boatTickets, takesParcels: t.takes_parcels, people, ...to, trip: { ...trips[0], boards: rules.boards(stepOf(t), t.board_mins), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), held: heldSeats(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
+      res.json({ ok:true, can, canSell: can.sell, counterOpen: (await switches.all()).boatTickets, takesParcels: t.takes_parcels, people, ...to, trip: { ...trips[0], ...boardingOf(t), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), held: heldSeats(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
         bookings: can.sell || can.board ? await bookingsWhere(rows, t.organization_id) : [], taken: seats.map(x => ({ seat: x.seat, leg: x.leg, bookingId: x.booking_id })), parcels: can.cargo ? parcels.map(showParcel) : [], crew: aboard.filter(p => CREW.includes(p.job) && !p.away.length).map(p => ({ name: p.name, job: p.job })) });
     }));
     // Who sails this one trip.
@@ -666,7 +674,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(t.status !== 'open') return no(res, 409, t.status === 'cancelled' ? 'This trip is cancelled.' : 'This trip has already left.');
       if(rules.overdue({ status: 'open', step: 0, day, leaves })) return no(res, 400, PASSED);
       if((await sql`SELECT id FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${day} AND leaves = ${leaves} AND status <> 'cancelled' AND id <> ${t.id}`).length) return no(res, 400, BUSY);
-      const set = await sql`UPDATE speed_trips SET day = ${day}, leaves = ${leaves} WHERE id = ${t.id} AND status = 'open' AND day = ${t.day} AND leaves = ${t.leaves} RETURNING id`;
+      const set = await sql`UPDATE speed_trips SET day = ${day}, leaves = ${leaves}, board_from = CASE WHEN day = ${day} AND leaves = ${leaves} THEN board_from END, board_by = CASE WHEN day = ${day} AND leaves = ${leaves} THEN board_by END, board_ask = NULL WHERE id = ${t.id} AND status = 'open' AND day = ${t.day} AND leaves = ${t.leaves} RETURNING id`;
       if(set.length && (day !== t.day || leaves !== t.leaves)) notices.changed(t, await notices.bookedOn(t), req.session, day === t.day ? leaves : `${leaves} on ${notices.dayWord(day)}`);
       res.json({ ok:true });
     }));
@@ -727,7 +735,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
           INSERT INTO speed_trips (id, organization_id, boat_id, route_id, schedule_id, back, run, day, leaves, crew, reserved)
           SELECT ${id}, organization_id, boat_id, route_id, CASE WHEN ${same}::boolean THEN schedule_id END, back, run, ${data.day}, ${data.leaves}, crew, reserved FROM speed_trips
           WHERE id = ${t.id} AND status = 'cancelled' AND NOT EXISTS (SELECT 1 FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${data.day} AND leaves = ${data.leaves} AND status <> 'cancelled')
-          ON CONFLICT (id) DO UPDATE SET status = 'open', missed = false, step = 0, day = EXCLUDED.day, leaves = EXCLUDED.leaves, crew = EXCLUDED.crew WHERE speed_trips.status = 'cancelled' RETURNING id`,
+          ON CONFLICT (id) DO UPDATE SET status = 'open', missed = false, step = 0, board_from = NULL, board_by = NULL, board_ask = NULL, day = EXCLUDED.day, leaves = EXCLUDED.leaves, crew = EXCLUDED.crew WHERE speed_trips.status = 'cancelled' RETURNING id`,
       ]);
       if(!on.length) return isOn(await tripRow(id)) ? res.json({ ok:true, id }) : no(res, 400, BUSY); // two taps at once
       notices.again(await tripRow(id), req.session);
@@ -827,6 +835,45 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       await sql`UPDATE speed_passengers SET boarded_at = CASE WHEN ${v.on !== false}::boolean THEN COALESCE(boarded_at, now()) END WHERE booking_id = ${b.id} AND (${ids === null}::boolean OR id = ANY(${ids || []}::text[]))`;
       if(v.on !== false) notices.boarded(t);
       res.json({ ok:true });
+    }));
+    /* Boarding before its time. Who boards passengers asks for it, the owner or a manager starts it. */
+    app.post(`${base}/trips/:tripId/boarding/ask`, requireBoat(...EVERYONE), needs('board'), answer(async (req, res) => {
+      const t = await myTrip(req, req.params.tripId);
+      if(!t) return no(res, 404, GONE);
+      if(rules.boardingOpen(stepOf(t), t.board_mins, Date.now())) return res.json({ ok:true, open: true });
+      if(!rules.mayBoardEarly(stepOf(t), Date.now())) return no(res, 409, NOT_NOW);
+      const ask = { who: await notices.whoOf(req.session), name: await nameOf(req.session, req.boatId), at: new Date().toISOString() };
+      // Tapped again, or by two people at once: the owner is asked once in five minutes.
+      const asked = await sql`UPDATE speed_trips SET board_ask = ${JSON.stringify(ask)}::jsonb WHERE id = ${t.id} AND status = 'open' AND board_from IS NULL AND (board_ask IS NULL OR (board_ask->>'at')::timestamptz < now() - interval '5 minutes') RETURNING id`;
+      if(asked.length) notices.boardAsked(t, ask.name, req.session);
+      res.json({ ok:true });
+    }));
+    app.post(`${base}/trips/:tripId/boarding`, requireBoat(...LEADS), answer(async (req, res) => {
+      const t = await myTrip(req, req.params.tripId), start = (req.body || {}).start;
+      if(!t) return no(res, 404, GONE);
+      if(typeof start !== 'boolean') return no(res, 400, 'Something went wrong. Try again.');
+      if(rules.boardingOpen(stepOf(t), t.board_mins, Date.now())) return res.json({ ok:true, open: true, by: t.board_by || undefined });
+      const by = await nameOf(req.session, req.boatId);
+      if(!start){
+        const said = await sql`UPDATE speed_trips SET board_ask = NULL WHERE id = ${t.id} AND board_ask IS NOT NULL AND board_from IS NULL RETURNING id`;
+        if(said.length) notices.boardLater(t, by, t.board_ask && t.board_ask.who, rules.boards(stepOf(t), t.board_mins).time);
+        return res.json({ ok:true });
+      }
+      if(!rules.mayBoardEarly(stepOf(t), Date.now())) return no(res, 409, NOT_NOW);
+      const on = await sql`UPDATE speed_trips SET board_from = now(), board_by = ${by}, board_ask = NULL WHERE id = ${t.id} AND status = 'open' AND board_from IS NULL AND day = ${t.day} AND leaves = ${t.leaves} RETURNING id`;
+      if(on.length) notices.boardStarted(t, by, t.board_ask && t.board_ask.who, mayDo, req.session);
+      res.json({ ok:true, open: true });
+    }));
+    // A ticket scanned from any page: which trip it is for, and can it board now?
+    app.post(`${base}/scan`, requireBoat(...EVERYONE), answer(async (req, res) => {
+      const can = await allowOf(req.session, req.boatId);
+      if(!isLead(req.session) && !can.board && !can.sell) return no(res, 403, 'The owner has not turned this on for you.');
+      const row = (await sql`SELECT b.*, b.slip IS NOT NULL AS has_slip FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE b.code = ${cleanCode(req.body && req.body.code)} AND t.organization_id = ${orgOf(req.session)}`)[0];
+      if(!row) return res.json({ ok:true, can, state: 'unknown' });
+      const t = await tripRow(row.trip_id), trip = { ...showTrip(t), ...boardingOf(t) };
+      if(!(await mayOpen(req, t))) return res.json({ ok:true, can, state: 'wrong', trip });
+      const [b] = await bookingsWhere([row], t.organization_id);
+      res.json({ ok:true, can, state: rules.ticketState(b, t.id), booking: b, trip });
     }));
     // A scanned or typed ticket code.
     app.post(`${base}/trips/:tripId/scan`, requireBoat(...EVERYONE), needs('board'), answer(async (req, res) => {

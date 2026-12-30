@@ -120,6 +120,9 @@ const booking = createArea({
       const ok = await booking.send('POST', speedPath(`/bookings/${move.booking.id}/move`), { tripId: id, seats: move.seats }, { button: b, say: 'Moved' });
       if(ok) booking.go('ticket', `${id}|${move.booking.id}`); else { move.seats = []; booking.draw(); }
     },
+    boardnow: async (id, b) => { if(await booking.ask('Start boarding now?', t('The staff of this trip are told that they can board the passengers.'), 'Yes, start boarding now')) startBoarding(id, true, b); },
+    boardlater: (id, b) => startBoarding(id, false, b),
+    boardask: (id, b) => askBoarding(id, b),
     camera: id => openQrScanner({ title: 'Scan a ticket', hint: 'Point the camera at the ticket\u2019s QR code.', onCode: text => { if(!/^SEAFARE:/.test(text)) return false; checkCode(id, text); return true; } }),
     typed: () => {},
     reserved: arg => { held.for = ''; booking.go('reserved', arg); },
@@ -409,8 +412,8 @@ function tripScreen(data, id){
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${tripPill(x)}</div>
     <div class="cols"><div>${overHint(x, lead)}${crewLines(data.people, id, x.status === 'sea' || x.late)}
     ${x.status === 'sea' && x.stops.length > 2 ? `<ol class="trip-steps">${x.stops.map((s, i) => `<li class="${i < stop || (i === stop && !(x.step % 2)) ? 'done' : ''}">${esc(s)}</li>`).join('')}</ol>` : ''}
-    ${sfSums([[t('Sold'), tf('{a} of {b} seats', { a: x.sold, b: x.seats })], x.boards && waits ? [t('Boarding starts'), boardingWord(x)] : null, x.reserved && waits ? [t('Reserved'), countOf(x.reserved, '1 seat', '{n} seats')] : null, [t('On board'), x.boarded], x.unpaid ? [t('Bookings not paid'), x.unpaid] : null])}
-    ${againBtn(x, id)}
+    ${sfSums([[t('Sold'), tf('{a} of {b} seats', { a: x.sold, b: x.seats })], x.boards && waits ? [t(x.boardBy ? 'Boarding started' : 'Boarding starts'), boardingWord(x) + (x.boardBy ? `, ${x.boardBy}` : '')] : null, x.reserved && waits ? [t('Reserved'), countOf(x.reserved, '1 seat', '{n} seats')] : null, [t('On board'), x.boarded], x.unpaid ? [t('Bookings not paid'), x.unpaid] : null])}
+    ${againBtn(x, id)}${boardingCard(x, can)}
     ${open && !x.late ? `<div class="fl-pair">${sells && counter ? sfBtn(t('Sell tickets'), arDo('sell', id), 'btn-primary') : ''}${noBoarding || !can.board ? '' : sfBtn(t('Scan tickets'), arGo('scan', id), sells && counter ? '' : 'btn-primary')}</div>${sells && !counter ? `<p class="fl-hint" style="margin:0 0 12px;">${t('Ticket sales are switched off by seePlan right now.')}</p>` : ''}${!waits ? `<p class="fl-hint" style="margin:0 0 12px;">${t(data.takesParcels ? 'The boat has left. Tickets, parcels, the staff and the time of this trip can\u2019t be changed any more.' : 'The boat has left. Tickets, the staff and the time of this trip can\u2019t be changed any more.')}</p>` : sells ? '' : `<p class="fl-hint" style="margin:0 0 12px;">${t('You can\u2019t book seats. The boat owner can turn this on for you.')}</p>`}${!can.sail ? '' : early ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(early)}</p>` : sfBtn(step.label, `${arDo('next', id)} style="width:100%;"`)}` : ''}
     </div><div>${sees || can.board ? sfGroup(t('Passengers')) + (sfList(live.map(line)) || sfEmpty(t('Nobody has booked yet.'))) : ''}
     ${can.cargo && (data.parcels.length || (waits && data.takesParcels)) ? sfGroup(t('Parcels')) : ''}${sfList(data.parcels.map(p => sfLine(p.what, `${p.receiver}, ${x.stops[p.to]}`, fleetPill(p.status === 'collected' ? 'delivered' : 'loaded', t(PARCEL_NAMES[p.status])), arGo('parcel', `${id}|${p.id}`))))}
@@ -598,7 +601,7 @@ function scanScreen(data, id){
   const x = data.trip, s = scanned, b = s && s.booking, words = s && TICKET_WORDS[s.state];
   const waiting = b && b.people.filter(p => !p.boardedAt);
   return `${sfBack(arGo('trip', id), t('Trip'))}<h2>${t('Scan tickets')}</h2><p class="sub">${esc(`${sfWay(x.stops)}, ${x.leaves}. ${tf('{a} of {b} on board', { a: x.boarded, b: x.sold })}`)}</p>
-    ${x.boards && x.status === 'open' && !s ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Boarding starts at {time}. You can check tickets before that.', { time: boardingWord(x) }))}</p>` : ''}
+    ${x.boards && x.status === 'open' && !x.boardOpen ? boardingCard(x, data.can || EVERYTHING) : ''}${x.boards && x.status === 'open' && !x.boardOpen && !s ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Boarding starts at {time}. You can check tickets before that.', { time: boardingWord(x) }))}</p>` : ''}
     ${s ? `<div class="scan-card ${words ? words[1] : 'bad'}" role="status"><b>${t(words ? words[0] : s.error)}</b>${b ? `<span>${esc(`${b.name}, ${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}`)}</span>` : ''}${s.trip ? `<span>${esc(tripTitle(s.trip))}</span>` : ''}</div>
       ${b && s.state === 'unpaid' && !data.canSell ? `<p class="sub">${t('Ask the captain, a manager or the ticket office to take the payment.')}</p>` : ''}${b && s.state === 'unpaid' && data.canSell ? sfBtn(tf('Take {n} in cash', { n: bothWord(b.due, b.dueUsd) }), `data-scan-pay="${esc(b.id)}"`, 'btn-primary btn-lg') : ''}
       ${b && s.state === 'valid' ? sfList(b.people.map(p => sfLine(p.name, tf('Seat {n}', { n: p.seat }), p.boardedAt ? fleetPill('in_transit', t('On board')) : fleetPill('delivered', t('Board')), p.boardedAt ? '' : arDo('board', `${b.id}|${p.id}`)))) + (waiting.length > 1 ? sfBtn(tf('Board all {n}', { n: waiting.length }), arDo('board', `${b.id}|`), 'btn-primary btn-lg') : '') : ''}` : ''}

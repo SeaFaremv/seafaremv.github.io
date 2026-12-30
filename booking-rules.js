@@ -188,12 +188,17 @@ function selling(trip, from, isPublic, now, closes = PUBLIC_CLOSES){
   if(overdue(trip, now) || trip.status !== 'open' || trip.step > 2 * from) return false;
   return !isPublic || now < leavesAt(trip) - closes;
 }
-// When passengers may come on board: some minutes before it leaves.
+// When passengers may come on board: some minutes before it leaves, or from the
+// moment the owner or a manager let it start earlier (trip.boardFrom).
+const boardsAt = (trip, mins) => Math.min(leavesAt(trip) - mins * 60000, trip.boardFrom ? new Date(trip.boardFrom).getTime() : Infinity);
 function boards(trip, mins){
-  const at = new Date(leavesAt(trip) - mins * 60000 + 5 * 3600000).toISOString();
+  const at = new Date(boardsAt(trip, mins) + 5 * 3600000).toISOString();
   return { day: at.slice(0, 10), time: at.slice(11, 16) };
 }
-const boardingOpen = (trip, mins, now) => trip.status === 'sea' || now >= leavesAt(trip) - mins * 60000;
+const boardingOpen = (trip, mins, now) => trip.status === 'sea' || now >= boardsAt(trip, mins);
+// Starting earlier is for a trip of today, not one of another day.
+const EARLY_BOARDING = 12 * 3600000;
+const mayBoardEarly = (trip, now) => trip.status === 'open' && !overdue(trip, now) && leavesAt(trip) - now <= EARLY_BOARDING;
 // How long seats are kept for somebody who hasn't paid.
 const holdUntil = (trip, hours, now) => new Date(Math.min(now + hours * 3600000, leavesAt(trip))).toISOString();
 
@@ -219,7 +224,7 @@ function cleanParcel(raw, run){
 }
 
 module.exports = {
-  HOLD_HOURS, BOARD_MINS, boards, boardingOpen, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
+  HOLD_HOURS, BOARD_MINS, boards, boardingOpen, mayBoardEarly, PUBLIC_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
   leavesAt, LATEST, overdue, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
   TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

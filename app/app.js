@@ -1738,7 +1738,7 @@ function renderTabs(){
   // Invoices is reached from More, so More stays lit while it's open.
   const current = (state.tab === 'people' && window.staffFromSettings?.()) || (state.tab === 'fleet' && window.fleetFromSettings?.()) || (state.tab === 'booking' && window.setupFromSettings?.()) || (state.tab === 'dashboard' && window.plansFromSettings?.()) ? 'settings' : all.some(x => x.id === state.tab && !x.hidden) ? state.tab : state.tab === 'shipments' ? 'dashboard' : 'settings';
   el.innerHTML = all.filter(x => !x.hidden).map(x => `<button type="button" class="${x.id === current ? 'active' : ''}"${x.id === current ? ' aria-current="page"' : ''} data-tab="${escapeHtml(x.id)}">${uiIcon(x.icon)}<span>${x.label}</span>${x.id === 'settings' && waitingStaff ? `<span class="badge">${waitingStaff}</span>` : ''}</button>`).join('');
-  el.querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+  el.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.tab;
     state.addCustomerOpen = false;
     if(id === 'settings') state.settingsTab = 'menu';
@@ -8295,7 +8295,6 @@ function renderOrgLogin(){
         <input type="password" id="ol-passkey" autocomplete="current-password">
         <div class="keep-row"><label for="ol-keep"><input type="checkbox" id="ol-keep" checked>${t('Keep me logged in')}</label><button type="button" class="btn-link" id="ol-forgot-link">${t('Forgot password?')}</button></div>
         <div class="pin-error" id="ol-error" role="alert">${escapeHtml(t(state.orgError || ''))}</div>
-        <p class="fl-hint" id="ol-wait-note" style="display:none;">${t('This can take up to a minute if the server has been idle.')}</p>
         <button type="button" class="btn btn-primary btn-lg" id="ol-submit-btn">${t('Log In')}</button>
         <p class="sf-or">${t('New to seePlan?')}</p>
         <button type="button" class="btn btn-ghost btn-lg" id="landing-signup-btn">${t('Create an account')}</button>
@@ -8314,7 +8313,6 @@ function renderOrgLogin(){
   });
   const submit = async () => {
     const errorEl = document.getElementById('ol-error');
-    const waitNote = document.getElementById('ol-wait-note');
     const btn = document.getElementById('ol-submit-btn');
     clearFieldErrors(['ol-mobile','ol-passkey']);
     const mobile = document.getElementById('ol-mobile').value.trim();
@@ -8332,7 +8330,6 @@ function renderOrgLogin(){
     // AbortController so a request that's actually gone nowhere (bad
     // connection, server down) doesn't leave the button disabled
     // forever with no way to tell the difference or retry.
-    const waitNoteTimer = setTimeout(() => { waitNote.style.display = 'block'; }, 4000);
     const controller = new AbortController();
     const timeoutTimer = setTimeout(() => controller.abort(), 55000);
     try{
@@ -8344,8 +8341,7 @@ function renderOrgLogin(){
         return { res, data: await res.json().catch(() => ({})) };
       };
       let { res, data } = await ask({}, controller.signal);
-      clearTimeout(waitNoteTimer); clearTimeout(timeoutTimer);
-      waitNote.style.display = 'none';
+      clearTimeout(timeoutTimer);
       btn.disabled = false; btn.textContent = t('Log In');
       if(data.next === 'authenticator'){
         signIn?.done();
@@ -8371,8 +8367,7 @@ function renderOrgLogin(){
       }
     }catch(e){
       console.error('org login failed', e);
-      clearTimeout(waitNoteTimer); clearTimeout(timeoutTimer);
-      waitNote.style.display = 'none';
+      clearTimeout(timeoutTimer);
       btn.disabled = false; btn.textContent = t('Log In');
       errorEl.textContent = e.name === 'AbortError'
         ? 'Taking too long to respond. Check your connection and try again.'

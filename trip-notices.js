@@ -25,6 +25,15 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
       ref: `boarded:${t.id}:${stop}:${n.sold}`, url: tripUrl(t), title: `${t.boat_name}: boarding completed`,
       body: `${n.sold === 1 ? 'The passenger is' : `All ${n.sold} passengers are`} on board at ${name}. ${line(t)}.` });
   });
+  /* Boarding before its time */
+  const boardAsked = (t, name, session) => tell(async () => send(await leadsOf(t.organization_id, t.boat_id, false), {
+    title: 'Start boarding now?', body: `${name} asks to start boarding. ${line(t)}, ${t.boat_name}.`, url: `${tripUrl(t)}/board` }, await whoOf(session)));
+  const boardLater = (t, by, asker, time) => tell(() => send([asker], { title: 'Boarding does not start yet', body: `${by} said not yet. Boarding starts at ${time}. ${line(t)}, ${t.boat_name}.`, url: tripUrl(t) }));
+  // Those on the trip who may board passengers, and whoever asked.
+  const boardStarted = (t, by, asker, mayDo, session) => tell(async () => {
+    const crew = (await onTrip(t.organization_id, [t]))[0].map(p => p.id);
+    await send([asker, ...(await mayDo(crew, 'board')).map(personOf)], { title: 'Boarding can start now', body: `${by} approved it. You can now board the passengers of this trip: ${line(t)}, ${t.boat_name}.`, url: `${tripUrl(t)}/scan` }, await whoOf(session));
+  });
   // The boat left a stop or reached the next one. `t` is the trip before that.
   const moved = (t, next) => tell(async () => {
     const at = Math.floor(next.step / 2), stop = t.run.stops[next.leaving ? at : Math.min(at, t.run.stops.length - 1)];
@@ -165,6 +174,6 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     await send([`customer:${mobile}`], { title, body, url: `/fleet/#agent/company/${organizationId}` });
   });
 
-  return { guest, guestSlip, agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
+  return { whoOf, boardAsked, boardLater, boardStarted, guest, guestSlip, agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, booking, fromCustomer, newTrip, bookedOn, changed, again, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
 };
 module.exports.dayWord = dayWord;

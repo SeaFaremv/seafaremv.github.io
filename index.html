@@ -6,7 +6,7 @@
 <title>seePlan</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob: https://seafare.onrender.com; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<script src="/app/start.js?v=79"></script>
+<script src="/app/start.js?v=80"></script>
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -1706,7 +1706,7 @@ input:focus,select:focus,textarea:focus{ outline:3px solid var(--brand-soft);out
 @media (max-width:900px){
   header.app-head{ padding:calc(10px + env(safe-area-inset-top)) 16px 10px; }
   #panel{ margin:0;border-radius:0; }
-  nav.tabs{ padding:6px 8px calc(6px + env(safe-area-inset-bottom));box-shadow:none;max-height:none; }
+  nav.tabs{ padding:6px 8px max(6px,calc(env(safe-area-inset-bottom) - 16px));gap:0;box-shadow:none;max-height:none; }
 }
 @media (min-width:901px){
   .shell{ padding:0 0 60px; }
@@ -1785,35 +1785,35 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
       <div style="position:absolute;bottom:16px;left:0;width:200%;height:14px;background:repeating-linear-gradient(90deg, var(--line) 0 22px, transparent 22px 44px);border-radius:8px;animation:landing-wave-scroll 3.2s linear infinite;"></div>
       <svg viewBox="50 130 425 235" fill="currentColor" style="width:46px;height:26px;position:absolute;bottom:22px;animation:landing-boat-move 6s ease-in-out infinite;"><path d="M222 212V160Q222 144 238 144H290Q304 144 315 154L380 212ZM78 232H148A28 28 0 0 0 204 232H450Q467 232 458 247Q418 316 354 342Q341 347 327 347H204A28 28 0 0 0 148 347H126Q107 347 100 329L63 251Q56 232 78 232Z"/></svg>
     </div>
-    <div style="font-size:calc(15px * var(--en-scale));color:var(--ink);font-weight:500;margin-bottom:8px;">Connecting&hellip;</div>
-    <div style="font-size:max(10.5px,calc(12px * var(--en-scale)));color:var(--ink-soft);">This can take up to a minute if the server has been idle.</div>
+    <div style="font-size:calc(15px * var(--en-scale));color:var(--ink);font-weight:500;">Connecting&hellip;</div>
   </div>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=79">
-<link rel="stylesheet" href="/fleet/glass.css?v=79">
-<link rel="stylesheet" href="/fleet/site.css?v=79">
-<script src="/fleet/fleet.js?v=79"></script>
-<script src="/fleet/area.js?v=79"></script>
-<script src="/fleet/staff.js?v=79"></script>
-<script src="/fleet/crew.js?v=79"></script>
-<script src="/fleet/setup.js?v=79"></script>
-<script src="/fleet/gear.js?v=79"></script>
-<script src="/fleet/signin.js?v=79"></script>
-<script src="/fleet/authenticator.js?v=79"></script>
-<script src="/fleet/number.js?v=79"></script>
-<script src="/fleet/company.js?v=79"></script>
-<script src="/fleet/booking.js?v=79"></script>
-<script src="/fleet/money.js?v=79"></script>
-<script src="/fleet/places.js?v=79"></script>
-<script src="/fleet/cargo-plan.js?v=79"></script>
-<script src="/fleet/agents.js?v=79"></script>
-<script src="/fleet/public.js?v=79"></script>
-<script src="/fleet/notices.js?v=79"></script>
-<script src="/fleet/admin.js?v=79"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=80">
+<link rel="stylesheet" href="/fleet/glass.css?v=80">
+<link rel="stylesheet" href="/fleet/site.css?v=80">
+<script src="/fleet/fleet.js?v=80"></script>
+<script src="/fleet/area.js?v=80"></script>
+<script src="/fleet/staff.js?v=80"></script>
+<script src="/fleet/crew.js?v=80"></script>
+<script src="/fleet/setup.js?v=80"></script>
+<script src="/fleet/gear.js?v=80"></script>
+<script src="/fleet/signin.js?v=80"></script>
+<script src="/fleet/authenticator.js?v=80"></script>
+<script src="/fleet/number.js?v=80"></script>
+<script src="/fleet/company.js?v=80"></script>
+<script src="/fleet/booking.js?v=80"></script>
+<script src="/fleet/money.js?v=80"></script>
+<script src="/fleet/places.js?v=80"></script>
+<script src="/fleet/cargo-plan.js?v=80"></script>
+<script src="/fleet/agents.js?v=80"></script>
+<script src="/fleet/public.js?v=80"></script>
+<script src="/fleet/notices.js?v=80"></script>
+<script src="/fleet/scan.js?v=80"></script>
+<script src="/fleet/admin.js?v=80"></script>
 
-<script src="/app/app.js?v=79"></script>
-<script src="/fleet/site.js?v=79"></script>
-<script src="/fleet/motion.js?v=79"></script>
+<script src="/app/app.js?v=80"></script>
+<script src="/fleet/site.js?v=80"></script>
+<script src="/fleet/motion.js?v=80"></script>
 </body>
 </html>

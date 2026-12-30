@@ -223,7 +223,7 @@ function openNotice(url){
 }
 async function goToNotice(){
   if(!notices.goTo || state.entryMode !== 'internal' || !INTERNAL_ROLES.includes(state.role) || !CURRENT_BOAT_ID || document.getElementById('startup-loading')) return;
-  const [boatId, what] = notices.goTo.split('/'), owner = state.role === 'owner';
+  const [boatId, what, then] = notices.goTo.split('/'), owner = state.role === 'owner';
   notices.goTo = null;
   const go = tab => { if(state.tab === tab) render(); else location.hash = tab; };
   if(visiting()) await leaveVisit();
@@ -238,8 +238,9 @@ async function goToNotice(){
     return owner || state.role === 'manager' ? openPlan('trip', what) : openPlan('');
   }
   // Somebody put on one trip of another speedboat opens it from their own.
-  booking.show('trip', what); booking.stale();
+  booking.show(then === 'scan' ? 'scan' : 'trip', what); booking.stale();
   go('booking');
+  if(then === 'board' && isTripLead()) answerBoarding(what);
 }
 
 /* ---------------- Running ---------------- */

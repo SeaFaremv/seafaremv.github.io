@@ -138,8 +138,8 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     const can = rules.allowed(me && me.job, me && me.allow);
     return s.role === 'manager' ? { ...ALL, board: can.board } : can;
   }
-  // Of these people, those who may accept cargo from customers.
-  const mayAccept = async ids => (await sql`SELECT id, job, allow FROM staff_people WHERE id = ANY(${ids}::text[]) AND left_at IS NULL`).filter(p => rules.allowed(p.job, p.allow).accept).map(p => p.id);
+  // Of these people, those who may do this, such as accept cargo from customers.
+  const mayAccept = async (ids, what = 'accept') => (await sql`SELECT id, job, allow FROM staff_people WHERE id = ANY(${ids}::text[]) AND left_at IS NULL`).filter(p => rules.allowed(p.job, p.allow)[what]).map(p => p.id);
   // People on any list whose number contains these digits.
   const withMobile = async mobile => {
     // Also managers and staff on a boat's own list who aren't on the staff list yet.

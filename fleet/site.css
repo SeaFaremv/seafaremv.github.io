@@ -19,6 +19,9 @@
   body.site nav.tabs button:hover,body.site #side-more button:hover{ background:var(--brand-soft);color:var(--ink); }
   body.site nav.tabs button.active,body.site #side-more button.active{ background:var(--tab-on);color:var(--brand); }
   body.site nav.tabs button.active::before{ display:none; }
+  body.site nav.tabs .scan-tab{ order:9;justify-content:flex-start; }
+  body.site nav.tabs .scan-tab i{ display:contents; }
+  body.site nav.tabs .scan-tab span{ display:inline; }
   body.site nav.tabs .badge{ position:static;margin-inline-start:auto; }
   body.site #side-more button.danger{ color:var(--red); }
   body.site #side-more h3{ margin:18px 12px 6px;font-size:calc(12.5px * var(--en-scale));color:var(--ink-soft); }
