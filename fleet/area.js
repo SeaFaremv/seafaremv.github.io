@@ -334,11 +334,13 @@ function qrPicture(text){
   const m = qrSquares(text), d = m.flatMap((row, y) => row.map((v, x) => v ? `M${x + 4} ${y + 4}h1v1h-1z` : '')).join('');
   return `<svg class="sf-qr" viewBox="0 0 33 33" role="img" aria-label="QR"><rect width="33" height="33" fill="#fff"/><path d="${d}" fill="#000"/></svg>`;
 }
+// The app's logo and name, at the bottom of every ticket and of its picture.
+const ticketBrand = `<div class="ticket-brand"><i><svg width="24" height="24" aria-hidden="true" viewBox="0 0 512 512"><path fill="#fff" d="M222 212V160Q222 144 238 144H290Q304 144 315 154L380 212Z"/><path fill="#04302F" d="M78 232H148A28 28 0 0 0 204 232H450Q467 232 458 247Q418 316 354 342Q341 347 327 347H204A28 28 0 0 0 148 347H126Q107 347 100 329L63 251Q56 232 78 232Z"/><path d="M92 404q82-44 164 0t164 0" fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round"/></svg></i><b>seePlan</b><span>by viyafaari.app</span></div>`;
 // A ticket on one card: the way and the time, what to know, and the QR code.
 // `rows` are [label, words, wide]; `under` stands below the code.
 const ticketCard = ({ way, when, side, rows, qr, code, under }) => `<div class="ticket"><div class="ticket-top"><div><b>${esc(way)}</b><span>${esc(when)}</span></div>${side || ''}</div>
     <dl class="ticket-rows">${rows.filter(Boolean).map(([a, v, wide]) => `<div${wide ? ' class="wide"' : ''}><dt>${esc(a)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
-    <div class="ticket-code">${qr}<b>${esc(code)}</b>${under.filter(Boolean).map(x => `<small>${esc(x)}</small>`).join('')}</div></div>`;
+    <div class="ticket-code">${qr}<b>${esc(code)}</b>${under.filter(Boolean).map(x => `<small>${esc(x)}</small>`).join('')}</div>${ticketBrand}</div>`;
 const seatsWord = people => `${countOf(people.length, '1 seat', '{n} seats')}: ${people.map(p => p.seat).join(', ')}`;
 // An island with its jetty, when the owner has written it down.
 const leavesFrom = (stop, place) => place ? `${stop}, ${place}` : stop;

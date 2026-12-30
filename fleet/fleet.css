@@ -438,6 +438,11 @@ html[data-theme="dark"]{ --shade-1:.05;--shade-2:.13;--shade-3:.21; }
 .btn-track svg{ margin:0;width:18px;height:18px;flex:none; }
 .fl-pair .btn-track{ margin-bottom:0;padding-inline:6px; }
 .payslip-picture{ --card:#fff;--ink:#0f1b2a;--ink-soft:#4d5f73;--line:#d5dee8;--brand-soft:#d8f5f2;--en-scale:1.05;color:#0f1b2a; }
+.ticket-brand{ display:flex;align-items:center;justify-content:center;gap:7px;padding:8px 16px;border-top:1px solid var(--line);font-size:calc(13px * var(--en-scale));line-height:1.3; }
+.ticket-brand i{ flex:none;width:24px;height:24px;border-radius:7px;overflow:hidden;background:#2fd1c5; }
+.ticket-brand svg{ display:block;width:24px;height:24px; }
+.ticket-brand b{ font-weight:500;font-size:calc(14.5px * var(--en-scale)); }
+.ticket-brand span{ color:var(--ink-soft); }
 .payslip-picture .ticket{ margin:0;box-shadow:none; }
 .payslip-picture .ticket-code::before,.payslip-picture .ticket-code::after{ display:none; }
 .payslip-picture .ticket-top i{ font-style:normal;font-weight:500;color:#08645f; }
