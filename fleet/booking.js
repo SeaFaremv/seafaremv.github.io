@@ -36,7 +36,7 @@ const booking = createArea({
   reset: () => { Object.assign(leg, { from: '', to: '' }); scanned = null; foundText = ''; seatEdit.boatId = ''; held.for = ''; sale.tripId = ''; booking.day = ''; },
   source: (view, arg) => {
     const day = dayPicked();
-    if(['trip', 'sell', 'scan', 'list'].includes(view)) return tripPath(arg);
+    if(['trip', 'sell', 'scan', 'list', 'board'].includes(view)) return tripPath(arg);
     if(['ticket', 'parcel'].includes(view)) return tripPath(arg.split('|')[0]);
     if(view === 'move') return [speedPath(`?day=${move.day}`), tripPath(move.booking.tripId)];
     if(view === 'moveseats') return [tripPath(arg), tripPath(move.booking.tripId)];
@@ -45,8 +45,10 @@ const booking = createArea({
     if(view === 'find') return speedPath(`/find?q=${encodeURIComponent(foundText)}`);
     return speedPath(view ? '' : day);
   },
-  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, list: passengerList, parcel: parcelScreen, find: findScreen, owed: data => owedScreen(data), owes: (data, id) => owesScreen(data, id), move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, reserved: reservedScreen, parcelset: parcelSettings, sales: salesScreen },
+  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, board: (...a) => boardingScreen(...a), list: passengerList, parcel: parcelScreen, find: findScreen, owed: data => owedScreen(data), owes: (data, id) => owesScreen(data, id), move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, reserved: reservedScreen, parcelset: parcelSettings, sales: salesScreen },
   on: {
+    // The boats that are boarding (boarding.js, which is loaded later).
+    ...Object.fromEntries(['boardhome', 'boardboat', 'boardscan'].map(k => [k, (...a) => boardingDo[k](...a)])),
     day: d => pickDay(d), pickday: d => { if(d) pickDay(d); },
     setup: view => { fromMore = false; booking.go(view); },
     // Who sails: `arg` is a person to replace, or the job to fill.
@@ -665,6 +667,8 @@ function scanScreen(data, id){
 const drawBooking = booking.wire;
 booking.wire = root => {
   drawBooking(root);
+  const boat = root.querySelector('.board-boats.many [aria-pressed=true]'); // the chosen boat, when the row is longer than the page
+  if(boat) boat.parentElement.scrollLeft = boat.offsetLeft - (boat.parentElement.clientWidth - boat.offsetWidth) / 2;
   root.querySelector('#find-form')?.addEventListener('submit', e => { e.preventDefault(); foundText = document.getElementById('find-text').value.trim(); booking.draw(); });
   root.querySelector('#scan-form')?.addEventListener('submit', e => { e.preventDefault(); const code = document.getElementById('scan-text').value; if(code.trim()) checkCode(booking.arg, code); });
   root.querySelector('[data-scan-pay]')?.addEventListener('click', async e => { if(await booking.send('POST', speedPath(`/bookings/${e.currentTarget.dataset.scanPay}/pay`), { method: 'cash' }, { button: e.currentTarget, say: 'Marked as paid' })) rescan(); booking.draw(); });

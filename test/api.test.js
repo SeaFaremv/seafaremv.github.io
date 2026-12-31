@@ -2854,6 +2854,12 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal(twice.length, 0); assert.match(yes.body, /^Mona approved it\./); assert.equal(yes.url, `/fleet/#go/${boat.boatId}/early-trip-1/scan`);
     assert.equal((await told(bee, 'Boarding can start now')).length, 0);
     assert.equal((await start(boat.token)).by, 'Mona');
+    // The main screen: every boat that is boarding, for whoever boards.
+    const now = async token => { const r = await get(at + '/boarding', token); assert.equal(r.status, 200); return r; };
+    let on = await now(boat.token);
+    assert.deepEqual([on.trips.map(x => [x.id, x.sold, x.boarded]), (await now(boat.staff)).trips.length, (await now(bee)).off, (await now(bee)).trips.length], [[['early-trip-1', 2, 0]], 1, true, 0]);
+    assert.equal((await get(at + '/boarding', other.token)).status, 403);
+    assert.deepEqual((await get(`/api/speed/${other.boatId}/boarding`, other.token)).trips, []);
     assert.equal((await get('/api/public/speed/tickets/' + paid)).trip.boards.time, r.trip.boards.time); // the passenger sees it too
     assert.equal((await board(boat.staff)).status, 200);
     assert.equal((await scan(paid)).state, 'used');
