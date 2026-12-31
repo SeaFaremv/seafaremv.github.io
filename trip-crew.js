@@ -190,12 +190,12 @@ module.exports = function createTripCrew({ sql, elsewhere, onTrip, standInFor, n
     if(b.back && (!back || back.id !== b.back)) return no(res, 409, SEEN);
     const { aboard, goes } = await thatDay(t), then = back && await thatDay(back), on = id => aboard.find(p => p.id === id), p = out && on(out);
     const q = inn && await standInFor(s, t.boat_id, inn);
-    if(inn && !q) return no(res, 404, 'This person is no longer on the list.');
+    if(inn && !q) return no(res, 404, 'This staff member is no longer on the list.');
     const already = (!out || !p) && (!inn || on(inn)); // sent again after the answer was lost
     if(already && !back) return res.json({ ok:true });
     if(!already && ((out && !p) || (inn && on(inn)))) return no(res, 409, SEEN);
     if(p && !CREW.includes(p.job)) return no(res, 400, 'Something went wrong. Try again.');
-    if(q && s.role !== 'owner' && q.boatId !== t.boat_id && (goes[q.id] || (then && then.goes[q.id]))) return no(res, 409, 'This person sails another boat that day. Ask the owner.');
+    if(q && s.role !== 'owner' && q.boatId !== t.boat_id && (goes[q.id] || (then && then.goes[q.id]))) return no(res, 409, 'This staff member sails another boat that day. Ask the owner.');
     const sea = !already && q && (await atSea(t.organization_id)).get(q.id);
     if(sea && !b.sure) return res.status(409).json({ ok:false, error: `${q.name} is at sea now with ${sea.boat_name}. Look at it again.`, atSea: [seaWords(q, sea)] });
     // Their own boat's trip while they are away with another: put on by name.

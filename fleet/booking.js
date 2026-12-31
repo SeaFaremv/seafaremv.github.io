@@ -339,7 +339,7 @@ async function askTrip(title, more, yes, data, p, q){
 // Put on another boat: their own trips that day need somebody else.
 const lent = q => !!q && !!q.boatId && q.boatId !== place.boatId;
 const goesToo = (q, list) => tf(lent(q) ? '{name} is then taken off: {trips}.' : '{name} also goes that day: {trips}.', { name: q.name, trips: list.map(x => `${x.boatName} ${x.leaves}`).join(', ') });
-const needsOther = q => lent(q) ? ` ${t('Assign somebody else there. The app reminds you 30 and 15 minutes before it leaves.')}` : '';
+const needsOther = q => lent(q) ? ` ${t('Assign other staff there. The app reminds you 30 and 15 minutes before it leaves.')}` : '';
 async function tripOnly(change, button){
   const ok = await deck.send('PUT', place.path, change, { button, say: change.back ? 'Changed for this trip and the return trip' : 'Changed for this trip' });
   crewChanged();
@@ -371,8 +371,8 @@ function tripCrew(){
     ${list('Usually on this boat', others.filter(usual))}
     ${list('On no boat', others.filter(x => !x.boatId))}
     ${list('On another boat', others.filter(x => x.boatId && !usual(x)))}
-    ${others.length ? '' : sfEmpty(t(captain ? 'No other captain on the staff list.' : 'Nobody else on the staff list.'))}
-    <div class="fl-stack">${sfBtn(t('Add a new person'), arDo('newperson'))}${p ? sfBtn(tf('Take {name} off this trip', { name: p.name }), arDo('takeoff', p.id)) : ''}</div>
+    ${others.length ? '' : sfEmpty(t(captain ? 'No other captain on the staff list.' : 'No other staff on the list.'))}
+    <div class="fl-stack">${sfBtn(t('Add new staff'), arDo('newperson'))}${p ? sfBtn(tf('Take {name} off this trip', { name: p.name }), arDo('takeoff', p.id)) : ''}</div>
     <p class="fl-hint">${t('To change all trips, open Fleet and tap Change staff on the boat.')}</p>`;
 }
 /* A cancelled trip that goes after all, on speedboats and supply boats. */
@@ -393,7 +393,7 @@ function askCancel(message){
 async function askAgain(x, about, when, people, more){
   if(passed(x)) return 'other';
   const names = people.filter(p => p.job === 'captain' || onDeck(p)).map(p => p.name + (p.job === 'captain' ? ' (C)' : '')).join(', ');
-  return askChoice(t('Reschedule this trip?'), `${about}\n\n${t('Same date and time')}: ${when}${staffOn('crew') ? `\n${t('Same staff')}: ${names || t('nobody assigned')}` : ''}${more ? `\n\n${more}` : ''}`,
+  return askChoice(t('Reschedule this trip?'), `${about}\n\n${t('Same date and time')}: ${when}${staffOn('crew') ? `\n${t('Same staff')}: ${names || t('no staff assigned')}` : ''}${more ? `\n\n${more}` : ''}`,
     [{ label: t(staffOn('crew') ? 'Yes, same date, time and staff' : 'Yes, same date and time'), value: 'same', main: true }, { label: t('Another date or time'), value: 'other' }], '', t('No, keep it cancelled'));
 }
 const againForm = (x, late, more) => ({

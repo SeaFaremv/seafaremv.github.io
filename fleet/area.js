@@ -205,7 +205,7 @@ async function sfSend(method, path, body, slow){
 function askAtSea(list){
   const move = 'to' in list[0], one = list[0];
   const lines = list.flatMap(x => [`${tf('{name} is at sea with {boat}:', { name: x.name, boat: x.boatName })}\n${[sfWay(x.stops), dayName(x.day), x.leaves].filter(Boolean).join(', ')}`,
-    x.otherKind ? tf('After the move {name} can\u2019t open this trip in the app. Somebody else marks it as arrived.', { name: x.name }) : '']);
+    x.otherKind ? tf('After the move {name} can\u2019t open this trip in the app. Another staff member marks it as arrived.', { name: x.name }) : '']);
   const asks = move ? list.map(x => tf('Are you sure you want to move {name} to {boat}?', { name: x.name, boat: x.to })).join('\n') : tf('Are you sure you want to assign {name} to this trip?', { name: one.name });
   return askChoice(list.length > 1 ? t('They are at sea now') : tf('{name} is at sea now', { name: one.name }),
     [...lines, asks, t(list.length > 1 ? 'They stay on the trips they are on now until those end.' : 'They stay on the trip they are on now until it ends.')].filter(Boolean).join('\n\n'), [{ label: t(move ? 'Yes, move' : 'Yes, assign'), value: true, main: true }], t('Cancel'));

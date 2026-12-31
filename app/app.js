@@ -5269,23 +5269,23 @@ function renderStaffManagement(){
       <div id="pending-list"></div>
     </div>
     <div class="sf-list" style="margin-bottom:14px;">
-      ${part('allow', 'Permissions', isManager ? 'Who can board passengers and accept cargo' : 'What each person can use')}
-      ${isManager || !staffOn('pay') ? '' : part('salary', 'Salaries', 'What each person is paid')}
+      ${part('allow', 'Permissions', isManager ? 'Who can board passengers and accept cargo' : 'What each staff member can use')}
+      ${isManager || !staffOn('pay') ? '' : part('salary', 'Salaries', 'What each staff member is paid')}
       ${part('sign', 'Sign-in', 'Links and PINs')}
       ${isManager || !staffRulesName() ? '' : `<button type="button" class="sf-row staff-part" id="all-staff-btn">${uiIcon('gear')}<span class="grow">${t(staffRulesName())}<small>${t('The same for all staff')}</small></span>${uiIcon('chev', 'chev')}</button>`}
       ${!staffOn('leave') ? '' : part('captains', 'Captains\u2019 annual leave', 'Two captains off on the same dates')}
       ${!staffOn('papers') ? '' : part('papers', 'Papers', 'ID cards, licences, medical checks')}
       ${isManager ? '' : `<button type="button" class="sf-row staff-part" id="staff-parts-btn">${uiIcon('check')}<span class="grow">${t('Switch parts on or off')}<small>${t('Salaries, leave, papers and more, or Staff as a whole')}</small></span>${uiIcon('chev', 'chev')}</button>`}
     </div>
-    <div class="sf-group">${t('People')}</div>
-    <p class="sub" style="margin-bottom:12px;">${t("Tap a person to open all their settings.")}</p>
+    <div class="sf-group">${t('All staff')}</div>
+    <p class="sub" style="margin-bottom:12px;">${t("Tap a name to open all their settings.")}</p>
     <div id="staff-list"></div>
     ${(PRO_ON && state.settings.planLimitsEnabled && (state.settings.staffUsers||[]).length >= (state.settings.isPro ? 10 : 2)) ? `
       <div class="note" style="margin-bottom:10px;">${state.settings.isPro ? t('You\u2019ve reached the 10-staff limit for this boat on the Pro plan.') : t('You\u2019ve reached the 2-staff limit on the Free plan. Upgrade to Pro for up to 10 per boat.')}</div>
       ${!state.settings.isPro ? `<button class="btn btn-amber" id="staff-section-upgrade-btn" style="width:100%;margin-bottom:10px;">${t('Upgrade to Pro')}</button>` : ''}
     ` : ''}
     <div class="fl-stack" style="margin:0 0 18px;">
-      <button type="button" class="btn btn-primary" id="staff-add-btn">${t('Add a person')}</button>
+      <button type="button" class="btn btn-primary" id="staff-add-btn">${t('Add staff')}</button>
       ${isManager ? '' : `<button type="button" class="btn btn-ghost" id="open-manager-invite-btn">${t('Add Manager')}</button>`}
     </div>
   `;

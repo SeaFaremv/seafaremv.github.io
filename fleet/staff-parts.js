@@ -2,7 +2,7 @@
 // as a whole. What is off shows nowhere in the app; nothing is deleted.
 // The switches come with the settings of the boat (server.js, staff-rules.js).
 const STAFF_PARTS = {
-  crew: ['Captain and crew on trips', 'Who sails each trip, and reminders when somebody is missing'],
+  crew: ['Captain and crew on trips', 'Who sails each trip, and reminders when staff are missing'],
   roster: ['Duty roster', 'Who is on which trip in a week'],
   days: ['Work days', 'Who works, who is off, sick days and extra hours'],
   leave: ['Leave', 'Staff ask for leave and you approve it'],
@@ -29,7 +29,7 @@ const staffSwitches = createArea({
   on: {
     part: async (key, b) => {
       const on = b.getAttribute('aria-checked') !== 'true';
-      if(key === 'all' && !on && !(await staffSwitches.ask('Switch off Staff?', t('Staff, roster, leave, salaries and papers disappear from the app, and trips show no captain or crew. Trips and bookings go on as usual.\n\nNothing is deleted. People who sign in now can still sign in and work on their boat.'), 'Yes, switch off', 'No, keep it on'))) return;
+      if(key === 'all' && !on && !(await staffSwitches.ask('Switch off Staff?', t('Staff, roster, leave, salaries and papers disappear from the app, and trips show no captain or crew. Trips and bookings go on as usual.\n\nNothing is deleted. Staff who sign in now can still sign in and work on their boat.'), 'Yes, switch off', 'No, keep it on'))) return;
       const r = await staffSwitches.send('PUT', staffPath('/parts'), { [key]: on }, { button: b, say: on ? 'Switched on' : 'Switched off' });
       if(r){
         state.settings = { ...state.settings, staffParts: r.parts };
@@ -45,5 +45,5 @@ function staffSwitchScreen(data){
   const row = (key, [name, more], on, off) => `<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${on}" ${off ? 'disabled' : arDo('part', key)}><div><b>${t(name)}</b><small>${t(more)}</small></div><i></i></button>`;
   return `${sfList([row('all', ['Staff', p.all ? 'On: the app shows your staff' : 'Off: the app shows no staff at all'], p.all)])}
     ${p.all ? `${sfGroup(t('Parts of Staff'))}${sfList(Object.entries(STAFF_PARTS).map(([k, words]) => k === 'roster' && !p.crew ? row(k, [words[0], 'Needs captain and crew on trips'], false, true) : row(k, words, p[k])))}` : ''}
-    <p class="fl-hint" style="margin:0 0 14px;">${t(p.all ? 'What is off is hidden for you, your managers and your staff, on all boats. Nothing is deleted: switch it on again and everything is back.' : 'Trips and bookings go on without staff. Nothing is deleted: switch it on again and everybody is back.')}</p>`;
+    <p class="fl-hint" style="margin:0 0 14px;">${t(p.all ? 'What is off is hidden for you, your managers and your staff, on all boats. Nothing is deleted: switch it on again and everything is back.' : 'Trips and bookings go on without staff. Nothing is deleted: switch it on again and all staff are back.')}</p>`;
 }

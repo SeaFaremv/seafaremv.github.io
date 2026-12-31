@@ -264,7 +264,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
   }
   const stayOn = async req => { for(const [trip, id] of req.sea || []) await keepOn(trip, id); };
   const CREW = ['captain', 'crew', 'engineer'], CHANGED = 'Someone else just changed this. Look at it again.';
-  const NOT_HERE = 'This person is no longer on the list.';
+  const NOT_HERE = 'This staff member is no longer on the list.';
   const showLeave = l => ({ id: l.id, personId: l.person_id, kind: l.kind, from: l.from_day, to: l.to_day, note: l.note, status: l.status, by: l.decided_by });
 
   // The boats a person may be put on.

@@ -67,8 +67,8 @@ function crewOfBoat(data, boatId){
   const name = id => (data.boats.find(x => x.id === id) || {}).name || '', here = data.people.filter(p => p.boatId === boatId), others = data.people.filter(p => p.boatId !== boatId && p.canMove && !p.swapOnly);
   const away = p => p.sea ? fleetPill('in_transit', t('At sea')) : p.away[0] ? dayPill(p.away[0].status) : '';
   return `${sfBack(arDo('back'), fromSetup ? t('Setup') : crew.fromList ? t('Fleet') : name(boatId))}<h2>${t('Staff')}</h2><p class="sub">${esc(name(boatId))}</p>
-    ${here.length ? sfList(here.map(p => sfLine(p.name, t(JOB_NAMES[p.job]), away(p), p.canEdit ? arDo('person', p.id) : ''))) : sfEmpty(t('Nobody is on this boat yet.'))}
-    <div class="fl-stack">${sfBtn(t('Add a new person'), arDo('add'))}</div>
+    ${here.length ? sfList(here.map(p => sfLine(p.name, t(JOB_NAMES[p.job]), away(p), p.canEdit ? arDo('person', p.id) : ''))) : sfEmpty(t('No staff on this boat yet.'))}
+    <div class="fl-stack">${sfBtn(t('Add new staff'), arDo('add'))}</div>
     ${others.length ? sfGroup(t('Tap to put on this boat')) + sfList(others.map(p => sfLine(p.name, [t(JOB_NAMES[p.job]), boatOf(data, p)].join(', '), away(p), arDo('person', p.id)))) : ''}`;
 }
 // The person's form in Staff. Back, there and after saving, is the page it was

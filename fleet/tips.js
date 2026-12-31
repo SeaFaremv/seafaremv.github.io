@@ -19,7 +19,7 @@ const TIPS = [
   { id: 'list', at: '#settings-body .setup-bar > :first-child', say: 'Welcome! This is your setup. The list shows what your company still needs before the first trip.' },
   setupTip('fleet', 'Start with your boats. Each boat needs its details and its trips. More boats? Tap Add a boat.'),
   setupTip('staff', 'Add your captains and crew with their mobile numbers. They sign in with that number.'),
-  setupTip('assign', 'Put each person on a boat. They sail all of its trips.'),
+  setupTip('assign', 'Put each staff member on a boat. They sail all of its trips.'),
   setupTip('agents', 'Guesthouses and agents can sell your tickets. You can do this later.'),
   setupTip('company', 'Your company number and bank account. Customers call and pay here.'),
   // The pages it opens. More than one on a page: in this order.
@@ -40,7 +40,7 @@ const TIPS = [
   { id: 'rates', at: '#new-rate-name', say: 'Write an item and its price, for example a box. Add as many as you need.' },
   { id: 'manager', at: '#manager-invite-name', say: 'Write the name and mobile number of your manager. You get a PIN to give them.' },
   { id: 'person', at: '#sf-mobile', on: () => state.tab === 'people', say: 'They sign in with this mobile number. After saving, you get the link to send them.' },
-  { id: 'crew', at: '#panel [data-ar-do="add"]', on: () => state.tab === 'fleet', say: 'Tap a name in the list to put them on this boat, or add a new person here.' },
+  { id: 'crew', at: '#panel [data-ar-do="add"]', on: () => state.tab === 'fleet', say: 'Tap a name in the list to put them on this boat, or add new staff here.' },
   { id: 'agent', at: '#sf-mobile', on: onAgents, say: 'Write their mobile number. Next you choose what they can sell.' },
   { id: 'agent-boats', at: '#sf-where', on: onAgents, say: 'Choose the boats and tickets they can sell. Below you choose the commission and how they pay.' },
   { id: 'company', at: '#company-companyName', say: 'The name customers see. All your boats are under it.' },

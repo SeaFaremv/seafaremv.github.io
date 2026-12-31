@@ -114,12 +114,12 @@ function setupList(d){
   };
   // Who is on which boat. A tap on somebody chooses another one.
   const person = p => sfLine(p.name, t({ manager: 'Manager', ...JOB_NAMES }[p.job]), p.boatId ? '' : onDeck(p) || p.job === 'captain' ? fleetPill('pending', t('Choose a boat')) : '', p.job === 'manager' ? '' : arDo('assign', p.id));
-  const onBoat = b => { const mine = d.people.filter(p => p.boatId === b.id), captains = mine.some(p => p.job === 'captain'); return `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${esc(b.name)}</b><small>${mine.length ? countOf(mine.length, '1 person', '{n} people') : t('Nobody is on this boat yet.')}</small></div>${captains ? '' : fleetPill('pending', t('No captain'))}</div>${sfList(mine.map(person))}</div>`; };
+  const onBoat = b => { const mine = d.people.filter(p => p.boatId === b.id), captains = mine.some(p => p.job === 'captain'); return `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${esc(b.name)}</b><small>${mine.length ? countOf(mine.length, '1 staff', '{n} staff') : t('No staff on this boat yet.')}</small></div>${captains ? '' : fleetPill('pending', t('No captain'))}</div>${sfList(mine.map(person))}</div>`; };
   const ashore = d.people.filter(p => !d.boats.some(b => b.id === p.boatId));
   const hasCaptain = b => d.people.some(p => p.boatId === b.id && p.job === 'captain'), lost = staffOn() ? ashore.filter(p => onDeck(p) || p.job === 'captain') : [];
   const steps = Object.keys(SETUP_STEPS).filter(s => left(s).length || (s === 'assign' && lost.length));
-  const addBoat = sfBtn(t('Add a boat'), `${arDo('boat')} style="width:100%;"`), addPerson = sfBtn(t('Add a person'), `${arDo('open', 'person|')} style="width:100%;"`), scanAgent = sfBtn(t('Scan their QR code'), `${arDo('open', 'agentscan|')} style="width:100%;"`);
-  const ashoreCard = list => list.length ? `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon('people')}</span><div><b>${t('On no boat')}</b><small>${countOf(list.length, '1 person', '{n} people')}</small></div></div>${sfList(list.map(person))}</div>` : '';
+  const addBoat = sfBtn(t('Add a boat'), `${arDo('boat')} style="width:100%;"`), addPerson = sfBtn(t('Add staff'), `${arDo('open', 'person|')} style="width:100%;"`), scanAgent = sfBtn(t('Scan their QR code'), `${arDo('open', 'agentscan|')} style="width:100%;"`);
+  const ashoreCard = list => list.length ? `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon('people')}</span><div><b>${t('On no boat')}</b><small>${countOf(list.length, '1 staff', '{n} staff')}</small></div></div>${sfList(list.map(person))}</div>` : '';
   const inside = {
     fleet: () => `${d.boats.filter(b => left('fleet').some(l => l.boatId === b.id)).map(boat).join('')}${addBoat}`,
     staff: () => `${sfList(left('staff').map(todo))}${addPerson}`,
