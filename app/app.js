@@ -4,7 +4,10 @@
 // data) for that whole stretch. It's removed the moment refreshData()
 // actually finishes, success or not.
 function hideStartupLoading(){
-  document.getElementById('startup-loading')?.remove();
+  const el = document.getElementById('startup-loading');
+  if(!el) return;
+  el.removeAttribute('id'); // the app is ready: nothing waits for the boat
+  startBoat.open(el);
 }
 
 /* ---------------- Storage helpers ---------------- */

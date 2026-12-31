@@ -6,7 +6,7 @@
 <title>seePlan</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob: https://seafare.onrender.com; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<script src="/app/start.js?v=95"></script>
+<script src="/app/start.js?v=96"></script>
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -260,30 +260,14 @@
     0%{ transform: rotate(0deg); }
     100%{ transform: rotate(360deg); }
   }
-  /* Startup loading screen (see #startup-loading) -- the line-art boat
-     bobs through 5 distinct height levels rather than a simple up/down
-     bounce, landing softest at the bottom (0%/100%) so it reads as
-     floating on the waves beneath it rather than mechanically bouncing.
-     The two wave lines under it scroll in opposite directions (see
-     startup-wave-left/right below) -- each SVG is drawn at double width
-     with a seamlessly tileable period, so translating it by exactly
-     half its own rendered width loops with no visible seam. */
-  @keyframes startup-bob{
-    0%{ transform: translateY(0); }
-    20%{ transform: translateY(-6px); }
-    40%{ transform: translateY(-13px); }
-    60%{ transform: translateY(-7px); }
-    80%{ transform: translateY(-2px); }
-    100%{ transform: translateY(0); }
-  }
-  @keyframes startup-wave-left{
-    from{ transform: translateX(0); }
-    to{ transform: translateX(-50%); }
-  }
-  @keyframes startup-wave-right{
-    from{ transform: translateX(-50%); }
-    to{ transform: translateX(0); }
-  }
+  /* The start screen: the sea with a speedboat, drawn in app/boat.js. */
+  .start{ position:fixed;inset:0;z-index:1500;overflow:hidden;background:linear-gradient(#43d9cb,#17aaa3); }
+  html[data-theme="dark"] .start{ background:linear-gradient(#0d4a50,#072b31); }
+  .start canvas{ display:block;width:100%;height:100%;opacity:0; }
+  .start > p{ position:absolute;left:0;right:0;top:calc(50% + 96px);margin:0;text-align:center;font-size:calc(15px * var(--en-scale));font-weight:500;color:#04393a;transition:opacity .2s; }
+  html[data-theme="dark"] .start > p{ color:#eafffc; }
+  html .start.open{ background:none;pointer-events:none; }
+  .start.open > p{ opacity:0; }
   @keyframes invoice-pop-in{
     0%{ transform: scale(0.9); opacity: 0; }
     100%{ transform: scale(1); opacity: 1; }
@@ -1781,45 +1765,40 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   <aside id="side"><nav class="tabs" id="tabs" style="display:none;"></nav><nav id="side-more" hidden></nav></aside>
   <main class="panel" id="panel" style="display:none;"></main>
   <div id="gate-area"></div>
-  <div id="startup-loading" style="color:var(--brand);background:var(--page);position:fixed;inset:0;z-index:1500;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:20px;">
-    <div style="position:relative;width:180px;height:70px;margin:0 auto 4px;overflow:hidden;">
-      <div style="position:absolute;bottom:16px;left:0;width:200%;height:14px;background:repeating-linear-gradient(90deg, var(--line) 0 22px, transparent 22px 44px);border-radius:8px;animation:landing-wave-scroll 3.2s linear infinite;"></div>
-      <svg viewBox="50 130 425 235" fill="currentColor" style="width:46px;height:26px;position:absolute;bottom:22px;animation:landing-boat-move 6s ease-in-out infinite;"><path d="M222 212V160Q222 144 238 144H290Q304 144 315 154L380 212ZM78 232H148A28 28 0 0 0 204 232H450Q467 232 458 247Q418 316 354 342Q341 347 327 347H204A28 28 0 0 0 148 347H126Q107 347 100 329L63 251Q56 232 78 232Z"/></svg>
-    </div>
-    <div style="font-size:calc(15px * var(--en-scale));color:var(--ink);font-weight:500;">Connecting&hellip;</div>
-  </div>
+  <div id="startup-loading" class="start"><canvas aria-hidden="true"></canvas><p>Connecting&hellip;</p></div>
+  <script src="/app/boat.js?v=96"></script>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=95">
-<link rel="stylesheet" href="/fleet/glass.css?v=95">
-<link rel="stylesheet" href="/fleet/site.css?v=95">
-<script src="/fleet/fleet.js?v=95"></script>
-<script src="/fleet/area.js?v=95"></script>
-<script src="/fleet/staff.js?v=95"></script>
-<script src="/fleet/staff-parts.js?v=95"></script>
-<script src="/fleet/crew.js?v=95"></script>
-<script src="/fleet/setup.js?v=95"></script>
-<script src="/fleet/tips.js?v=95"></script>
-<script src="/fleet/gear.js?v=95"></script>
-<script src="/fleet/signin.js?v=95"></script>
-<script src="/fleet/authenticator.js?v=95"></script>
-<script src="/fleet/number.js?v=95"></script>
-<script src="/fleet/company.js?v=95"></script>
-<script src="/fleet/booking.js?v=95"></script>
-<script src="/fleet/money.js?v=95"></script>
-<script src="/fleet/places.js?v=95"></script>
-<script src="/fleet/cargo-plan.js?v=95"></script>
-<script src="/fleet/agents.js?v=95"></script>
-<script src="/fleet/public.js?v=95"></script>
-<script src="/fleet/notices.js?v=95"></script>
-<script src="/fleet/install.js?v=95"></script>
-<script src="/fleet/scan.js?v=95"></script>
-<script src="/fleet/owed.js?v=95"></script>
-<script src="/fleet/ticket-plans.js?v=95"></script>
-<script src="/fleet/admin.js?v=95"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=96">
+<link rel="stylesheet" href="/fleet/glass.css?v=96">
+<link rel="stylesheet" href="/fleet/site.css?v=96">
+<script src="/fleet/fleet.js?v=96"></script>
+<script src="/fleet/area.js?v=96"></script>
+<script src="/fleet/staff.js?v=96"></script>
+<script src="/fleet/staff-parts.js?v=96"></script>
+<script src="/fleet/crew.js?v=96"></script>
+<script src="/fleet/setup.js?v=96"></script>
+<script src="/fleet/tips.js?v=96"></script>
+<script src="/fleet/gear.js?v=96"></script>
+<script src="/fleet/signin.js?v=96"></script>
+<script src="/fleet/authenticator.js?v=96"></script>
+<script src="/fleet/number.js?v=96"></script>
+<script src="/fleet/company.js?v=96"></script>
+<script src="/fleet/booking.js?v=96"></script>
+<script src="/fleet/money.js?v=96"></script>
+<script src="/fleet/places.js?v=96"></script>
+<script src="/fleet/cargo-plan.js?v=96"></script>
+<script src="/fleet/agents.js?v=96"></script>
+<script src="/fleet/public.js?v=96"></script>
+<script src="/fleet/notices.js?v=96"></script>
+<script src="/fleet/install.js?v=96"></script>
+<script src="/fleet/scan.js?v=96"></script>
+<script src="/fleet/owed.js?v=96"></script>
+<script src="/fleet/ticket-plans.js?v=96"></script>
+<script src="/fleet/admin.js?v=96"></script>
 
-<script src="/app/app.js?v=95"></script>
-<script src="/fleet/site.js?v=95"></script>
-<script src="/fleet/motion.js?v=95"></script>
+<script src="/app/app.js?v=96"></script>
+<script src="/fleet/site.js?v=96"></script>
+<script src="/fleet/motion.js?v=96"></script>
 </body>
 </html>
