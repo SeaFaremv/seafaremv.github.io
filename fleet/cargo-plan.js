@@ -117,7 +117,7 @@ async function loadPlan(now){
 // Who sails the trip that is open: owner and managers.
 function tripCrewBox(trip){
   const x = !visiting() && planData()?.trips.find(y => y.id === trip.id);
-  return x && x.people ? `<div data-plan-box>${crewLines(x.people, x.id, trip.departed)}</div>` : '';
+  return x && x.people && staffOn('crew') ? `<div data-plan-box>${crewLines(x.people, x.id, trip.departed)}</div>` : '';
 }
 function comingBox(trip){
   loadPlan().catch(e => console.error('planned trips not loaded', e));
@@ -143,7 +143,7 @@ const planDay = data => plan.day || (data.trips.find(x => x.sea || x.day === dat
 function comingTrips(data){
   const lead = isTripLead(), day = planDay(data), all = [...data.trips, ...(data.cancelled || []), ...(data.past || [])];
   const pill = x => x.cancelled ? fleetPill('bad', t('Cancelled')) : x.done ? fleetPill('loaded', t('Finished')) : x.sea ? fleetPill('in_transit', t('At sea')) : x.taking ? fleetPill('delivered', t('Taking cargo')) : '';
-  const card = x => `<button type="button" class="fl-card fl-tap trip-shade" ${lead && !x.done ? arDo('trip', x.id) : 'disabled'}><div class="fl-top"><b class="trip-time">${esc(x.leaves || '--:--')}</b><div><b>${esc(sfWay(x.stops))}</b><small class="trip-boat">${uiIcon('cargo')}${esc(_boatNameCache[CURRENT_BOAT_ID] || '')}</small><small>${esc([x.cargo ? tf('{n} cargo', { n: x.cargo }) : x.done || x.cancelled ? '' : t('No cargo yet'), x.loading ? `${t('Loading')} ${loadingWords(asTrip(x))}` : '', x.otherCrew && !lead ? t('other crew') : ''].filter(Boolean).join(', '))}</small>${lead && x.people && !x.cancelled ? `<small>${esc(sailsWords(x.people))}</small>` : ''}</div>${pill(x)}</div></button>`;
+  const card = x => `<button type="button" class="fl-card fl-tap trip-shade" ${lead && !x.done ? arDo('trip', x.id) : 'disabled'}><div class="fl-top"><b class="trip-time">${esc(x.leaves || '--:--')}</b><div><b>${esc(sfWay(x.stops))}</b><small class="trip-boat">${uiIcon('cargo')}${esc(_boatNameCache[CURRENT_BOAT_ID] || '')}</small><small>${esc([x.cargo ? tf('{n} cargo', { n: x.cargo }) : x.done || x.cancelled ? '' : t('No cargo yet'), x.loading ? `${t('Loading')} ${loadingWords(asTrip(x))}` : '', x.otherCrew && !lead && staffOn('crew') ? t('other crew') : ''].filter(Boolean).join(', '))}</small>${lead && x.people && !x.cancelled && staffOn('crew') ? `<small>${esc(sailsWords(x.people))}</small>` : ''}</div>${pill(x)}</div></button>`;
   const here = all.filter(x => x.day === day).sort((x, y) => x.leaves < y.leaves ? -1 : 1), undated = data.trips.filter(x => !x.day);
   const next = here.length ? null : data.trips.find(x => x.day > day) || data.trips.filter(x => x.day).pop();
   return `${sfBack(arDo('leave'), t('Trip'))}<h2>${t(lead ? 'Coming trips' : 'Your coming trips')}</h2>
@@ -175,7 +175,7 @@ function plannedTrip(data, id){
   const waits = !x.sea && isTripLead(), early = waits && !x.taking ? loadingEarly(asTrip(x)) : '';
   return `${back}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc([tripWhen(x), x.location].filter(Boolean).join(', '))}</small></div>${x.sea ? fleetPill('in_transit', t('At sea')) : x.taking ? fleetPill('delivered', t('Taking cargo')) : ''}</div>
-    ${x.people ? sfGroup(t('Who sails')) + crewLines(x.people, id) : ''}
+    ${x.people && staffOn('crew') ? sfGroup(t('Who sails')) + crewLines(x.people, id) : ''}
     ${sfGroup(t('Times'))}${sfList([
       sfLine(t('Departure'), waits ? t('Day and time it leaves') : '', `<b>${esc(tripWhen(x) || t('Not set'))}</b>`, waits ? arDo('time', id) : ''),
       sfLine(t('Loading'), waits && !x.taking ? t('Nobody can start before this') : '', `<b>${esc(x.day ? `${dayName(x.loadingDay || x.day)}, ${x.loading || '00:00'}` : x.loading || t('Not set'))}</b>`, waits && !x.taking ? arDo('loading', id) : ''),

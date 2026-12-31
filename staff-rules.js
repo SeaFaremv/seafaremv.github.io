@@ -169,7 +169,18 @@ function matchSignIns(signIns, people){
   return out;
 }
 
+// The parts of Staff an owner can switch off, and Staff as a whole (`all`).
+// Everything is on until somebody switches it off.
+const STAFF_PARTS = ['crew', 'roster', 'days', 'leave', 'pay', 'papers'];
+const staffParts = stored => { const p = (stored && stored.parts) || {}; return Object.fromEntries(['all', ...STAFF_PARTS].map(k => [k, p[k] !== false])); };
+const partOn = (parts, k) => parts.all && parts[k];
+function cleanParts(raw){
+  const list = Object.entries(raw && typeof raw === 'object' ? raw : {}).filter(([k]) => k === 'all' || STAFF_PARTS.includes(k));
+  return !list.length || list.some(([, v]) => typeof v !== 'boolean') ? { error: 'Something went wrong. Try again.' } : { data: Object.fromEntries(list) };
+}
+
 module.exports = {
+  staffParts, partOn, cleanParts,
   ALLOW, allowed, cleanAllow, JOBS, month, daysOfMonth, cleanPerson, cleanTerms, cleanDay, cleanLeave, cleanPaper, cleanMonth,
   staffRules, cleanRules, leaveLeft, leaveOver, dayStatus, worksFrom, countMonth, payslip, paperDue, matchSignIns,
 };

@@ -214,18 +214,18 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
   // Whom a manager may only change places with: crew of the owner's other boats.
   const maySwap = (s, p) => mayTake(s, p) || (!p.leftAt && p.loginRole !== 'manager' && !!p.boatId && CREW.includes(p.job));
   // Answers (person, days) -> the days they are not at work, and why.
-  async function awayOf(ids, days){
+  async function awayOf(organizationId, ids, days){
     const first = [...days].sort()[0];
-    const [entries, leave] = await Promise.all([
-      sql`SELECT person_id, day, status FROM staff_days WHERE person_id = ANY(${ids}::text[]) AND day = ANY(${days}::text[])`,
-      sql`SELECT person_id, from_day AS from, to_day AS to, status FROM staff_leave WHERE person_id = ANY(${ids}::text[]) AND status = 'approved' AND to_day >= ${first}`,
+    const parts = await partsOf(organizationId), [entries, leave] = await Promise.all([
+      !rules.partOn(parts, 'days') ? [] : sql`SELECT person_id, day, status FROM staff_days WHERE person_id = ANY(${ids}::text[]) AND day = ANY(${days}::text[])`,
+      !rules.partOn(parts, 'leave') ? [] : sql`SELECT person_id, from_day AS from, to_day AS to, status FROM staff_leave WHERE person_id = ANY(${ids}::text[]) AND status = 'approved' AND to_day >= ${first}`,
     ]);
     return (id, on) => [...new Set(on)].map(day => ({ day, status: rules.dayStatus(entries.find(d => d.person_id === id && d.day === day), leave.filter(l => l.person_id === id), day) })).filter(d => d.status && d.status !== 'work');
   }
   const JOBS = ['captain', 'engineer', 'crew', 'office', 'other'], byJob = (x, y) => JOBS.indexOf(x.job) - JOBS.indexOf(y.job);
   // For the Fleet cards: { boatId: [days] } -> { boatId: its people }.
   async function crewOf(organizationId, days){
-    const people = (await everyone(organizationId)).filter(p => !p.leftAt && days[p.boatId]), now = today(), [away, spans] = await Promise.all([awayOf(people.map(p => p.id), Object.values(days).flat()), elsewhere(organizationId, people, now)]);
+    const people = (await everyone(organizationId)).filter(p => !p.leftAt && days[p.boatId]), now = today(), [away, spans] = await Promise.all([awayOf(organizationId, people.map(p => p.id), Object.values(days).flat()), elsewhere(organizationId, people, now)]);
     const lent = id => { const s = (spans.get(id) || []).find(x => x.until > Date.now()); return s && { boatName: s.boatName, from: s.from, to: s.to }; }; // away with another boat now or next
     return Object.fromEntries(Object.keys(days).map(id => [id, people.filter(p => p.boatId === id).sort(byJob).map(p => ({ id: p.id, name: p.name, job: p.job, away: away(p.id, days[id]), lent: lent(p.id) }))]));
   }
@@ -235,7 +235,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
   // `justBack`: this is their first trip after it.
   async function onTrip(organizationId, trips){
     const people = (await everyone(organizationId)).filter(p => !p.leftAt).sort(byJob), days = trips.map(t => t.day).filter(Boolean).sort();
-    const [away, spans] = await Promise.all([awayOf(people.map(p => p.id), trips.map(t => t.day)), elsewhere(organizationId, people, days[0])]);
+    const [away, spans] = await Promise.all([awayOf(organizationId, people.map(p => p.id), trips.map(t => t.day)), elsewhere(organizationId, people, days[0])]);
     return trips.map(t => {
       const { add, off } = t.crew || { add: [], off: [] };
       const usual = people.filter(p => p.boatId === t.boat_id && !add.includes(p.id) && !off.includes(p.id) && CREW.includes(p.job)), gone = usual.map(p => ({ id: p.id, name: p.name, job: p.job, on: elsewhereAt(spans.get(p.id), t) })).filter(p => p.on);
@@ -274,6 +274,8 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
 
   // What the owner set for all staff.
   const rulesOf = async org => rules.staffRules((await sql`SELECT staff_rules FROM organizations WHERE id = ${org}`)[0].staff_rules);
+  // The parts of Staff the owner has left on. What is off is not sent; it stays saved.
+  const partsOf = async org => rules.staffParts((await sql`SELECT staff_rules FROM organizations WHERE id = ${org}`)[0].staff_rules);
   // The days and the leave (approved, and still waiting) of these people in these years.
   async function leaveBook(ids, first, last = first){
     const from = `${first}-01-01`, to = `${last}-12-31`;
@@ -314,11 +316,12 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       const from = rules.month(String(req.query.from || '').slice(0, 7)) && dateOf(req.query.from) ? req.query.from : now;
       const to = maldivesDay(Date.parse(from) + 6 * 86400000);
       const people = (await everyone(orgOf(s))).filter(p => sees(s, boatId, p)), ids = people.map(p => p.id);
+      const parts = await partsOf(orgOf(s)), on = k => rules.partOn(parts, k), begins = p => on('days') ? worksFrom(p) : '';
       const year = now.slice(0, 4), [set, book, boats, days, leave, papers] = await Promise.all([
         rulesOf(orgOf(s)), leaveBook(ids, year), boatsFor(s, boatId),
-        sql`SELECT person_id, day, status, overtime, holiday FROM staff_days WHERE person_id = ANY(${ids}::text[]) AND ((day >= ${from} AND day <= ${to}) OR day = ${now})`,
-        sql`SELECT * FROM staff_leave WHERE person_id = ANY(${ids}::text[]) AND status <> 'refused' AND (status = 'waiting' OR to_day >= ${from < now ? from : now}) ORDER BY from_day`,
-        sql`SELECT id, person_id, type, name, ends, photo IS NOT NULL AS has_photo FROM staff_papers WHERE person_id = ANY(${ids}::text[]) ORDER BY ends`,
+        !on('days') ? [] : sql`SELECT person_id, day, status, overtime, holiday FROM staff_days WHERE person_id = ANY(${ids}::text[]) AND ((day >= ${from} AND day <= ${to}) OR day = ${now})`,
+        !on('leave') ? [] : sql`SELECT * FROM staff_leave WHERE person_id = ANY(${ids}::text[]) AND status <> 'refused' AND (status = 'waiting' OR to_day >= ${from < now ? from : now}) ORDER BY from_day`,
+        !on('papers') ? [] : sql`SELECT id, person_id, type, name, ends, photo IS NOT NULL AS has_photo FROM staff_papers WHERE person_id = ANY(${ids}::text[]) ORDER BY ends`,
       ]);
       const leaves = leave.map(showLeave);
       res.json({
@@ -326,23 +329,23 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
         days: days.map(d => ({ personId: d.person_id, day: d.day, status: d.status, overtime: d.overtime, holiday: d.holiday })),
         people: people.map(p => ({
           id: p.id, name: p.name, mobile: p.mobile, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p),
-          ...(isOwner(s) && { pay: p.pay, allow: p.loginRole === 'manager' ? { ...ALL, board: rules.allowed(p.job, p.allow).board } : rules.allowed(p.job, p.allow) }),
+          ...(isOwner(s) && { pay: on('pay') ? p.pay : undefined, allow: p.loginRole === 'manager' ? { ...ALL, board: rules.allowed(p.job, p.allow).board } : rules.allowed(p.job, p.allow) }),
           // A manager decides only who boards the passengers, which captain starts boarding early and who accepts customers' cargo.
           ...(!isOwner(s) && mayChange(s, boatId, p) && { allow: { board: rules.allowed(p.job, p.allow).board, ...(p.loginRole !== 'manager' && (({ accept, cargo, early }) => ({ accept, cargo, ...(p.job === 'captain' && { early }) }))(rules.allowed(p.job, p.allow))) } }),
-          now: rules.dayStatus(days.find(d => d.person_id === p.id && d.day === now), leaves.filter(l => l.personId === p.id), now, worksFrom(p) ? 'work' : ''), worksFrom: worksFrom(p),
-          leaveLeft: rules.leaveLeft(set, year, book(p.id).days, approved(book(p.id).leave)),
+          now: rules.dayStatus(days.find(d => d.person_id === p.id && d.day === now), leaves.filter(l => l.personId === p.id), now, begins(p) ? 'work' : ''), worksFrom: begins(p),
+          leaveLeft: !on('leave') ? undefined : rules.leaveLeft(set, year, book(p.id).days, approved(book(p.id).leave)),
           papers: papers.filter(x => x.person_id === p.id).map(x => ({ id: x.id, type: x.type, name: x.name, ends: x.ends, hasPhoto: x.has_photo, due: rules.paperDue(x, now) })),
         })),
       });
     }));
 
     // One month of one person: their days, their leave and the trips they are on.
-    async function monthOf(org, me, m){
-      const { from, to } = rules.daysOfMonth(m), sails = me.loginRole !== 'manager' && CREW.includes(me.job);
+    async function monthOf(org, me, m, on){
+      const { from, to } = rules.daysOfMonth(m), sails = on('crew') && on('roster') && me.loginRole !== 'manager' && CREW.includes(me.job);
       if(sails && to >= today()) await fillTrips(org, (await sql`SELECT id FROM boats WHERE organization_id = ${org} AND kind = 'cargo'`).map(b => b.id));
       const [days, leave, trips] = await Promise.all([
-        sql`SELECT day, status, overtime, holiday FROM staff_days WHERE person_id = ${me.id} AND day >= ${from} AND day <= ${to} ORDER BY day`,
-        sql`SELECT * FROM staff_leave WHERE person_id = ${me.id} AND status <> 'refused' AND from_day <= ${to} AND to_day >= ${from} ORDER BY from_day`,
+        !on('days') ? [] : sql`SELECT day, status, overtime, holiday FROM staff_days WHERE person_id = ${me.id} AND day >= ${from} AND day <= ${to} ORDER BY day`,
+        !on('leave') ? [] : sql`SELECT * FROM staff_leave WHERE person_id = ${me.id} AND status <> 'refused' AND from_day <= ${to} AND to_day >= ${from} ORDER BY from_day`,
         sails ? sql`SELECT s.*, b.name AS boat FROM sailings s JOIN boats b ON b.id = s.boat_id WHERE s.organization_id = ${org} AND s.day >= ${from} AND s.day <= ${to} AND s.status <> 'cancelled' ORDER BY s.day, s.leaves` : [],
       ]);
       const aboard = trips.length ? await onTrip(org, trips) : [];
@@ -352,13 +355,14 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       const me = await meOf(req.session, req.boatId), now = today();
       if(!me) return res.json({ ok:true, person: null, today: now });
       const { from } = rules.daysOfMonth(now.slice(0, 7)), to = maldivesDay(Date.parse(now) + 13 * 86400000);
+      const parts = await partsOf(orgOf(req.session)), on = k => rules.partOn(parts, k);
       const year = now.slice(0, 4), [set, book, days, leave] = await Promise.all([
         rulesOf(orgOf(req.session)), leaveBook([me.id], year),
-        sql`SELECT day, status, overtime, holiday FROM staff_days WHERE person_id = ${me.id} AND day >= ${from} AND day <= ${to} ORDER BY day`,
-        sql`SELECT * FROM staff_leave WHERE person_id = ${me.id} ORDER BY from_day DESC LIMIT 20`,
+        !on('days') ? [] : sql`SELECT day, status, overtime, holiday FROM staff_days WHERE person_id = ${me.id} AND day >= ${from} AND day <= ${to} ORDER BY day`,
+        !on('leave') ? [] : sql`SELECT * FROM staff_leave WHERE person_id = ${me.id} ORDER BY from_day DESC LIMIT 20`,
       ]);
-      const org = orgOf(req.session), captainsOff = me.job !== 'captain' ? undefined : await captainsTogether(org) ? [] : (await otherCaptains(org, me.id, now, '9999-12-31', ['approved', 'waiting'])).map(({ from, to }) => ({ from, to }));
-      res.json({ ok:true, captainsOff, month: rules.month(req.query.month) ? await monthOf(org, me, req.query.month) : undefined, today: now, person: { id: me.id, name: me.name, job: me.job, worksFrom: worksFrom(me) }, leaveLeft: rules.leaveLeft(set, year, book(me.id).days, approved(book(me.id).leave)), days, leave: leave.map(showLeave), slips: [] /* a page opened before pay was hidden reads it */ });
+      const org = orgOf(req.session), captainsOff = me.job !== 'captain' || !on('leave') ? undefined : await captainsTogether(org) ? [] : (await otherCaptains(org, me.id, now, '9999-12-31', ['approved', 'waiting'])).map(({ from, to }) => ({ from, to }));
+      res.json({ ok:true, captainsOff, month: rules.month(req.query.month) ? await monthOf(org, me, req.query.month, on) : undefined, today: now, person: { id: me.id, name: me.name, job: me.job, worksFrom: on('days') ? worksFrom(me) : '' }, leaveLeft: !on('leave') ? undefined : rules.leaveLeft(set, year, book(me.id).days, approved(book(me.id).leave)), days, leave: leave.map(showLeave), slips: [] /* a page opened before pay was hidden reads it */ });
     }));
 
     app.post('/api/staff/:boatId/people', requireBoat(...LEADS), answer(async (req, res) => {
@@ -451,11 +455,11 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(to >= now) await fillTrips(orgOf(s), boats.filter(b => b.kind === 'cargo').map(b => b.id));
       const trips = await sql`SELECT * FROM sailings WHERE organization_id = ${orgOf(s)} AND boat_id = ANY(${boats.map(b => b.id)}::text[]) AND day >= ${from} AND day <= ${to} AND status <> 'cancelled' ORDER BY day, leaves`;
       const aboard = trips.length ? await onTrip(orgOf(s), trips) : [];
-      const on = trips.map((t, i) => aboard[i].filter(p => CREW.includes(p.job)).map(p => p.id)), lent = new Set(on.flat());
+      const on = trips.map((t, i) => aboard[i].filter(p => CREW.includes(p.job)).map(p => p.id)), lent = new Set(on.flat()), parts = await partsOf(orgOf(s));
       const people = all.filter(p => sees(s, boatId, p) || lent.has(p.id)), shown = people.map(p => p.id);
       const [days, leave] = await Promise.all([
-        sql`SELECT person_id, day, status, overtime, holiday FROM staff_days WHERE person_id = ANY(${shown}::text[]) AND day >= ${from} AND day <= ${to}`,
-        sql`SELECT person_id, from_day, to_day FROM staff_leave WHERE person_id = ANY(${shown}::text[]) AND status = 'approved' AND to_day >= ${from} AND from_day <= ${to}`,
+        !rules.partOn(parts, 'days') ? [] : sql`SELECT person_id, day, status, overtime, holiday FROM staff_days WHERE person_id = ANY(${shown}::text[]) AND day >= ${from} AND day <= ${to}`,
+        !rules.partOn(parts, 'leave') ? [] : sql`SELECT person_id, from_day, to_day FROM staff_leave WHERE person_id = ANY(${shown}::text[]) AND status = 'approved' AND to_day >= ${from} AND from_day <= ${to}`,
       ]);
       res.json({
         ok:true, today: now, from, boats,
@@ -467,7 +471,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
     // The people of one boat, and who else could be put on it.
     app.get('/api/staff/:boatId/crew', requireBoat(...LEADS), answer(async (req, res) => {
       const { session: s, boatId } = req, now = dateOf(req.query.day) ? req.query.day : today(), people = (await everyone(orgOf(s))).filter(p => p.boatId === boatId ? sees(s, boatId, p) : maySwap(s, p)).sort(byJob);
-      const [away, sea] = await Promise.all([awayOf(people.map(p => p.id), [now]), atSea(orgOf(s))]);
+      const [away, sea] = await Promise.all([awayOf(orgOf(s), people.map(p => p.id), [now]), atSea(orgOf(s))]);
       res.json({
         ok:true, today: now, boats: await sql`SELECT id, name, kind FROM boats WHERE organization_id = ${orgOf(s)} AND (status <> 'suspended' OR id = ${boatId}) ORDER BY created_at`,
         people: people.map(p => ({ id: p.id, name: p.name, job: p.job, boatId: p.boatId, signIn: p.signIn, canEdit: mayChange(s, boatId, p), canMove: p.loginRole !== 'manager', swapOnly: (p.boatId !== boatId && !mayTake(s, p)) || undefined, sea: sea.has(p.id) ? sea.get(p.id).boat_name : undefined, away: away(p.id, [now]) })),
@@ -571,6 +575,14 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       res.json({ ok:true });
     }));
 
+    // The parts of Staff that are on, for the whole company.
+    app.get('/api/staff/:boatId/parts', requireBoat('owner'), answer(async (req, res) => { res.json({ ok:true, parts: await partsOf(orgOf(req.session)) }); }));
+    app.put('/api/staff/:boatId/parts', requireBoat('owner'), answer(async (req, res) => {
+      const { data, error } = rules.cleanParts(req.body);
+      if(error) return no(res, 400, error);
+      const [o] = await sql`UPDATE organizations SET staff_rules = COALESCE(staff_rules, '{}'::jsonb) || jsonb_build_object('parts', COALESCE(staff_rules->'parts', '{}'::jsonb) || ${JSON.stringify(data)}::jsonb) WHERE id = ${orgOf(req.session)} RETURNING staff_rules`;
+      res.json({ ok:true, parts: rules.staffParts(o.staff_rules) });
+    }));
     app.put('/api/staff/:boatId/rules', requireBoat('owner'), answer(async (req, res) => {
       const { data, error } = rules.cleanRules(req.body);
       if(error) return no(res, 400, error);
@@ -593,6 +605,7 @@ module.exports = function createStaff({ sql, elsewhere, auth, logins, encryptFie
       if(b.personId && (s.role === 'staff' || !other)) return no(res, 403, 'You don\u2019t have access to this.');
       const p = other || await meOf(s, boatId);
       if(!p) return no(res, 400, 'Ask the owner to add you to the staff list first.');
+      if(!rules.partOn(await partsOf(orgOf(s)), 'leave')) return no(res, 409, 'Leave is switched off by the boat owner.');
       const over = await noLeave(orgOf(s), p.id, { ...data, id: b.id }, !other) || await captainOff(orgOf(s), p, data, !other);
       if(over) return no(res, 409, over);
       await sql`

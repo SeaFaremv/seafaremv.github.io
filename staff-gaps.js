@@ -34,7 +34,7 @@ function createStaffGaps({ sql, notify, onTrip, clock = Date.now }){
   async function find(){
     const today = dayAt(clock()), out = [], watched = [];
     const rows = await sql`
-      WITH changed AS (SELECT DISTINCT organization_id FROM sailings WHERE status <> 'cancelled' AND day >= ${dayAt(clock() - 31 * 1440 * MINUTE)} AND crew IS NOT NULL AND jsonb_array_length(crew->'add') + jsonb_array_length(crew->'off') > 0)
+      WITH changed AS (SELECT DISTINCT organization_id FROM sailings WHERE organization_id NOT IN (SELECT id FROM organizations WHERE staff_rules->'parts'->>'all' = 'false' OR staff_rules->'parts'->>'crew' = 'false') AND status <> 'cancelled' AND day >= ${dayAt(clock() - 31 * 1440 * MINUTE)} AND crew IS NOT NULL AND jsonb_array_length(crew->'add') + jsonb_array_length(crew->'off') > 0)
       SELECT * FROM sailings WHERE organization_id IN (SELECT organization_id FROM changed) AND status = 'open' AND day >= ${today} ORDER BY day, leaves`;
     for(const org of new Set(rows.map(r => r.organization_id))){
       const trips = rows.filter(r => r.organization_id === org), aboard = await onTrip(org, trips);

@@ -311,6 +311,7 @@ window.addEventListener('hashchange', closeDeck);
 const onDeck = p => ['crew', 'engineer'].includes(p.job);
 // What is missing on a boat or a trip, in words.
 function staffGaps(people){
+  if(!staffOn('crew')) return ''; // trips go without staff in the app
   const captain = people.some(p => p.job === 'captain'), crews = people.filter(onDeck).length;
   if(!captain && !crews) return t('No captain or crew assigned');
   if(!captain) return t(crews === 1 ? 'No captain assigned, only 1 crew assigned' : 'No captain assigned');
@@ -318,7 +319,7 @@ function staffGaps(people){
 }
 const gapLine = people => { const words = staffGaps(people); return words ? `<small class="fl-gap">${esc(words)}</small>` : ''; };
 // "Bakku (C), Salman. No crew assigned"
-const sailsWords = people => [people.filter(p => p.job === 'captain' || onDeck(p)).map(p => p.name + (p.job === 'captain' ? ' (C)' : '')).join(', '), staffGaps(people)].filter(Boolean).join('. ');
+const sailsWords = people => !staffOn('crew') ? '' : [people.filter(p => p.job === 'captain' || onDeck(p)).map(p => p.name + (p.job === 'captain' ? ' (C)' : '')).join(', '), staffGaps(people)].filter(Boolean).join('. ');
 const awayPill = list => list.length ? dayPill(list[0].status) : '';
 // Asks before a change of one trip, and whether the next trip back gets the same
 // change. Answers {}, { back: its id } or null.
@@ -345,7 +346,7 @@ async function tripOnly(change, button){
 }
 // Names one after the other; each opens the popup.
 function crewLines(list, id, left){ // `left`: the boat has gone, so they stay as they are
-  if(!list) return '';
+  if(!list || !staffOn('crew')) return '';
   const name = (words, arg, p) => `<span class="deck-name">${left ? `<b>${esc(words)}</b>` : `<button type="button" aria-haspopup="dialog" ${arDo('crew', `${id}|${arg}`)}>${esc(words)}</button>`}${p ? awayPill(p.away) || (p.standIn ? fleetPill('in_transit', t('This trip only')) : '') : ''}</span>`;
   const row = (label, some, job, empty) => `<div><span class="deck-job">${t(label)}</span><div>${some.map(p => name(p.name, `${job}|${p.id}`, p)).join('')}${left ? some.length ? '' : `<span class="deck-name">${t('Nobody')}</span>` : job === 'crew' || !some.length ? name(t(some.length ? 'Add' : empty), job) : ''}</div></div>`;
   return `<div class="deck">${row('Captain', list.filter(p => p.job === 'captain'), 'captain', 'Choose the captain')}${row('Crew', list.filter(onDeck), 'crew', 'Add crew')}${left ? '' : gapLine(list)}</div>`;
@@ -380,11 +381,11 @@ const tripTime = x => [x.day && dayName(x.day), x.leaves].filter(Boolean).join('
 async function askAgain(x, about, when, people, more){
   if(passed(x)) return 'other';
   const names = people.filter(p => p.job === 'captain' || onDeck(p)).map(p => p.name + (p.job === 'captain' ? ' (C)' : '')).join(', ');
-  return askChoice(t('Reschedule this trip?'), `${about}\n\n${t('Same date and time')}: ${when}\n${t('Same staff')}: ${names || t('nobody assigned')}${more ? `\n\n${more}` : ''}`,
-    [{ label: t('Yes, same date, time and staff'), value: 'same', main: true }, { label: t('Another date or time'), value: 'other' }], '', t('No, keep it cancelled'));
+  return askChoice(t('Reschedule this trip?'), `${about}\n\n${t('Same date and time')}: ${when}${staffOn('crew') ? `\n${t('Same staff')}: ${names || t('nobody assigned')}` : ''}${more ? `\n\n${more}` : ''}`,
+    [{ label: t(staffOn('crew') ? 'Yes, same date, time and staff' : 'Yes, same date and time'), value: 'same', main: true }, { label: t('Another date or time'), value: 'other' }], '', t('No, keep it cancelled'));
 }
 const againForm = (x, late, more) => ({
-  title: 'Reschedule the trip', sub: `${sfWay(x.stops)}. ${t(late ? 'Its time has passed, so choose a new one. The staff stay the same.' : 'The staff stay the same.')}`, save: 'Reschedule',
+  title: 'Reschedule the trip', sub: `${sfWay(x.stops)}. ${[late ? t('Its time has passed, so choose a new one.') : '', staffOn('crew') ? t('The staff stay the same.') : ''].filter(Boolean).join(' ')}`.trim(), save: 'Reschedule',
   fields: [{ id: 'day', label: 'Day', type: 'date', value: late ? todayHere() : x.day }, ...(more || []), { id: 'leaves', label: 'Leaves at', type: 'time', value: x.leaves }],
   check: v => !v.day ? 'Choose the day.' : !v.leaves ? 'Enter the time it leaves.' : v.loading && v.loading > v.leaves ? 'Departure time cannot be before loading time.' : passed(v) ? 'This time has passed. Choose another day or time.' : '',
 });
@@ -392,7 +393,7 @@ function manageTrip(data, id){
   const x = data.trip, open = ['open', 'sea'].includes(x.status), waits = x.status === 'open';
   return `${sfBack(arDo('tofleet'), t(booking.fromList ? 'Fleet' : 'Back'))}
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(sfWay(x.stops))}</h2><small>${esc(`${dayName(x.day)}, ${x.boatName}`)}</small></div>${tripPill(x)}</div>
-    ${overHint(x, true)}${sfGroup(t('Who sails'))}${crewLines(data.people, id, x.status === 'sea' || x.late) || sfEmpty(t(open ? 'Not entered' : x.status === 'cancelled' ? 'This trip was cancelled.' : 'This trip has ended.'))}
+    ${overHint(x, true)}${staffOn('crew') ? sfGroup(t('Who sails')) + (crewLines(data.people, id, x.status === 'sea' || x.late) || sfEmpty(t(open ? 'Not entered' : x.status === 'cancelled' ? 'This trip was cancelled.' : 'This trip has ended.'))) : ''}
     ${sfGroup(t('Times'))}${sfList([
       sfLine(t('Departure'), waits ? t('Day and time it leaves') : '', `<b>${esc(`${dayName(x.day)}, ${x.leaves}`)}</b>`, waits ? arDo('time', id) : ''),
       waits && x.boards ? sfLine(t('Boarding starts'), '', `<b>${esc(boardingWord(x))}</b>`) : '',
@@ -660,12 +661,12 @@ booking.wire = root => {
 const listPeople = data => data.bookings.filter(b => b.status !== 'cancelled').flatMap(b => b.people.map(p => ({ ...p, from: b.from, to: b.to }))).sort((a, b) => a.seat - b.seat);
 function listText(data){
   const x = data.trip;
-  return [`${x.boatName}${x.registration ? ` (${x.registration})` : ''}`, tripTitle(x), data.crew.length ? `${t('Crew')}: ${data.crew.map(c => c.name).join(', ')}` : '', ...listPeople(data).map((p, i) => `${i + 1}. ${p.name}${p.idNo ? `, ${p.idNo}` : ''}, ${tf('Seat {n}', { n: p.seat })}${x.stops.length > 2 ? `, ${sfWay([x.stops[p.from], x.stops[p.to]])}` : ''}`)].filter(Boolean).join('\n');
+  return [`${x.boatName}${x.registration ? ` (${x.registration})` : ''}`, tripTitle(x), data.crew.length && staffOn('crew') ? `${t('Crew')}: ${data.crew.map(c => c.name).join(', ')}` : '', ...listPeople(data).map((p, i) => `${i + 1}. ${p.name}${p.idNo ? `, ${p.idNo}` : ''}, ${tf('Seat {n}', { n: p.seat })}${x.stops.length > 2 ? `, ${sfWay([x.stops[p.from], x.stops[p.to]])}` : ''}`)].filter(Boolean).join('\n');
 }
 function passengerList(data, id){
   const x = data.trip, people = listPeople(data), via = x.stops.length > 2;
   return `<div class="no-print">${sfBack(arGo('trip', id), t('Trip'))}</div><h2>${t('Passenger list')}</h2><p class="sub">${esc(`${x.boatName}${x.registration ? `, ${x.registration}` : ''}`)}<br>${esc(tripTitle(x))}</p>
-    ${data.crew.length ? `<p class="sub">${esc(`${t('Crew')}: ${data.crew.map(c => `${c.name} (${t(JOB_NAMES[c.job])})`).join(', ')}`)}</p>` : ''}
+    ${data.crew.length && staffOn('crew') ? `<p class="sub">${esc(`${t('Crew')}: ${data.crew.map(c => `${c.name} (${t(JOB_NAMES[c.job])})`).join(', ')}`)}</p>` : ''}
     <div class="fl-card list-table"><table><thead><tr><th>${t('Seat')}</th><th>${t('Name')}</th><th>${t('ID number')}</th>${via ? `<th>${t('To')}</th>` : ''}</tr></thead><tbody>${people.map(p => `<tr><td>${p.seat}</td><td>${esc(p.name)}${p.infant ? ` (${t('infant')})` : p.child ? ` (${t('child')})` : ''}</td><td>${esc(p.idNo)}</td>${via ? `<td>${esc(x.stops[p.to])}</td>` : ''}</tr>`).join('')}</tbody></table>${people.length ? '' : sfEmpty(t('Nobody has booked yet.'))}</div>
     <div class="fl-pair no-print">${sfBtn(t('Print'), arDo('print'))}${sfBtn(t('Send'), arDo('sharelist', id), 'btn-primary')}</div>`;
 }

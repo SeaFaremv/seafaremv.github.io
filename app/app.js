@@ -1423,12 +1423,12 @@ function getRoleTabs(){
   const speed = window.isSpeedboat?.(), both = window.ownsBoth?.();
   const fleetTab = first => tab('fleet', first, speed ? 'speed' : 'fleet'), more = tab('settings', 'More', 'more'), book = tab('booking', 'Speedboat booking', 'seat'), cargo = [tab('dashboard', 'Trip', 'trip'), tab('shipments', 'Cargo', 'cargo')];
   const lead = first => both ? [fleetTab(first), book, { ...cargo[0], label: t('Supply boat'), icon: 'cargo' }, more, ...hide('shipments', 'people', 'work', 'money', 'agents', 'invoices', 'track')]
-    : speed ? [fleetTab(first), book, tab('people', 'Staff', 'people'), more, ...hide('work', 'money', 'agents')]
+    : speed ? [fleetTab(first), book, ...(staffOn() ? [tab('people', 'Staff', 'people')] : hide('people')), more, ...hide('work', 'money', 'agents')]
     : [fleetTab(first), ...cargo, more, ...hide('people', 'work', 'money', 'invoices', 'track')];
   const customer = [{id:'start',hidden:true},{id:'checkin',label:t('Send cargo'),icon:'cargo'},{id:'track',label:t('Find my cargo'),icon:'search'}];
   return {
     owner: lead('Fleet'), manager: lead('Boat'),
-    staff: window.visiting?.() ? [...(mayDo('cargo') ? cargo : [cargo[0]]), ...hide('fleet', 'work')] : [...(speed ? [book] : mayDo('cargo') ? cargo : [cargo[0]]), fleetTab('Boat'), tab('work', 'My work', 'staff')],
+    staff: window.visiting?.() ? [...(mayDo('cargo') ? cargo : [cargo[0]]), ...hide('fleet', 'work')] : [...(speed ? [book] : mayDo('cargo') ? cargo : [cargo[0]]), fleetTab('Boat'), ...(workOn() ? [tab('work', 'My work', 'staff')] : hide('work'))],
     sender: customer, receiver: customer,
   };
 }
@@ -5267,11 +5267,12 @@ function renderStaffManagement(){
     </div>
     <div class="sf-list" style="margin-bottom:14px;">
       ${part('allow', 'Permissions', isManager ? 'Who can board passengers and accept cargo' : 'What each person can use')}
-      ${isManager ? '' : part('salary', 'Salaries', 'What each person is paid')}
+      ${isManager || !staffOn('pay') ? '' : part('salary', 'Salaries', 'What each person is paid')}
       ${part('sign', 'Sign-in', 'Links and PINs')}
-      ${isManager ? '' : `<button type="button" class="sf-row staff-part" id="all-staff-btn">${uiIcon('gear')}<span class="grow">${t('Leave and extra hours')}<small>${t('The same for all staff')}</small></span>${uiIcon('chev', 'chev')}</button>`}
-      ${part('captains', 'Captains\u2019 annual leave', 'Two captains off on the same dates')}
-      ${part('papers', 'Papers', 'ID cards, licences, medical checks')}
+      ${isManager || !staffRulesName() ? '' : `<button type="button" class="sf-row staff-part" id="all-staff-btn">${uiIcon('gear')}<span class="grow">${t(staffRulesName())}<small>${t('The same for all staff')}</small></span>${uiIcon('chev', 'chev')}</button>`}
+      ${!staffOn('leave') ? '' : part('captains', 'Captains\u2019 annual leave', 'Two captains off on the same dates')}
+      ${!staffOn('papers') ? '' : part('papers', 'Papers', 'ID cards, licences, medical checks')}
+      ${isManager ? '' : `<button type="button" class="sf-row staff-part" id="staff-parts-btn">${uiIcon('check')}<span class="grow">${t('Switch parts on or off')}<small>${t('Salaries, leave, papers and more, or Staff as a whole')}</small></span>${uiIcon('chev', 'chev')}</button>`}
     </div>
     <div class="sf-group">${t('People')}</div>
     <p class="sub" style="margin-bottom:12px;">${t("Tap a person to open all their settings.")}</p>
@@ -5359,6 +5360,7 @@ function renderStaffManagement(){
   renderStaffList();
   body.querySelectorAll('[data-staff-part]').forEach(b => b.addEventListener('click', () => openStaffPart(b.dataset.staffPart)));
   document.getElementById('all-staff-btn')?.addEventListener('click', openAllStaff);
+  document.getElementById('staff-parts-btn')?.addEventListener('click', () => { document.getElementById('panel').scrollTop = 0; navigateToSettingsSubtab('staffparts'); });
   document.getElementById('staff-add-btn').addEventListener('click', () => openStaffPerson(''));
 
   document.getElementById('staff-section-upgrade-btn')?.addEventListener('click', () => openProFeatureRequiredPopup(t('Adding more than 2 staff is a Pro feature. Upgrade to Pro to add up to 10 staff per boat.')));
@@ -6895,8 +6897,8 @@ function moreGroups(all){
       moreRow('tool','Faults and repairs','data-record="faults"'),
     ]],
     ['Staff', [
-      (!speed || both) && moreRow('people','Staff','data-go="people"'),
-      moreRow('route','Duty roster','data-act="roster"'),
+      (!speed || both) && staffOn() && moreRow('people','Staff','data-go="people"'),
+      staffOn('roster') && moreRow('route','Duty roster','data-act="roster"'),
     ]],
     ['Money and customers', [
       owner && moreRow('report','Money in and out','data-go="money"'),
@@ -6906,7 +6908,7 @@ function moreGroups(all){
       trips && moreRow('staff','Agents','data-go="agents"'),
       moreRow('seat','Buy a speedboat ticket','data-act="tickets"'),
     ]],
-  ].map(([title, rows]) => [title, rows.filter(Boolean)]);
+  ].map(([title, rows]) => [title, rows.filter(Boolean)]).filter(([, rows]) => rows.length);
 }
 const MADE_BY = '<p class="made-by">seePlan<br>by <a href="https://viyafaari.app" target="_blank" rel="noopener">viyafaari.app</a></p>';
 function setupRow(){ return state.role === 'owner' ? moreRow('check','Setup','data-sub="setup" hidden','<span class="setup-left"></span>') : ''; }
@@ -6930,7 +6932,7 @@ function wireMorePages(root){
   const left = root.querySelector('.setup-left');
   if(left) setupBadge(left);
 }
-function waitingBadge(){ const n = (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
+function waitingBadge(){ const n = !staffOn() ? 0 : (state.settings.pendingStaff || []).length; return n ? `<span class="badge" style="padding:3px 9px;">${n}</span>` : ''; }
 function wireMoreRows(root, before){
   const wire = (key, go) => root.querySelectorAll(`[data-${key}]`).forEach(b => b.addEventListener('click', () => { if(before) before(b); go(b.dataset[key]); }));
   const acts = { notices:openNoticeSettings, tickets:openTicketShop, prefs:openPreferencesPopup, authenticator:() => openAuthenticator(), roster:() => openRoster('more'), weeks:() => { openPlan('weeks', undefined, false, true); }, pro:openUpgradeToProPopup, logout:logoutInternal };
@@ -6964,7 +6966,7 @@ function settingsParts(){
       !both && moreRow('route','Weekly trips','data-act="weeks"'),
       owner && moreRow('tag','Item prices','data-sub="rates"'),
     ]],
-    ['staff', 'Staff', 'people', [moreRow('staff','Staff settings','data-sub="staff"', waitingBadge())]],
+    ['staff', 'Staff', 'people', [staffOn() ? moreRow('staff','Staff settings','data-sub="staff"', waitingBadge()) : owner && moreRow('staff','Staff','data-sub="staffparts"')]],
     ['payment', 'Payment', 'card', [owner && moreRow('money','Payment Details','data-sub="owner"')]],
     ['app', 'App', 'phone', [
       moreRow('bell','Notification settings','data-act="notices"'),
@@ -7010,18 +7012,19 @@ function backToSettings(){
 function renderSettings(){
   const panel = document.getElementById('panel');
   const isManager = state.role === 'manager';
-  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['all','owner','account','staff','trip','rates','customers','reports','me','boarding','ticketrules','boats','boat','number','setup'];
+  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['all','owner','account','staff','trip','rates','customers','reports','me','boarding','ticketrules','staffparts','boats','boat','number','setup'];
+  if(state.settingsTab === 'staff' && !staffOn()) state.settingsTab = isManager ? 'menu' : 'staffparts';
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
   if(state.settingsTab === 'all'){ renderSettingsList(panel); return; }
   if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
-  const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding', ticketrules:'Ticket rules', number:'Mobile number' };
+  const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding', ticketrules:'Ticket rules', staffparts: staffOn() ? 'Switch parts on or off' : 'Staff', number:'Mobile number' };
   const page = ['reports', 'customers', 'setup'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
-    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : window.inBoatSettings?.() ? window.settingsBoatName() : page ? t('More') : settingsName())}</button>
+    <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : state.settingsTab === 'staffparts' && staffOn() ? t('Staff settings') : window.inBoatSettings?.() ? window.settingsBoatName() : page ? t('More') : settingsName())}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>${window.whichBoat?.(state.settingsTab) || ''}
     <div id="settings-body"></div>`;
-  document.getElementById('settings-back-btn').addEventListener('click', () => { if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
-  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, setup:drawSetup, boarding:() => boardingTime.draw(), ticketrules:() => ruleSettings.draw(), number:() => renderBoatNumber() })[state.settingsTab]();
+  document.getElementById('settings-back-btn').addEventListener('click', () => { if(state.settingsTab === 'staffparts' && staffOn()){ panel.scrollTop = 0; navigateToSettingsSubtab('staff'); return; } if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
+  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, setup:drawSetup, boarding:() => boardingTime.draw(), ticketrules:() => ruleSettings.draw(), staffparts:() => staffSwitches.draw(), number:() => renderBoatNumber() })[state.settingsTab]();
 }
 /* ---------------- Customers: start, send, find ---------------- */
 function customerHash(tab){ return `c/${CURRENT_BOAT_ID}/${tab}`; }

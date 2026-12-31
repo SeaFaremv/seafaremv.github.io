@@ -69,13 +69,15 @@ function setupLines(d){
     add('trip', 'Tracking link', b.tracking, 'Customers see where the boat is', 'Fleet, Boats', free);
   }
   const names = (...jobs) => d.people.filter(p => jobs.includes(p.job)).map(p => p.name).join(', ');
+  if(staffOn()){
   put('staff', null, 'manager', 'Managers', names('manager'), 'They run a boat for you', 'Staff', free);
-  put('staff', null, 'captains', 'Captains', names('captain'), 'One for each boat', 'Staff');
+  put('staff', null, 'captains', 'Captains', names('captain'), 'One for each boat', 'Staff', staffOn('crew') ? undefined : free);
   put('staff', null, 'crew', 'Crew and engineers', names('crew', 'engineer'), 'Who else works on the boats', 'Staff', free);
   put('staff', null, 'office', 'Ticket office and others', names('office', 'other'), 'Who sells tickets or helps on land', 'Staff', free);
   // Everybody's boat is their default job: they sail all of its trips.
-  for(const b of d.boats) put('assign', b, 'captain', 'Captain', d.people.some(p => p.boatId === b.id && p.job === 'captain'), 'Who sails this boat', 'Staff');
-  if(d.people.some(onDeck)) put('assign', null, 'boats', 'A boat for all crew', !d.people.some(p => onDeck(p) && !p.boatId), 'They sail all trips of that boat', 'Staff');
+  for(const b of d.boats) put('assign', b, 'captain', 'Captain', d.people.some(p => p.boatId === b.id && p.job === 'captain'), 'Who sails this boat', 'Staff', staffOn('crew') ? undefined : free);
+  if(d.people.some(onDeck)) put('assign', null, 'boats', 'A boat for all crew', !d.people.some(p => onDeck(p) && !p.boatId), 'They sail all trips of that boat', 'Staff', staffOn('crew') ? undefined : free);
+  }
   if(speedboats.length) for(const [id, type, title, why] of [['guesthouses', 'guesthouse', 'Guesthouses', 'They book seats for their guests'], ['agencies', 'agency', 'Agents and ticket offices', 'They sell your tickets']]){
     const names = (d.agents || []).filter(a => a.type === type).map(a => a.name).join(', ');
     put('agents', null, id, title, names, names ? '' : why, '', { optional: true, ...(names && { set: true, why: names }) });
@@ -83,7 +85,7 @@ function setupLines(d){
   put('company', null, 'company', 'Company name', d.company.named, 'All your boats are under it', 'Company');
   put('company', null, 'contact', 'Company number', d.company.number, 'Customers call this number', 'Company');
   put('company', null, 'bank', 'Bank account', d.company.bank, 'Customers pay into it', 'Company');
-  put('rules', null, 'leave', 'Leave days and extra hours', true, 'The same for all your staff', 'Staff', { set: true });
+  if(staffRulesName()) put('rules', null, 'leave', staffRulesName(), true, 'The same for all your staff', 'Staff', { set: true });
   if(speedboats.length){
     put('rules', null, 'boarding', 'Boarding', true, '', 'Fleet', { set: true, why: tf('{n} minutes before a speedboat leaves', { n: d.boardMins }) });
     put('rules', null, 'sales', 'Booking by passengers', true, 'Send your booking link, and how long unpaid seats are kept', 'Speedboat booking', { set: true });
@@ -114,7 +116,7 @@ function setupList(d){
   const person = p => sfLine(p.name, t({ manager: 'Manager', ...JOB_NAMES }[p.job]), p.boatId ? '' : onDeck(p) || p.job === 'captain' ? fleetPill('pending', t('Choose a boat')) : '', p.job === 'manager' ? '' : arDo('assign', p.id));
   const onBoat = b => { const mine = d.people.filter(p => p.boatId === b.id), captains = mine.some(p => p.job === 'captain'); return `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon(b.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${esc(b.name)}</b><small>${mine.length ? countOf(mine.length, '1 person', '{n} people') : t('Nobody is on this boat yet.')}</small></div>${captains ? '' : fleetPill('pending', t('No captain'))}</div>${sfList(mine.map(person))}</div>`; };
   const ashore = d.people.filter(p => !d.boats.some(b => b.id === p.boatId));
-  const hasCaptain = b => d.people.some(p => p.boatId === b.id && p.job === 'captain'), lost = ashore.filter(p => onDeck(p) || p.job === 'captain');
+  const hasCaptain = b => d.people.some(p => p.boatId === b.id && p.job === 'captain'), lost = staffOn() ? ashore.filter(p => onDeck(p) || p.job === 'captain') : [];
   const steps = Object.keys(SETUP_STEPS).filter(s => left(s).length || (s === 'assign' && lost.length));
   const addBoat = sfBtn(t('Add a boat'), `${arDo('boat')} style="width:100%;"`), addPerson = sfBtn(t('Add a person'), `${arDo('open', 'person|')} style="width:100%;"`), scanAgent = sfBtn(t('Scan their QR code'), `${arDo('open', 'agentscan|')} style="width:100%;"`);
   const ashoreCard = list => list.length ? `<div class="fl-card setup-boat"><div class="fl-top"><span class="ic">${uiIcon('people')}</span><div><b>${t('On no boat')}</b><small>${countOf(list.length, '1 person', '{n} people')}</small></div></div>${sfList(list.map(person))}</div>` : '';
@@ -130,8 +132,8 @@ function setupList(d){
   // Under Filled in: the same steps, with what is there already.
   const there = Object.keys(SETUP_STEPS).map(s => {
     const list = filled.filter(l => l.step === s);
-    const more = s === 'assign' ? `${d.boats.filter(hasCaptain).map(onBoat).join('')}${ashoreCard(ashore.filter(p => !lost.includes(p)))}`
-      : sfList(list.map(l => row(l, l.boat ? `${l.title}, ${l.boat}` : l.title, l.set ? l.why : tf('Now in Settings, {part}', { part: l.where })))) + (steps.includes(s) ? '' : { fleet: addBoat, staff: addPerson }[s] || '');
+    const more = s === 'assign' ? !staffOn() ? '' : `${d.boats.filter(hasCaptain).map(onBoat).join('')}${ashoreCard(ashore.filter(p => !lost.includes(p)))}`
+      : sfList(list.map(l => row(l, l.boat ? `${l.title}, ${l.boat}` : l.title, l.set ? l.why : tf('Now in Settings, {part}', { part: l.where })))) + (steps.includes(s) ? '' : { fleet: addBoat, staff: staffOn() && addPerson }[s] || '');
     return more ? `<h3>${t(SETUP_STEPS[s])}</h3>${more}` : '';
   }).join('');
   return `<p class="sub">${t('Fill in what is missing. What you fill in moves down to Filled in. You can change it there or in Settings.')}</p>

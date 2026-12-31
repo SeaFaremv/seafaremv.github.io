@@ -49,7 +49,7 @@ function boardingTimeScreen(data){
     <p class="fl-hint" style="margin:6px 0 14px;">${t('Counted from the time each speedboat trip leaves. Nobody can be put on board before that.')}</p>
     ${unpaid === undefined ? '' : `${sfList([`<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${unpaid}" ${arDo('boardunpaid', unpaid ? 'off' : 'on')}><div><b>${t('Board before paying')}</b><small>${t(unpaid ? 'Bookings made by you or your staff can board and pay later.' : 'Off: every booking must be paid before boarding.')}</small></div><i></i></button>`])}
     <p class="fl-hint" style="margin:0 0 14px;">${t('Customers who book by themselves in the app, and agents, always pay before boarding.')}</p>`}
-    ${sfList([sfLine(t('Who can board the passengers'), t('Captains. Turn on others in the staff settings.'), '', arDo('staffsettings'))])}`;
+    ${!staffOn() ? '' : sfList([sfLine(t('Who can board the passengers'), t('Captains. Turn on others in the staff settings.'), '', arDo('staffsettings'))])}`;
 }
 const signInAgain = people => people.some(p => p.signIn) ? `\n${t('They sign in again, and then see the new boat.')}` : '';
 // `q` takes the place of `p`, who is on this boat. True when it is done.

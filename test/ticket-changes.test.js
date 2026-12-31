@@ -263,5 +263,30 @@ test('changing plans', { skip: !local && 'set TEST_DATABASE_URL to a local datab
     assert.deepEqual([b.status, Number(b.refund_usd), b.refund_to], ['cancelled', 18, null]);
     assert.deepEqual([Number((await ok('GET', `/api/agents/${O.boatId}/${A}`, O.token)).sums.owedUsd), (await ok('GET', s, O.token)).refunds.some(r => r.id === x.id)], [0, false]);
   });
+  await t.test('the owner switches off parts of Staff', async () => {
+    const st = `/api/staff/${O.boatId}`, all = { all: true, crew: true, roster: true, days: true, leave: true, pay: true, papers: true };
+    const parts = async token => (await ok('GET', `/api/data/${O.boatId}/settings`, token)).value.staffParts;
+    assert.deepEqual([await parts(O.token), await parts(staff), (await ok('GET', st + '/parts', O.token)).parts], [all, all, all]);
+    assert.deepEqual([(await call('PUT', st + '/parts', manager, { pay: false })).status, (await call('PUT', st + '/parts', O.token, {})).status, (await call('PUT', st + '/parts', O.token, { pay: 'no' })).status, (await call('PUT', st + '/parts', O.token, { other: false })).status], [403, 400, 400, 400]);
+    const person = (await ok('GET', st, O.token)).people.find(p => p.name === 'Bee'), day = at(48).day;
+    await ok('PUT', `${st}/people/${person.id}/days/${at(0).day}`, O.token, { status: 'sick', overtime: 0, holiday: 0 });
+    await ok('POST', `${st}/leave`, O.token, { id: 'leave-number-1', personId: person.id, kind: 'annual', from: day, to: day });
+    await ok('POST', `${st}/people/${person.id}/papers`, O.token, { id: 'paper-number-1', type: 'id', ends: at(9000).day });
+    const see2 = async () => { const d = await ok('GET', st, O.token), p = d.people.find(x => x.id === person.id); return [p.now, d.leave.length, p.papers.length, !!p.leaveLeft]; };
+    assert.deepEqual(await see2(), ['sick', 1, 1, true]);
+    assert.deepEqual((await ok('PUT', st + '/parts', O.token, { days: false, leave: false })).parts, { ...all, days: false, leave: false });
+    assert.deepEqual(await see2(), ['', 0, 1, false]);
+    assert.equal((await call('POST', `${st}/leave`, staff, { id: 'leave-number-2', kind: 'annual', from: day, to: day })).status, 409);
+    const me = await ok('GET', `${st}/me?month=${at(0).day.slice(0, 7)}`, staff);
+    assert.deepEqual([me.leave, me.days, me.leaveLeft, me.person.worksFrom], [[], [], undefined, '']);
+    // The leave days of the company are kept beside it, and the other way round.
+    await ok('PUT', st + '/parts', O.token, { days: true, leave: true, all: false });
+    assert.deepEqual([await see2(), await parts(staff)], [['', 0, 0, false], { ...all, all: false }]);
+    // Trips go on without staff, and those who sign in still can.
+    const id = await trip(20), x = await sell(id, '7711111');
+    assert.deepEqual([(await see(x, Sana)).ticket.paid, (await call('GET', s, staff)).status], [true, 200]);
+    await ok('PUT', st + '/parts', O.token, { all: true });
+    assert.deepEqual(await see2(), ['sick', 1, 1, true]);
+  });
   await t.test('nothing went wrong on the server', () => assert.equal(err, ''));
 });

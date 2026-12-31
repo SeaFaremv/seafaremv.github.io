@@ -25,6 +25,7 @@ const google = { ...require('@googleapis/sheets'), ...require('@googleapis/drive
 const { neon } = require('@neondatabase/serverless');
 
 const access = require('./access');
+const { staffParts } = require('./staff-rules');
 const security = require('./security');
 
 const sql = neon(process.env.DATABASE_URL);
@@ -141,7 +142,7 @@ app.get('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
     let value = rows.length ? onlyTheirs(key, rows[0].value, sees) : null;
     if (key === 'settings') {
       const orgRows = await sql`
-        SELECT o.is_pro, o.pro_started_at, o.pro_expires_at, o.plan_limits_enabled, b.created_at AS boat_created_at FROM boats b
+        SELECT o.is_pro, o.pro_started_at, o.pro_expires_at, o.plan_limits_enabled, o.staff_rules, b.created_at AS boat_created_at FROM boats b
         JOIN organizations o ON o.id = b.organization_id
         WHERE b.id = ${boatId}
       `;
@@ -151,6 +152,7 @@ app.get('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
         value.proStartedAt = orgRows[0].pro_started_at;
         value.proExpiresAt = orgRows[0].pro_expires_at;
         value.planLimitsEnabled = orgRows[0].plan_limits_enabled;
+        value.staffParts = staffParts(orgRows[0].staff_rules); // what the owner has left on
         // When this boat was created -- lets the client show its
         // first-day-only onboarding copy (see renderStaffManagement in
         // index.html) exactly once, on the actual calendar day the boat

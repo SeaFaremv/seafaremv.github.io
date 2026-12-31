@@ -17,7 +17,7 @@ const signed = n => n ? `\u2212${fmtMoney(n)}` : fmtMoney(0);
 function moneyRows(x, kinds){
   return [
     x.cargo || kinds.includes('cargo') ? [t('Cargo'), fmtMoney(x.cargo)] : null, x.tickets || kinds.includes('speedboat') ? [t('Tickets'), fmtMoney(x.tickets)] : null, x.agents ? [t('From agents'), fmtMoney(x.agents)] : null, x.parcels ? [t('Parcels'), fmtMoney(x.parcels)] : null, [t('Came in'), fmtMoney(x.income), 'sum'],
-    [t('Fuel'), signed(x.fuel)], [t('Repairs'), signed(x.repairs)], [t('Salaries'), signed(x.pay)], [t('Other costs'), signed(x.other)], [t('Went out'), signed(x.costs), 'sum'],
+    [t('Fuel'), signed(x.fuel)], [t('Repairs'), signed(x.repairs)], ...(staffOn('pay') || x.pay ? [[t('Salaries'), signed(x.pay)]] : []), [t('Other costs'), signed(x.other)], [t('Went out'), signed(x.costs), 'sum'],
     [t(x.profit < 0 ? 'Loss' : 'Profit'), `${x.profit < 0 ? '\u2212' : ''}${fmtMoney(Math.abs(x.profit))}`, 'sum big'],
     x.usd ? [t('Tourist tickets, in USD'), usdWord(x.usd), 'sum big'] : null,
   ];
