@@ -561,7 +561,7 @@ function ticketScreen(data, arg){
     <div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(b.name)}</h2><small>${telLink(b.mobile)}</small><small>${esc(`${sfWay([x.stops[b.from], x.stops[b.to]])}, ${dayName(x.day)}, ${x.leaves}`)}</small></div>${ticketPill(b)}</div>
     ${b.status === 'held' ? `<p class="fl-hint" style="margin:0 0 10px;">${esc(tf('Kept until {time}, then the seats go back on sale.', { time: fleetWhen(b.keepUntil) }))}</p>` : ''}
     ${!live ? `<p class="fl-hint" style="margin:0 0 10px;">${t(ENDED[b.ended] || '')}</p>` : ''}
-    ${sells ? changeCard(b) : ''}${b.movedFrom && live ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('You changed the time of this trip. Before: {n}.', { n: `${dayName(b.movedFrom.slice(0, 10))}, ${b.movedFrom.slice(11)}` }))}</p>` : ''}${sells ? refundCard(b) : ''}
+    ${sells ? changeCard(b) : ''}${b.movedFrom && live ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf('You changed the time of this trip. Before: {n}.', { n: `${dayName(b.movedFrom.slice(0, 10))}, ${b.movedFrom.slice(11)}` }))}</p>` : ''}${sells ? refundCard(b, data) : ''}
     ${live && !b.paidAt && sells ? b.hasSlip ? `${slip}<div class="fl-stack" style="margin-bottom:14px;">${sfBtn(t('Approve the payment'), arDo('pay', `${id}|transfer`), 'btn-primary btn-lg')}${sfBtn(t('The slip is not right'), arDo('refuse', id))}</div>`
       : `${b.agent ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(tf(b.guestPaid ? 'The guest has paid {name}. Now {name} pays you and sends the slip.' : b.collect ? 'The guest pays {name}, then {name} pays you.' : '{name} pays for this booking and sends the slip.', { name: b.agentName }))}</p>` : sendCard(b, data)}${sfGroup(t('Paid to you already?'))}<div class="fl-pair" style="margin-bottom:14px;">${sfBtn(t('Paid in cash'), arDo('pay', `${id}|cash`))}${sfBtn(t('Money is in the bank'), arDo('pay', `${id}|transfer`))}</div>` : ''}
     ${sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), t(p.visitor ? 'Tourist' : 'Local') + (p.infant ? `, ${t('infant')}` : p.child ? `, ${t('child')}` : ''), p.idNo, p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(' \u00b7 '), p.boardedAt ? fleetPill('in_transit', t('On board')) : board && waiting.length > 1 ? fleetPill('delivered', t('Board')) : '', !p.boardedAt && board && waiting.length > 1 ? arDo('board', `${id}|${p.id}`) : '')))}
@@ -576,21 +576,22 @@ function ticketScreen(data, arg){
       ${!boarded && (b.paidAt ? lead : sells) ? sfBtn(t('Cancel the booking'), arDo('cancel', id), 'btn-danger') : ''}</div>` : ''}`;
 }
 // The same as a picture: what to pay and where, with the link as a QR code; or,
-// once paid, the ticket with the code for boarding.
+// once paid, the ticket with the code for boarding. For a cancelled one it is
+// the link to choose what happens with the money, and never a boarding code.
 const ticketPicture = { name: '', html: '', qr: '', file: null, making: null };
 function drawTicketPicture(b, data){
-  const x = data.trip, bank = data.bank || {}, paid = !!b.paidAt, link = pageLink('t/' + b.code), both = b.total && b.totalUsd;
-  const accounts = paid ? [] : [[b.total, bank.number, 'Account number', fmtMoney(b.total)], [b.totalUsd, bank.usd, 'USD account number', usdWord(b.totalUsd)]].filter(([n, account]) => n && account);
+  const x = data.trip, bank = data.bank || {}, off = b.status === 'cancelled', paid = !!b.paidAt && !off, link = pageLink('t/' + b.code), both = b.total && b.totalUsd;
+  const accounts = paid || off ? [] : [[b.total, bank.number, 'Account number', fmtMoney(b.total)], [b.totalUsd, bank.usd, 'USD account number', usdWord(b.totalUsd)]].filter(([n, account]) => n && account);
   const html = ticketCard({
-    way: sfWay([x.stops[b.from], x.stops[b.to]]), when: `${dayName(x.day)}, ${x.leaves}`, side: `<i>${t(paid ? 'Paid' : 'Not paid')}</i>`, // an agent's guest is not told the price
+    way: sfWay([x.stops[b.from], x.stops[b.to]]), when: `${dayName(x.day)}, ${x.leaves}`, side: `<i>${t(off ? 'Cancelled' : paid ? 'Paid' : 'Not paid')}</i>`, // an agent's guest is not told the price
     rows: [[t('Name'), b.name], [t('Boat'), x.boatName], [t('Leaves from'), leavesFrom(x.stops[b.from], (data.places || [])[b.from])], [t('Seats'), seatsWord(b.people)],
-      ...(paid ? [b.agent ? [t('Booked by'), b.agentName, 1] : [t('Paid'), bothWord(b.total, b.totalUsd), 1]] : [[t('To pay'), bothWord(b.total, b.totalUsd), !accounts.length || !bank.name], accounts.length && bank.name ? [t('Account name'), bank.name] : null]),
+      ...(off ? [[t('Money back'), bothWord(b.refund, b.refundUsd), 1]] : paid ? [b.agent ? [t('Booked by'), b.agentName, 1] : [t('Paid'), bothWord(b.total, b.totalUsd), 1]] : [[t('To pay'), bothWord(b.total, b.totalUsd), !accounts.length || !bank.name], accounts.length && bank.name ? [t('Account name'), bank.name] : null]),
       ...accounts.map(([, account, label, amount]) => [t(label), both ? `${account} (${amount})` : account, 1])],
-    qr: '<img data-qr alt="">', code: paid ? spaced(b.code) : t('Scan this to pay and send the slip'),
-    under: [paid ? t('Show this when you board.') : link, !paid && b.status === 'held' && b.keepUntil ? tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }) : '', data.tracking ? `${t('Track the boat:')} ${data.tracking}` : '', data.contact ? `${t('Questions? Call the boat:')} ${data.contact}` : ''],
+    qr: '<img data-qr alt="">', code: paid ? spaced(b.code) : t(!off ? 'Scan this to pay and send the slip' : b.ended === 'trip' ? 'Scan this to choose another trip or your money back' : 'Scan this to write the account for your money'),
+    under: [paid ? t('Show this when you board.') : link, !paid && b.status === 'held' && b.keepUntil ? tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }) : '', data.tracking && !off ? `${t('Track the boat:')} ${data.tracking}` : '', data.contact ? `${t('Questions? Call the boat:')} ${data.contact}` : ''],
   });
   if(html === ticketPicture.html && (ticketPicture.file || ticketPicture.making)) return;
-  Object.assign(ticketPicture, { html, name: `seePlan ${t(paid ? 'Ticket' : 'Booking')} ${b.code}`, qr: paid ? 'SEAFARE:' + b.code : link });
+  Object.assign(ticketPicture, { html, name: `seePlan ${t(off ? 'Cancelled' : paid ? 'Ticket' : 'Booking')} ${b.code}`, qr: paid ? 'SEAFARE:' + b.code : link });
   makePicture(ticketPicture);
 }
 // Sends the customer the link, straight to the number in the booking.

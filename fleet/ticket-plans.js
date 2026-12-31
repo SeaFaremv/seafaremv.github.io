@@ -122,14 +122,15 @@ function changeCard(b){
     ${c.hasSlip ? `<div id="change-box">${sfBtn(t('See the payment slip'), `${arDo('changeslip', b.id)} style="width:100%;margin-bottom:10px;"`)}</div>` : ''}<div class="fl-pair" style="margin:0;">${c.off ? '' : sfBtn(t('Approve'), arDo('changeyes', b.id), 'btn-primary')}${sfBtn(t(c.hasSlip ? 'Not right' : 'Stop the change'), arDo('changeno', b.id))}</div></div>`;
 }
 // Money that has to go back: where to, or that the customer still chooses.
-function refundCard(b){
+function refundCard(b, data){
   if(b.status !== 'cancelled' || b.agent || !(b.refund + b.refundUsd > 0)) return '';
   const copy = (label, v) => `<button type="button" class="fl-line" ${arDo('copy', v)}><div><small>${t(label)}</small><b>${esc(v)}</b></div><span class="end">${t('Copy')}</span></button>`, to = b.refundTo;
   if(b.refundedAt) return '';
   const unchecked = !b.paidAt && b.hasSlip ? `<div class="fl-stop"><b>${t('The payment was never checked')}</b>${t('The customer sent a slip, but nobody approved it. Look at it before you give money back.')}</div>` : '';
   if(to) return `${unchecked}${sfGroup(t('Send the money to'))}${sfList([copy('Account name', to.name), to.number ? copy('Account number', to.number) : '', to.usd ? copy('USD account number', to.usd) : '', b.refund ? copy('Amount, MVR', String(b.refund)) : '', b.refundUsd ? copy('Amount, USD', String(b.refundUsd)) : ''].filter(Boolean))}${b.abroad ? `<div class="fl-stop"><b>${t('Call the customer before you pay')}</b>${t('Their number is from abroad, so we couldn\u2019t check who wrote this account.')}</div>` : ''}`;
+  drawTicketPicture(b, data);
   return `${unchecked}<div class="fl-card send-card"><b class="week-name">${t(b.ended === 'trip' ? 'The customer chooses' : 'No account yet')}</b><p class="sub" style="margin:2px 0 12px;">${t(b.ended === 'trip' ? 'Another trip for free, or the money back. They do it on their ticket. Send them the link:' : 'The customer writes the bank account on their ticket. Send them the link:')}</p>
-    <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('viber')}>${appIcon('viber')}Viber</button></div>${sfBtn(t('Another way'), `${arDo('share')} style="width:100%;"`)}</div>`;
+    <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('viber')}>${appIcon('viber')}Viber</button></div><div class="fl-pair" style="margin:0;">${sfBtn(t('Save as image'), arDo('picture'))}${sfBtn(t('Another way'), arDo('share'))}</div></div>`;
 }
 // The message with the link of a cancelled ticket.
 const cancelledWords = (b, x) => [`${t(b.ended === 'trip' ? 'The boat cancelled your trip' : 'Your ticket is cancelled')}: ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}, ${x.boatName}`,
