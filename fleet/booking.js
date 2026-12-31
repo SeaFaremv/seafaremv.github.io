@@ -113,7 +113,7 @@ const booking = createArea({
       if(x.paidAt){ booking.openForm(refundForm(x)); return; }
       if(await booking.ask('Cancel this booking?', [x.people.map(p => p.name).join(', '), x.guestPaid ? tf('The guest has paid {name}. Tell them, so that the guest gets the money back.', { name: x.agentName }) : ''].filter(Boolean).join('\n\n'), 'Yes, cancel the booking', 'No, keep the booking')) booking.act('POST', speedPath(`/bookings/${id}/cancel`), {}, { say: 'Booking cancelled' });
     },
-    // A trip nobody marked, another trip for a customer, money back (ticket-rules.js, which is loaded later).
+    // A trip nobody marked, another trip for a customer, money back (ticket-plans.js, which is loaded later).
     ...Object.fromEntries(['copy', 'sailed', 'changeslip', 'changeyes', 'changeno', 'refunded'].map(k => [k, (...a) => changeDo[k](...a)])),
     move: () => { const { b, trip } = openTicket(); Object.assign(move, { booking: b, day: trip.day, tripId: trip.id, seats: [] }); booking.go('move'); },
     moveday: d => { if(d){ move.day = d; booking.draw(); } },

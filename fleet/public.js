@@ -74,7 +74,7 @@ const passenger = createArea({
   screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket, mine: myTicketList, other: (...a) => otherTrips(...a), otherseats: (...a) => otherSeats(...a), signin: customerSignIn, agent: agentHome, agentbookings: agentBookings, agentcompany: agentCompany, agentpay: agentPay, agentpayment: agentPayment },
   on: {
     ...agentDoes,
-    // Another trip, or the money back (ticket-rules.js, which is loaded later).
+    // Another trip, or the money back (ticket-plans.js, which is loaded later).
     ...Object.fromEntries(['plansign', 'plan', 'planday', 'plantrip', 'planpick', 'plansave', 'plandrop', 'backslip', 'moneyback'].map(k => [k, (...a) => planDo[k](...a)])),
     pick: n => { trip4.seats = trip4.seats.includes(n) ? trip4.seats.filter(x => x !== n) : [...trip4.seats, n]; if(trip4.seats.length > passenger.get(passenger.paths()[0]).trip.most) trip4.seats.shift(); passenger.draw(); },
     day: d => { trip4.day = d; passenger.go('trips'); },

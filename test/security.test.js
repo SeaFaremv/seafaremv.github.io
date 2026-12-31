@@ -41,3 +41,10 @@ test('server files are left out of the website, and the example has no secrets',
   for(const f of fs.readdirSync(path.join(__dirname, '..')).filter(x => /\.(js|sql|md|example)$|^package|^docs$|^test$/.test(x) && x !== 'sw.js')) assert.ok(out(f), f);
   for(const line of read('env.example').split('\n').filter(x => /^[A-Z_]*(SECRET|PRIVATE|PASSWORD|KEY|TOKEN)[A-Z_]*=/.test(x) && !/VERSION/.test(x))) assert.match(line, /=$/);
 });
+
+test('every file the page loads is on the website', () => {
+  const left = read('_config.yml').match(/^ {2}- .+$/gm).map(x => x.slice(4).replace(/"/g, '')).map(x => new RegExp(`(^|/)${x.replace(/\./g, '\\.').replace(/\*/g, '.*')}(/|$)`));
+  const used = [...read('index.html').matchAll(/(?:src|href)="\/([\w./-]+\.(?:js|css))/g)].map(x => x[1]);
+  assert.ok(used.length > 25);
+  for(const file of used) assert.ok(fs.existsSync(path.join(__dirname, '..', file)) && !left.some(x => x.test(file)), `${file} is left out of the website`);
+});
