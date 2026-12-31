@@ -208,6 +208,59 @@ test('changing plans', { skip: !local && 'set TEST_DATABASE_URL to a local datab
     assert.equal((await ok('GET', s, O.token)).refunds.find(r => r.id === y.id).asked, true);
   });
 
+  await t.test('a group goes on over several trips', async () => {
+    const id = await trip(44), a = await trip(57), c = await trip(58, 'route-dear1'), x = await sell(id, '7711111', ['1', '2', '3']), P = T + x.code;
+    await ok('POST', `${s}/trips/${id}/cancel`, O.token, {});
+    const all = await ok('GET', `${P}/trips?list=1`, Sana);
+    assert.deepEqual([all.split, all.trips.length > (await ok('GET', `${P}/trips`, Sana)).trips.length, all.trips.every(y => y.left > 0)], [true, true, true]);
+    const y = await ok('GET', `${P}/trips/${a}`, Sana), ids = y.people.map(p => p.id), go = (tripId, seats, people) => call('POST', `${P}/move`, Sana, { tripId, seats, people });
+    assert.deepEqual([y.waits, y.free, y.people.map(p => p.paid), y.trip.left > 3], [true, true, [100, 100, 100], true]);
+    for(const [n, people] of [[409, []], [409, ['nobody']], [409, [ids[0], ids[0]]], [400, [ids[0], ids[1]]]]) assert.equal((await go(a, ['4'], people)).status, n);
+    // Two phones at once: the same person goes only once.
+    const twice = await Promise.all([go(a, ['4'], [ids[0]]), go(a, ['5'], [ids[0]])]), won = twice.find(r => r.status === 200);
+    assert.deepEqual([twice.map(r => r.status).sort(), won.rest], [[200, 409], 2]);
+    const one = (await q('SELECT * FROM speed_bookings WHERE code = $1', [won.code]))[0], left = await row(x);
+    assert.deepEqual([one.status, one.trip_id, Number(one.total), Number(one.refund), !!one.paid_at, one.mobile, one.split_of, (await seatsOf(one)).length], ['booked', a, 100, 0, true, '7711111', x.id, 1]);
+    assert.deepEqual([left.status, left.trip_id, Number(left.total), Number(left.refund), (await see(x, Sana)).ticket.people.length, (await see(x, Sana)).may.change], ['cancelled', id, 200, 200, 2, true]);
+    // The next one goes on a trip that costs more, for free; the last one takes the money.
+    const two = await go(c, ['1'], [ids[1]]);
+    assert.deepEqual([two.rest, Number((await q('SELECT total FROM speed_bookings WHERE code = $1', [two.code]))[0].total)], [1, 100]);
+    assert.deepEqual((await see(x, Sana)).parts.map(p => p.code).sort(), [won.code, two.code].sort());
+    assert.deepEqual([(await see(won, Sana)).parts.length, (await see(won)).parts, (await see(won, Sana)).ticket.paid], [2, undefined, true]);
+    await ok('POST', `${P}/refund`, Sana, bank);
+    assert.equal(Number((await row(x)).refund), 100);
+    // The notification opens this booking, not the trip.
+    await soon(async () => (await q("SELECT url FROM notices WHERE title = 'Money to give back'")).some(n => n.url === `/fleet/#go/${O.boatId}/${id}/of-${x.id}`));
+  });
+
+  await t.test('part of a group changes; the others keep their seats', async () => {
+    const id = await trip(45), dear = await trip(59, 'route-dear1'), same = await trip(59.5), x = await sell(id, '7711111', ['1', '2', '3']), P = T + x.code;
+    await q('UPDATE speed_bookings SET slip = NULL WHERE id = $1', [x.id]);
+    const y = await ok('GET', `${P}/trips/${dear}`, Sana), ids = y.people.map(p => p.id);
+    assert.deepEqual([y.waits, y.people.map(p => p.fare - p.paid)], [false, [50, 50, 50]]);
+    const r = await ok('POST', `${P}/move`, Sana, { tripId: dear, seats: ['7'], people: [ids[2]] });
+    assert.deepEqual([r.pay, r.rest], [true, 2]);
+    const part = (await q('SELECT * FROM speed_bookings WHERE code = $1', [r.code]))[0];
+    assert.deepEqual([part.trip_id, Number(part.total), await seatsOf(part), await seatsOf(x), (await see(r, Sana)).change.extra], [id, 100, [`${id}:3`, `${dear}:7`], [`${id}:1`, `${id}:2`], 50]);
+    await ok('POST', `${T}${r.code}/change/drop`, Sana, {});
+    assert.deepEqual(await seatsOf(part), [`${id}:3`]);
+    await ok('POST', `${P}/move`, Sana, { tripId: same, seats: ['8'], people: [ids[0]] });
+    assert.deepEqual([await seatsOf(x), Number((await row(x)).total), (await row(x)).changes, (await see(x, Sana)).may.change], [[`${id}:2`], 100, 0, true]);
+    // The slip goes along with everybody.
+    const v = await sell(await trip(45.5), '7711111', ['1', '2'], {});
+    await q('UPDATE speed_bookings SET paid_at = NULL, method = NULL WHERE id = $1', [v.id]);
+    await ok('POST', `${T}${v.code}/slip`, Sana, { photo });
+    await ok('POST', `${s}/bookings/${v.id}/pay`, O.token, { method: 'transfer' });
+    const first = (await ok('GET', `${T}${v.code}/trips/${same}`, Sana)).people[0].id, v2 = await ok('POST', `${T}${v.code}/move`, Sana, { tripId: same, seats: ['9'], people: [first] });
+    for(const bid of [v.id, (await q('SELECT id FROM speed_bookings WHERE code = $1', [v2.code]))[0].id]) assert.equal((await ok('GET', `${s}/bookings/${bid}/slip`, O.token)).photo, photo);
+    // A slip nobody looked at can't be shared out.
+    const z = await sell(await trip(46), '7711111', ['1', '2']);
+    await q('UPDATE speed_bookings SET paid_at = NULL, slip = $2 WHERE id = $1', [z.id, 'x']);
+    await ok('POST', `${s}/trips/${(await row(z)).trip_id}/cancel`, O.token, {});
+    const w = await ok('GET', `${T}${z.code}/trips/${same}`, Sana);
+    assert.deepEqual([w.split, w.people], [false, undefined]);
+  });
+
   await t.test('nobody marked it as left: asked, reminded, and decided after a day', async () => {
     const id = await trip(6), x = await sell(id, '7711111'), to = await trip(56), late = async () => (await ok('GET', s, manager)).late.map(y => y.id);
     await putAt(id, -2);
@@ -288,5 +341,28 @@ test('changing plans', { skip: !local && 'set TEST_DATABASE_URL to a local datab
     await ok('PUT', st + '/parts', O.token, { all: true });
     assert.deepEqual(await see2(), ['sick', 1, 1, true]);
   });
+  await t.test('a refund charge: when the customer cancels, never when the boat does', async () => {
+    for(const bad of [{ charge: -1 }, { charge: 1.234 }, { chargeUsd: 'x' }]) assert.equal((await call('PUT', `${s}/rules`, O.token, { ...rules.TICKET_RULES, ...bad })).status, 400);
+    const before = await sell(await trip(46.5), '7711111');
+    await ok('PUT', `${s}/rules`, O.token, { ...rules.TICKET_RULES, charge: 20, chargeUsd: 5 });
+    const id = await trip(47), x = await sell(id, '7711111', ['1', '2']), y = await sell(id, '7722222', ['3']), late = await sell(await trip(11), '7711111'), usd = await sell(id, '+4915112345678', ['6'], { visitor: true });
+    assert.deepEqual([(await see(before, Sana)).may.refund, (await see(x, Sana)).may.refund, (await see(late, Sana)).may.refund, (await see(usd)).may.refundUsd], [100, 160, 30, 15]); // the rules they booked with; twice; half less the charge
+    assert.deepEqual((await open(id)).bookings.find(b => b.id === x.id).ruleBack, { mvr: 160, usd: 0 });
+    await ok('POST', `${T}${x.code}/refund`, Sana, { ...bank, pct: 100 });
+    assert.equal(Number((await row(x)).refund), 160);
+    // The boat cancels: all of it, also for a trip that never went.
+    await ok('POST', `${s}/trips/${id}/cancel`, O.token, {});
+    assert.deepEqual([(await see(y, Riza)).may.refund, (await see(usd)).may.refundUsd, Number((await row(x)).refund)], [100, 20, 160]);
+    const gone = await trip(6), z = await sell(gone, '7711111');
+    await putAt(gone, -2); await ok('GET', s, manager);
+    await q("UPDATE speed_trips SET late_asked = now() - interval '25 hours' WHERE id = $1", [gone]); await ok('GET', s, manager);
+    assert.deepEqual([(await open(gone)).trip.missed, (await see(z, Sana)).may.refund], [true, 100]);
+    // Another time: all of it too.
+    const moved = await trip(48), w = await sell(moved, '7711111');
+    await ok('PUT', `${s}/trips/${moved}/time`, O.token, at(49));
+    assert.equal((await see(w, Sana)).may.refund, 100);
+    await ok('PUT', `${s}/rules`, O.token, rules.TICKET_RULES);
+  });
+
   await t.test('nothing went wrong on the server', () => assert.equal(err, ''));
 });

@@ -75,7 +75,7 @@ const passenger = createArea({
   on: {
     ...agentDoes,
     // Another trip, or the money back (ticket-plans.js, which is loaded later).
-    ...Object.fromEntries(['plansign', 'plan', 'planday', 'plantrip', 'planpick', 'plansave', 'plandrop', 'backslip', 'moneyback'].map(k => [k, (...a) => planDo[k](...a)])),
+    ...Object.fromEntries(['plansign', 'plan', 'planday', 'plantrip', 'planpick', 'planwho', 'plansave', 'plandrop', 'backslip', 'moneyback'].map(k => [k, (...a) => planDo[k](...a)])),
     pick: n => { trip4.seats = trip4.seats.includes(n) ? trip4.seats.filter(x => x !== n) : [...trip4.seats, n]; if(trip4.seats.length > passenger.get(passenger.paths()[0]).trip.most) trip4.seats.shift(); passenger.draw(); },
     day: d => { trip4.day = d; passenger.go('trips'); },
     pickday: d => { if(d && d >= todayHere()){ trip4.day = d; passenger.go('trips'); } },
@@ -221,12 +221,12 @@ function publicTicket(data, code){
     };
   if(card) return `${back}${under}${planTop(data, many)}${ticketCard(card)}
     ${mine ? `${track}${agentSend(data, card)}${agentSums(data)}` : `<div class="fl-pair" style="margin:0 0 12px;">${track}${sfBtn(t('Send the ticket'), arDo('share', b.code))}</div>`}
-    <details class="sf-details"><summary>${t('Passengers')} (${b.people.length})</summary>${people}</details>${planUnder(data)}${contact}`;
+    <details class="sf-details"><summary>${t('Passengers')} (${b.people.length})</summary>${people}</details>${planParts(data)}${planUnder(data)}${contact}`;
   return `${back}
     <div class="fl-top" style="margin-bottom:12px;"><div><h2 style="margin:0;">${esc(sfWay([x.stops[b.from], x.stops[b.to]]))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${pill}</div>
     ${under}${live ? planTop({ ...data, change: null, may: null }) : ''}
     ${live && data.place ? sfSums([[t('Leaves from'), leavesFrom(x.stops[b.from], data.place)]]) : ''}${track}
-    ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${b.ended === 'late' ? `${t('It was not paid in time.')}${g && g.guestPaid ? ` ${mine ? t('Give the guest\u2019s money back.') : esc(tf('Ask {name} to give your money back.', { name: g.name }))}` : ''}` : g && !mine ? t('Ask the agent who booked it for you.')   : data.back ? '' : b.refund + b.refundUsd ? esc(tf(g ? g.onAccount ? '{n} is taken off your account.' : '{n} is on your account now.' : b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>${planCancelled(data)}` : ''}
+    ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${off && x.reason ? `${esc(tf('Reason: {why}', { why: x.reason }))} ` : ''}${b.ended === 'late' ? `${t('It was not paid in time.')}${g && g.guestPaid ? ` ${mine ? t('Give the guest\u2019s money back.') : esc(tf('Ask {name} to give your money back.', { name: g.name }))}` : ''}` : g && !mine ? t('Ask the agent who booked it for you.')   : data.back ? '' : b.refund + b.refundUsd ? esc(tf(g ? g.onAccount ? '{n} is taken off your account.' : '{n} is on your account now.' : b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>${planCancelled(data)}${planParts(data)}` : ''}
     ${live && !b.paid && g && mine && agentCollects(data) ? agentCollects(data) : live && !b.paid && g && !mine && g.collect ? g.guestPaid ? `<div class="fl-card"><b class="week-name">${esc(tf('{name} has your payment', { name: g.name }))}</b><p class="sub" style="margin:4px 0 0;">${esc(tf('Your ticket shows here as soon as {name} has paid the boat.', { name: g.name }))}</p></div>` : toPay(b, { data, seats, many, known, ask, copyRow }) : live && !b.paid && g && !mine ? `<div class="fl-card"><b class="week-name">${esc(tf('{name} has not paid for these seats yet', { name: g.name }))}</b><p class="sub" style="margin:4px 0 0;">${t('Your ticket shows here as soon as it is paid.')}</p></div>` : live && !b.paid ? (mine && g.guestPaid ? `<p class="slip-ok">${fleetPill('delivered', t('The guest has paid you'))}</p>${sfGroup(t('Now pay the boat'))}` : '') + toPay(b, { data, seats, many, known, ask, copyRow }) : ''}
     ${b.boards && !off && x.status !== 'done' && !b.people.every(p => p.boarded) ? `<div class="fl-card ticket-code board-code">${qrPicture('SEAFARE:' + b.code)}<b>${esc(spaced(b.code))}</b><small>${t('You can also board first and pay later. Show this when you board.')}</small></div>` : ''}
     ${mine ? agentSums(data) : ''}${live && !b.paid && data.rules ? ruleBox(data.rules) : ''}

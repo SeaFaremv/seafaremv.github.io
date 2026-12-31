@@ -205,8 +205,10 @@ const holdUntil = (trip, hours, now) => new Date(Math.min(now + hours * 3600000,
 /* ---------------- Changing plans ----------------
    What a customer may do with a paid ticket. The owner sets it: how many hours
    before the trip leaves counts as early and as too late, how much money goes
-   back, and whether the trip can be changed or the money given back at all. */
-const TICKET_RULES = { changes: true, refunds: true, early: 24, late: 3, pctEarly: 100, pctLate: 50 };
+   back, and whether the trip can be changed or the money given back at all.
+   charge, chargeUsd: kept by the boat for each passenger who paid in MVR or USD,
+   only when the customer cancels. What the boat cancels goes back in full. */
+const TICKET_RULES = { changes: true, refunds: true, early: 24, late: 3, pctEarly: 100, pctLate: 50, charge: 0, chargeUsd: 0 };
 const EARLY_HOURS = [6, 12, 24, 48, 72], LATE_HOURS = [1, 2, 3, 6, 12], CHANGE_DAYS = 30;
 const ticketRules = stored => ({ ...TICKET_RULES, ...(stored || {}) });
 function cleanTicketRules(raw){
@@ -214,8 +216,10 @@ function cleanTicketRules(raw){
   if(typeof v.changes !== 'boolean' || typeof v.refunds !== 'boolean' || !EARLY_HOURS.includes(v.early) || !LATE_HOURS.includes(v.late)) return { error: 'Something went wrong. Try again.' };
   if(v.late >= v.early) return { error: 'The first time must be longer before the trip than the last one.' };
   if(!pct(v.pctEarly) || !pct(v.pctLate)) return { error: 'Enter how much goes back, from 0 to 100 percent.' };
+  const charge = v.charge || 0, chargeUsd = v.chargeUsd || 0, sum = n => typeof n === 'number' && n >= 0 && n <= 10000 && Math.round(n * 100) / 100 === n;
+  if(!sum(charge) || !sum(chargeUsd)) return { error: 'Enter the refund charge as an amount, like 50.' };
   if(v.pctLate > v.pctEarly) return { error: 'Later can\u2019t give more money back than earlier.' };
-  return { data: { changes: v.changes, refunds: v.refunds, early: v.early, late: v.late, pctEarly: v.pctEarly, pctLate: v.pctLate } };
+  return { data: { changes: v.changes, refunds: v.refunds, early: v.early, late: v.late, pctEarly: v.pctEarly, pctLate: v.pctLate, charge, chargeUsd } };
 }
 // { change, pct, fault }: may they go on another trip, how many percent of the
 // money goes back, and is it because of the boat: 'moved' or 'cancelled'. Then

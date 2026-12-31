@@ -261,7 +261,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     const bank = v => typeof v === 'string' && v ? decryptField(v, t.boat_id) : '';
     return { places: t.run.stops.map(x => placeAt(t.places, x)), tracking: webLink(String(s.l || '').trim()), contact: s.c || t.contact_number || '', bank: { name: bank(s.a), number: bank(s.n), usd: bank(s.u) } };
   }
-  const showTrip = t => ({ id: t.id, boatId: t.boat_id, boatName: t.boat_name, routeId: t.route_id, scheduleId: t.schedule_id, day: t.day, leaves: t.leaves, status: t.status, step: t.step, missed: !!t.missed, late: rules.overdue(t), ...t.run });
+  const showTrip = t => ({ id: t.id, boatId: t.boat_id, boatName: t.boat_name, routeId: t.route_id, scheduleId: t.schedule_id, day: t.day, leaves: t.leaves, status: t.status, step: t.step, missed: !!t.missed, reason: (t.status === 'cancelled' && t.cancel_reason) || undefined, late: rules.overdue(t), ...t.run });
   async function takenSeats(tripId, from, to){
     return new Set((await sql`SELECT DISTINCT seat FROM speed_seats WHERE trip_id = ${tripId} AND leg >= ${from} AND leg < ${to}`).map(r => r.seat));
   }
@@ -564,7 +564,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     return { day: next.day, skipped: !here.length ? 'none' : here.every(t => t.status === 'cancelled') ? 'cancelled' : 'over' };
   }
 
-  const changes = createTicketChanges({ sql, auth, notices, switches, encryptField, decryptField, tripRow, stepOf, layoutOf, freeSeats, heldSeats, takenSeats, release, releaseAll, refusal, closing, keepFilled, showTrip, myTrip, myBooking, cancelBooking: (...x) => cancelBooking(...x), cleanCode, sellers });
+  const changes = createTicketChanges({ sql, auth, notices, switches, encryptField, decryptField, tripRow, stepOf, layoutOf, freeSeats, heldSeats, takenSeats, release, releaseAll, refusal, closing, keepFilled, showTrip, myTrip, myBooking, cancelBooking: (...x) => cancelBooking(...x), cleanCode, newCode, sellers });
   function addRoutes(app){
     const base = '/api/speed/:boatId';
     app.get(base, requireBoat(...EVERYONE), answer(async (req, res) => {
@@ -824,7 +824,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const t = await myTrip(req, req.params.tripId);
       if(!t) return no(res, 404, GONE);
       if(t.status !== 'open') return no(res, 409, 'This trip has already left.');
-      await changes.endTrip(t, { session: req.session });
+      await changes.endTrip(t, { session: req.session, reason: req.body && req.body.reason });
       res.json({ ok:true });
     }));
 
@@ -848,7 +848,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
           INSERT INTO speed_trips (id, organization_id, boat_id, route_id, schedule_id, back, run, day, leaves, crew, reserved)
           SELECT ${id}, organization_id, boat_id, route_id, CASE WHEN ${same}::boolean THEN schedule_id END, back, run, ${data.day}, ${data.leaves}, crew, reserved FROM speed_trips
           WHERE id = ${t.id} AND status = 'cancelled' AND NOT EXISTS (SELECT 1 FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${data.day} AND leaves = ${data.leaves} AND status <> 'cancelled')
-          ON CONFLICT (id) DO UPDATE SET status = 'open', missed = false, step = 0, board_from = NULL, board_by = NULL, board_ask = NULL, late_asked = NULL, late_told = 0, day = EXCLUDED.day, leaves = EXCLUDED.leaves, crew = EXCLUDED.crew WHERE speed_trips.status = 'cancelled' RETURNING id`,
+          ON CONFLICT (id) DO UPDATE SET status = 'open', missed = false, cancel_reason = NULL, step = 0, board_from = NULL, board_by = NULL, board_ask = NULL, late_asked = NULL, late_told = 0, day = EXCLUDED.day, leaves = EXCLUDED.leaves, crew = EXCLUDED.crew WHERE speed_trips.status = 'cancelled' RETURNING id`,
       ]);
       if(!on.length) return isOn(await tripRow(id)) ? res.json({ ok:true, id }) : no(res, 400, BUSY); // two taps at once
       notices.again(await tripRow(id), req.session);

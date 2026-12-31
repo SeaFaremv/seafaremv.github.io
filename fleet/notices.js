@@ -239,7 +239,9 @@ async function goToNotice(){
     return owner || state.role === 'manager' ? openPlan('trip', what) : openPlan('');
   }
   // Somebody put on one trip of another speedboat opens it from their own.
-  booking.show(then === 'scan' ? 'scan' : 'trip', what); booking.stale();
+  // About one booking: its own page, with the money to give back or the slip.
+  if(/^of-/.test(then || '')) booking.show('ticket', `${what}|${then.slice(3)}`); else booking.show(then === 'scan' ? 'scan' : 'trip', what);
+  booking.stale();
   go('booking');
   if(then === 'board') answerBoarding(what);
 }

@@ -63,11 +63,12 @@ const booking = createArea({
       if(!(await booking.ask(step.ask, step.leaving && left ? countOf(left, '1 passenger is not on board yet.', '{n} passengers are not on board yet.') : '', step.yes))) return;
       booking.act('POST', `${tripPath(id)}/next`, { step: trip.step }, { button: b, no: e => alert(e.data && e.data.stopped ? `${t('This boat can\u2019t sail')}: ${e.data.stopped}\n${t('Clear the fault or finish the repair to use it again.')}` : t(e.status ? e.message : 'Could not save. Check your connection and try again.')) });
     },
-    time: id => { const trip = booking.get(tripPath(id)).trip; booking.openForm({ title: 'Change the departure', sub: tripTitle(trip), fields: [{ id: 'day', label: 'Day', type: 'date', value: trip.day }, { id: 'leaves', label: 'Leaves at', type: 'time', value: trip.leaves, hint: 'Tickets go along. Passengers who use the app get a notification, and whoever has paid can also choose another trip or the money back. Call the others.' }], check: v => !v.day ? 'Choose the day.' : v.leaves ? '' : 'Enter the time it leaves.', submit: v => sfSend('PUT', `${tripPath(id)}/time`, v) }); },
+    time: id => { const trip = booking.get(tripPath(id)).trip; booking.openForm({ title: 'Change the departure', sub: tripTitle(trip), fields: [{ id: 'day', label: 'Day', type: 'date', value: trip.day }, { id: 'leaves', label: 'Leaves at', type: 'time', value: trip.leaves, hint: 'Tickets go along. Passengers who use the app get a notification, and whoever has paid can also choose another trip or a refund. Call the others.' }], check: v => !v.day ? 'Choose the day.' : v.leaves ? '' : 'Enter the time it leaves.', submit: v => sfSend('PUT', `${tripPath(id)}/time`, v) }); },
     canceltrip: async (id, b) => {
       const x = booking.get(tripPath(id)), live = x.bookings.filter(y => y.status !== 'cancelled'), way = `${sfWay(x.trip.stops)}\n${dayName(x.trip.day)}, ${x.trip.leaves}, ${x.trip.boatName}`;
-      if(!(await booking.ask('Cancel this trip?', `${way}\n\n${live.length ? countOf(live.length, '1 booking is cancelled too. Whoever has paid chooses another trip or the money back.', '{n} bookings are cancelled too. Whoever has paid chooses another trip or the money back.') : t('Nobody has booked it yet.')} ${t(live.length ? 'You can reschedule the trip later, but the bookings do not come back by themselves.' : 'You can reschedule it later.')}`, 'Yes, cancel the trip', 'No, keep the trip'))) return;
-      if(await booking.send('POST', `${tripPath(id)}/cancel`, {}, { button: b, say: 'Trip cancelled' })) booking.go('trip', id);
+      const why = await askCancel(`${way}\n\n${live.length ? countOf(live.length, '1 booking is cancelled too. Whoever has paid chooses another trip or a refund.', '{n} bookings are cancelled too. Whoever has paid chooses another trip or a refund.') : t('Nobody has booked it yet.')} ${t(live.length ? 'You can reschedule the trip later, but the bookings do not come back by themselves.' : 'You can reschedule it later.')}`);
+      if(why === null) return;
+      if(await booking.send('POST', `${tripPath(id)}/cancel`, { reason: why }, { button: b, say: 'Trip cancelled' })) booking.go('trip', id);
     },
     again: async (id, b) => {
       const x = booking.get(tripPath(id)), trip = x.trip, lost = x.bookings.filter(y => y.ended === 'trip').length;
@@ -378,6 +379,17 @@ function tripCrew(){
 const passed = x => !!x.day && new Date(`${x.day}T${x.leaves || '23:59'}:00+05:00`) <= new Date();
 const tripTime = x => [x.day && dayName(x.day), x.leaves].filter(Boolean).join(', ');
 // 'same': its own day and time, 'other': choose them, null: no.
+// Cancelling a trip, with the reason the passengers read. null: keep it, '': no reason.
+function askCancel(message){
+  const answer = askChoice(t('Cancel this trip?'), message, [{ label: t('Yes, cancel the trip'), value: true, main: true }], t('No, keep the trip'));
+  const box = [...document.querySelectorAll('[role=dialog] .trip-main')].pop();
+  box.insertAdjacentHTML('beforebegin', `<div class="why-box"><label for="why">${t('Reason (optional)')}</label><div class="why-picks">${['Bad weather', 'Rough sea', 'Engine problem', 'Not enough passengers'].map(w => `<button type="button" aria-pressed="false">${t(w)}</button>`).join('')}</div>
+    <input type="text" id="why" maxlength="60" autocomplete="off" placeholder="${t('Or write it yourself')}"></div>`);
+  const input = document.getElementById('why'), picks = [...box.previousElementSibling.querySelectorAll('.why-picks button')], show = () => picks.forEach(p => p.setAttribute('aria-pressed', p.textContent === input.value.trim()));
+  picks.forEach(p => p.addEventListener('click', () => { input.value = input.value === p.textContent ? '' : p.textContent; show(); }));
+  input.addEventListener('input', show);
+  return answer.then(yes => yes ? input.value.trim() : null);
+}
 async function askAgain(x, about, when, people, more){
   if(passed(x)) return 'other';
   const names = people.filter(p => p.job === 'captain' || onDeck(p)).map(p => p.name + (p.job === 'captain' ? ' (C)' : '')).join(', ');
@@ -408,7 +420,7 @@ function overHint(x, lead){
   const words = x.missed && x.status === 'cancelled' ? 'Trip cancelled, as the boat did not depart from {place}.'
     : !x.late ? '' : lead ? 'The boat has not departed from {place}. Change the departure or cancel the trip.' : 'The boat has not departed from {place}.';
   if(x.late && lead && x.id && !(x.missed && x.status === 'cancelled')) return whatHappened(x, x.id);
-  return words ? `<div class="fl-stop">${esc(tf(words, { place: x.stops[0] }))}</div>` : '';
+  return words ? `<div class="fl-stop">${esc(tf(words, { place: x.stops[0] }))}</div>` : x.reason ? `<div class="fl-stop">${esc(tf('Trip cancelled. Reason: {why}', { why: x.reason }))}</div>` : '';
 }
 const againBtn = (x, id) => x.status === 'cancelled' && isTripLead() ? sfBtn(t('Reschedule'), `${arDo('again', id)} style="width:100%;margin-bottom:14px;"`, 'btn-primary') : '';
 const boardingWord = x => `${x.boards.day === x.day ? '' : `${dayName(x.boards.day)}, `}${x.boards.time}`;
@@ -567,13 +579,13 @@ function ticketScreen(data, arg){
     ${sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), t(p.visitor ? 'Tourist' : 'Local') + (p.infant ? `, ${t('infant')}` : p.child ? `, ${t('child')}` : ''), p.idNo, p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(' \u00b7 '), p.boardedAt ? fleetPill('in_transit', t('On board')) : board && waiting.length > 1 ? fleetPill('delivered', t('Board')) : '', !p.boardedAt && board && waiting.length > 1 ? arDo('board', `${id}|${p.id}`) : '')))}
     ${board && waiting.length && !b.paidAt ? `<p class="fl-hint" style="margin:0 0 10px;">${t('Not paid yet. They can board now and pay later.')}</p>` : ''}${boards && live && open && x.boardUnpaid !== undefined && !b.paidAt && !mayBoard(b, x) ? `<p class="fl-hint" style="margin:0 0 12px;">${t(whyFirst(b))}</p>` : ''}
     ${board && waiting.length ? sfBtn(waiting.length > 1 ? tf('Board all {n}', { n: waiting.length }) : t('Put on board'), `${arDo('board', `${id}|`)} style="width:100%;margin-bottom:12px;"`, 'btn-primary btn-lg') : ''}
-    ${sfSums([[t('Total'), bothWord(b.total, b.totalUsd)], b.commission || b.commissionUsd ? [t('Commission of the agent'), bothWord(b.commission, b.commissionUsd)] : null, b.commission || b.commissionUsd ? [t('You get'), bothWord(b.due, b.dueUsd), 'sum'] : null, b.paidAt ? [t('Paid'), `${t(b.onAccount ? 'On the agent\u2019s account' : b.method === 'transfer' ? 'Bank transfer' : 'Cash')}, ${fleetWhen(b.paidAt)}`] : null, !live && b.refund + b.refundUsd ? [t(b.onAccount ? 'Taken off the account' : b.agent ? 'You owe the agent' : b.refundedAt ? 'Money given back' : 'Money to give back'), bothWord(b.refund, b.refundUsd)] : null, [t('Ticket code'), spaced(b.code)], [t(b.agent ? 'Agent' : 'Sold by'), b.isPublic ? t('Booked by the passenger') : b.by]])}
+    ${sfSums([[t('Total'), bothWord(b.total, b.totalUsd)], b.commission || b.commissionUsd ? [t('Commission of the agent'), bothWord(b.commission, b.commissionUsd)] : null, b.commission || b.commissionUsd ? [t('You get'), bothWord(b.due, b.dueUsd), 'sum'] : null, b.paidAt ? [t('Paid'), `${t(b.onAccount ? 'On the agent\u2019s account' : b.method === 'transfer' ? 'Bank transfer' : 'Cash')}, ${fleetWhen(b.paidAt)}`] : null, !live && b.refund + b.refundUsd ? [t(b.onAccount ? 'Taken off the account' : b.agent ? 'You owe the agent' : b.refundedAt ? 'Refunded' : 'Money to give back'), bothWord(b.refund, b.refundUsd)] : null, [t('Ticket code'), spaced(b.code)], [t(b.agent ? 'Agent' : 'Sold by'), b.isPublic ? t('Booked by the passenger') : b.by]])}
     ${b.paidAt || !live ? slip + (live && sells ? sendCard(b, data) : '') : ''}
-    ${!live && b.refund + b.refundUsd > 0 && !b.refundedAt && lead ? sfBtn(t('I have given the money back'), arDo('refunded', id), 'btn-primary btn-lg') : ''}
     ${live ? `<div class="fl-stack">${sells ? '' : sfBtn(t('Send the ticket'), arDo('share'))}
       ${open && !boarded && sells ? sfBtn(t(x.status === 'open' ? 'Move to other seats or another trip' : 'Move to another trip'), arDo('move', id)) : ''}
       ${boarded && boards ? sfBtn(t('Not on board after all'), arDo('board', `${id}||no`)) : ''}
-      ${!boarded && (b.paidAt ? lead : sells) ? sfBtn(t('Cancel the booking'), arDo('cancel', id), 'btn-danger') : ''}</div>` : ''}`;
+      ${!boarded && (b.paidAt ? lead : sells) ? sfBtn(t('Cancel the booking'), arDo('cancel', id), 'btn-danger') : ''}</div>` : ''}
+    ${!live && b.refund + b.refundUsd > 0 && !b.refundedAt && lead ? `<div class="sf-foot page-foot">${sfBtn(t('Refunded'), arDo('refunded', id), 'btn-primary btn-lg')}</div>` : ''}`;
 }
 // The same as a picture: what to pay and where, with the link as a QR code; or,
 // once paid, the ticket with the code for boarding. For a cancelled one it is
@@ -585,9 +597,9 @@ function drawTicketPicture(b, data){
   const html = ticketCard({
     way: sfWay([x.stops[b.from], x.stops[b.to]]), when: `${dayName(x.day)}, ${x.leaves}`, side: `<i>${t(off ? 'Cancelled' : paid ? 'Paid' : 'Not paid')}</i>`, // an agent's guest is not told the price
     rows: [[t('Name'), b.name], [t('Boat'), x.boatName], [t('Leaves from'), leavesFrom(x.stops[b.from], (data.places || [])[b.from])], [t('Seats'), seatsWord(b.people)],
-      ...(off ? [[t('Money back'), bothWord(b.refund, b.refundUsd), 1]] : paid ? [b.agent ? [t('Booked by'), b.agentName, 1] : [t('Paid'), bothWord(b.total, b.totalUsd), 1]] : [[t('To pay'), bothWord(b.total, b.totalUsd), !accounts.length || !bank.name], accounts.length && bank.name ? [t('Account name'), bank.name] : null]),
+      ...(off ? [[t('Refund'), bothWord(b.refund, b.refundUsd), 1]] : paid ? [b.agent ? [t('Booked by'), b.agentName, 1] : [t('Paid'), bothWord(b.total, b.totalUsd), 1]] : [[t('To pay'), bothWord(b.total, b.totalUsd), !accounts.length || !bank.name], accounts.length && bank.name ? [t('Account name'), bank.name] : null]),
       ...accounts.map(([, account, label, amount]) => [t(label), both ? `${account} (${amount})` : account, 1])],
-    qr: '<img data-qr alt="">', code: paid ? spaced(b.code) : t(!off ? 'Scan this to pay and send the slip' : b.ended === 'trip' ? 'Scan this to choose another trip or your money back' : 'Scan this to write the account for your money'),
+    qr: '<img data-qr alt="">', code: paid ? spaced(b.code) : t(!off ? 'Scan this to pay and send the slip' : b.ended === 'trip' ? 'Scan this to choose another trip or ask for a refund' : 'Scan this to write the account for your money'),
     under: [paid ? t('Show this when you board.') : link, !paid && b.status === 'held' && b.keepUntil ? tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }) : '', data.tracking && !off ? `${t('Track the boat:')} ${data.tracking}` : '', data.contact ? `${t('Questions? Call the boat:')} ${data.contact}` : ''],
   });
   if(html === ticketPicture.html && (ticketPicture.file || ticketPicture.making)) return;
@@ -605,7 +617,7 @@ function refundForm(b){
   return {
     title: 'Cancel the booking', sub: b.people.map(p => p.name).join(', '), save: 'Cancel the booking',
     fields: [
-      b.rulePct === undefined ? null : { id: 'rule', type: 'html', html: `<p class="fl-hint" style="margin-top:0;">${esc(b.fault ? t('You changed the time of this trip, so the customer can get all of the money back.') : tf('By your ticket rules the customer gets {n}% back now. You can give more or less.', { n: b.rulePct }))}</p>` },
+      b.rulePct === undefined ? null : { id: 'rule', type: 'html', html: `<p class="fl-hint" style="margin-top:0;">${esc(b.fault ? t('You changed the time of this trip, so the customer can get a full refund.') : tf('By your ticket rules the customer gets {n} back now. You can give more or less.', { n: b.ruleBack ? bothWord(b.ruleBack.mvr, b.ruleBack.usd) : `${b.rulePct}%` }))}</p>` },
       b.due || !b.dueUsd ? { id: 'refund', label: b.onAccount ? 'How much comes off the agent\u2019s account, MVR?' : 'How much do you give back, MVR?', type: 'num', value: b.due, hint: b.onAccount ? '' : b.agent ? 'You owe this to the agent. Pay it in More, Agents.' : 'Enter 0 to give nothing back.' } : null,
       b.dueUsd ? { id: 'refundUsd', label: b.onAccount ? 'How much comes off the agent\u2019s account, USD?' : 'How much do you give back, USD?', type: 'num', value: b.dueUsd, hint: b.onAccount ? '' : b.agent ? 'You owe this to the agent. Pay it in More, Agents.' : 'Enter 0 to give nothing back.' } : null,
     ],

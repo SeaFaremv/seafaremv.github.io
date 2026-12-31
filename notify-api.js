@@ -59,6 +59,10 @@ module.exports = function createNotify({ sql, auth, everyone, encryptField, decr
       )`;
     await loadKeys();
     await sql`DELETE FROM notices WHERE created_at < now() - make_interval(days => ${KEEP_DAYS})`;
+    // Before, a notification about money to give back opened the trip, not the booking.
+    await sql`
+      UPDATE notices n SET url = n.url || '/of-' || b.id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id
+      WHERE n.title IN ('Money to give back', 'Another account for the money back') AND b.refund_to IS NOT NULL AND n.url = '/fleet/#go/' || t.boat_id || '/' || t.id AND (starts_with(n.body, b.name || ' wants ') OR starts_with(n.body, b.name || ', '))`;
   }
   async function loadKeys(){
     const { VAPID_PUBLIC_KEY: pub, VAPID_PRIVATE_KEY: priv, VAPID_SUBJECT } = process.env;

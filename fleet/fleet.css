@@ -646,3 +646,10 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 .plan-card .fl-stack{ margin:0; }
 .plan-card .sub{ font-size:calc(13px * var(--en-scale)); }
 .plan-card .sf-sums, .plan-card .fl-card{ margin-top:12px; }
+
+/* Why a trip is cancelled, in the popup. */
+.why-box{ margin:0 0 14px; }
+.why-picks{ display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 8px; }
+.why-picks button{ min-height:42px;padding:6px 8px;border:1px solid var(--line);border-radius:12px;background:transparent;color:var(--ink);font:inherit;font-size:calc(13.5px * var(--en-scale));cursor:pointer; }
+.why-picks button[aria-pressed=true]{ background:var(--fill);border-color:var(--fill);color:var(--on-fill, var(--ink)); }
+.why-box input{ margin:0; }
