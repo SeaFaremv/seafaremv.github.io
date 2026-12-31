@@ -2839,6 +2839,6 @@ async function encryptOldSecrets(){
   }
 }
 createTables().then(auth.ensureSchema).then(switches.ensureSchema).then(encryptOldSecrets).then(fleet.ensureSchema).then(staff.ensureSchema).then(staffSignIn.ensureSchema).then(boatNumbers.ensureSchema).then(company.ensureSchema).then(booking.ensureSchema).then(agents.ensureSchema).then(tripCrew.ensureSchema).then(cargo.ensureSchema).then(customers.ensureSchema).then(authenticators.ensureSchema).then(money.ensureSchema).then(notify.ensureSchema).then(admin.ensureSchema).then(
-  () => app.listen(port, () => { console.log(`Cargo API listening on :${port}`); staffGaps.run(); }),
+  () => app.listen(port, () => { console.log(`Cargo API listening on :${port}`); staffGaps.run(); booking.watchLate(); }),
   e => { console.error('Could not prepare the database', e); process.exit(1); }
 );

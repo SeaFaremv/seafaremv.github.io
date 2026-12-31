@@ -6948,6 +6948,7 @@ function settingsParts(){
     ['fleet', 'Fleet', speed ? 'speed' : 'fleet', [
       owner && moreRow(speed ? 'speed' : 'fleet','Boats','data-sub="boats"'),
       trips && moreRow('seat','Boarding','data-sub="boarding"'),
+      owner && trips && moreRow('money','Ticket rules','data-sub="ticketrules"'),
       !owner && speed && moreRow('route','Tracking and links','data-sub="trip"'),
     ]],
     ['booking', 'Speedboat booking', 'seat', trips ? [
@@ -7009,18 +7010,18 @@ function backToSettings(){
 function renderSettings(){
   const panel = document.getElementById('panel');
   const isManager = state.role === 'manager';
-  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['all','owner','account','staff','trip','rates','customers','reports','me','boarding','boats','boat','number','setup'];
+  const allowed = isManager ? MANAGER_SETTINGS_SUBTABS : ['all','owner','account','staff','trip','rates','customers','reports','me','boarding','ticketrules','boats','boat','number','setup'];
   if(!allowed.includes(state.settingsTab)){ state.settingsTab = 'menu'; renderMore(); return; }
   if(state.settingsTab === 'all'){ renderSettingsList(panel); return; }
   if(['boats', 'boat'].includes(state.settingsTab)){ renderBoatSettings(panel); return; }
-  const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding', number:'Mobile number' };
+  const titles = { setup:'Setup', owner:'Payment Details', account:'Boat account', staff:'Staff settings', trip: window.isSpeedboat?.() ? 'Tracking and links' : 'Tracking, links and routes', rates:'Item prices', customers:'Customers and boat QR code', reports:'Reports', me:'Company and owner', boarding:'Boarding', ticketrules:'Ticket rules', number:'Mobile number' };
   const page = ['reports', 'customers', 'setup'].includes(state.settingsTab); // these are on More itself
   panel.innerHTML = `
     <button type="button" class="btn-link sf-back" id="settings-back-btn">${uiIcon('back')}${escapeHtml(!page && fromSetup ? t('Setup') : window.inBoatSettings?.() ? window.settingsBoatName() : page ? t('More') : settingsName())}</button>
     <h2 style="margin-bottom:14px;">${t(titles[state.settingsTab])}</h2>${window.whichBoat?.(state.settingsTab) || ''}
     <div id="settings-body"></div>`;
   document.getElementById('settings-back-btn').addEventListener('click', () => { if(!page){ backToSettings(); return; } state.settingsTab = 'menu'; renderSettings(); panel.scrollTop = 0; });
-  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, setup:drawSetup, boarding:() => boardingTime.draw(), number:() => renderBoatNumber() })[state.settingsTab]();
+  ({ owner:renderOwnerSettings, account:renderOwnerSettings, staff:renderStaffManagement, trip:renderTripSettings, rates:renderRatesSetup, customers:renderCustomerDirectory, reports:renderReportsSettingsSection, me:renderAccountDetails, setup:drawSetup, boarding:() => boardingTime.draw(), ticketrules:() => ruleSettings.draw(), number:() => renderBoatNumber() })[state.settingsTab]();
 }
 /* ---------------- Customers: start, send, find ---------------- */
 function customerHash(tab){ return `c/${CURRENT_BOAT_ID}/${tab}`; }

@@ -1755,7 +1755,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.deepEqual([(await list(sana)).slice(0, 2), (await list(cap))[0], (await list(F.manager))[0]], [['Your trip leaves at another time', 'Ticket issued'], `${name}: trip now leaves at 11:30`, `${name}: trip now leaves at 11:30`]);
     await own('POST', '/trips/tell-trip-2/cancel');
     assert.deepEqual([(await list(sana))[0], (await list(cap))[0], (await list(F.token)).length], ['Your trip is cancelled', `${name}: trip cancelled`, before]);
-    assert.match(pushed('sana').pop().body, /gives your money back/);
+    assert.match(pushed('sana').pop().body, /choose another trip or your money back/);
     await q("UPDATE speed_trips SET status = 'done', done_at = now() WHERE id = 'tell-trip-1'");
     // Moved to another boat: signed out there, and the phone still says so.
     const other = (await post('/api/boat-requests', { requestedBoatName: 'Second ' + F.boatId, kind: 'speedboat' }, F.token)).boatId;

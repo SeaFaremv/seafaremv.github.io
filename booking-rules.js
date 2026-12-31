@@ -202,6 +202,37 @@ const mayBoardEarly = (trip, now) => trip.status === 'open' && !overdue(trip, no
 // How long seats are kept for somebody who hasn't paid.
 const holdUntil = (trip, hours, now) => new Date(Math.min(now + hours * 3600000, leavesAt(trip))).toISOString();
 
+/* ---------------- Changing plans ----------------
+   What a customer may do with a paid ticket. The owner sets it: how many hours
+   before the trip leaves counts as early and as too late, how much money goes
+   back, and whether the trip can be changed or the money given back at all. */
+const TICKET_RULES = { changes: true, refunds: true, early: 24, late: 3, pctEarly: 100, pctLate: 50 };
+const EARLY_HOURS = [6, 12, 24, 48, 72], LATE_HOURS = [1, 2, 3, 6, 12], CHANGE_DAYS = 30;
+const ticketRules = stored => ({ ...TICKET_RULES, ...(stored || {}) });
+function cleanTicketRules(raw){
+  const v = raw || {}, pct = n => Number.isInteger(n) && n >= 0 && n <= 100;
+  if(typeof v.changes !== 'boolean' || typeof v.refunds !== 'boolean' || !EARLY_HOURS.includes(v.early) || !LATE_HOURS.includes(v.late)) return { error: 'Something went wrong. Try again.' };
+  if(v.late >= v.early) return { error: 'The first time must be longer before the trip than the last one.' };
+  if(!pct(v.pctEarly) || !pct(v.pctLate)) return { error: 'Enter how much goes back, from 0 to 100 percent.' };
+  if(v.pctLate > v.pctEarly) return { error: 'Later can\u2019t give more money back than earlier.' };
+  return { data: { changes: v.changes, refunds: v.refunds, early: v.early, late: v.late, pctEarly: v.pctEarly, pctLate: v.pctLate } };
+}
+// { change, pct, fault }: may they go on another trip, how many percent of the
+// money goes back, and is it because of the boat: 'moved' or 'cancelled'. Then
+// it is free and all of the money. `b`: { rules, cancelled, waits (money that
+// still has to go back), asked, moved, changes, cap, boarded }.
+function ticketMay(b, trip, now = Date.now()){
+  const none = { change: false, pct: 0, fault: null }, at = leavesAt(trip);
+  if(b.cancelled) return b.waits && !b.asked && now < at + CHANGE_DAYS * 86400000 ? { change: true, pct: 100, fault: 'cancelled' } : none;
+  if(b.boarded || trip.status !== 'open' || now >= at) return none;
+  if(b.moved) return { change: true, pct: 100, fault: 'moved' };
+  const r = ticketRules(b.rules), left = at - now;
+  if(left < r.late * 3600000) return none;
+  // Going to a later trip doesn't bring back money that was gone already.
+  const pct = r.refunds ? Math.min(left >= r.early * 3600000 ? r.pctEarly : r.pctLate, b.cap === null || b.cap === undefined ? 100 : b.cap) : 0;
+  return { change: r.changes && !b.changes, pct, fault: null };
+}
+
 // What a scanned ticket is, on this trip. `later`: it may board before it is paid.
 function ticketState(b, tripId, later){
   if(!b) return 'unknown';
@@ -226,5 +257,5 @@ function cleanParcel(raw, run){
 module.exports = {
   HOLD_HOURS, BOARD_MINS, boards, boardingOpen, mayBoardEarly, PUBLIC_MAX, COUNTER_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
   leavesAt, LATEST, overdue, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
-  TWINS, placeOf, sameStop, sameIslands, atollMissing,
+  TICKET_RULES, CHANGE_DAYS, ticketRules, cleanTicketRules, ticketMay, TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

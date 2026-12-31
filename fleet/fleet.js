@@ -97,7 +97,7 @@ async function pollFleet(){
   const before = fleetStop();
   if(await loadFleetBoat() && fleetStop() !== before && state.tab === 'dashboard' && !state.addCustomerOpen) renderDashboard();
 }
-function forgetFleet(){ fleet.opened.clear(); ['people', 'work', 'booking', 'money', 'agents'].forEach(x => window.areaOf && areaOf(x).forget()); closePlan(); plan.forget(); plan.home = ''; window.areaOf && (crew.forget(), boardingTime.forget()); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
+function forgetFleet(){ fleet.opened.clear(); ['people', 'work', 'booking', 'money', 'agents'].forEach(x => window.areaOf && areaOf(x).forget()); closePlan(); plan.forget(); plan.home = ''; window.areaOf && (crew.forget(), boardingTime.forget(), ruleSettings.forget()); Object.assign(fleet, { view: '', form: null, boats: null, boat: null, entries: [], loadedAt: 0, failed: '' }); }
 
 /* ---------------- Entries waiting for signal ---------------- */
 // Every fuel, hours and fault entry is kept on the phone until the server
