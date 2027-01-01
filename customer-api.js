@@ -139,7 +139,7 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
       if(!mobile) return res.status(401).json({ ok:false, signedOut:true, error: 'Sign in again.' });
       const today = maldivesDay(Date.now());
       const rows = await sql`
-        SELECT b.code, b.agent, b.from_stop, b.to_stop, b.total, b.total_usd, b.status, b.paid_at, b.agent IS NULL AND b.status = 'cancelled' AND b.ended = 'trip' AND b.refund + b.refund_usd > 0 AND b.refunded_at IS NULL AND b.refund_to IS NULL AS choose, b.collect, CASE WHEN b.collect THEN b.guest_slip IS NOT NULL OR b.guest_paid_at IS NOT NULL ELSE b.slip IS NOT NULL END AS has_slip, t.day, t.leaves, t.run, n.name AS boat_name,
+        SELECT b.code, b.agent, b.from_stop, b.to_stop, b.total, b.total_usd, b.status, b.paid_at, b.agent IS NULL AND b.status = 'cancelled' AND b.ended = 'trip' AND CASE WHEN b.paid_at IS NULL AND b.slip IS NULL THEN t.day >= ${today} AND COALESCE((SELECT o.ticket_rules->>'unpaidCancel' FROM organizations o WHERE o.id = t.organization_id), 'true') = 'true' ELSE b.refund + b.refund_usd > 0 AND b.refunded_at IS NULL AND b.refund_to IS NULL END AS choose, b.collect, CASE WHEN b.collect THEN b.guest_slip IS NOT NULL OR b.guest_paid_at IS NOT NULL ELSE b.slip IS NOT NULL END AS has_slip, t.day, t.leaves, t.run, n.name AS boat_name,
           (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
         FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats n ON n.id = t.boat_id
         WHERE b.mobile = ${mobile} AND (b.agent IS NULL OR (b.agent <> ${mobile} AND (b.paid_at IS NOT NULL OR b.collect))) AND NOT (b.status = 'held' AND b.keep_until IS NOT NULL AND b.keep_until < now())

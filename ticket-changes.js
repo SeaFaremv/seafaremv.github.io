@@ -131,6 +131,9 @@ module.exports = function createTicketChanges(o){
   async function tripMoved(t, day, leaves){
     const was = `${t.day} ${t.leaves}`, now = `${day} ${leaves}`;
     await sql`UPDATE speed_bookings SET moved_from = CASE WHEN moved_from = ${now} THEN NULL ELSE COALESCE(moved_from, ${was}) END WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
+    // Seats kept until they are paid: there is time again to pay or to choose.
+    const keep = rules.holdUntil({ day, leaves }, t.hold_hours, Date.now());
+    await sql`UPDATE speed_bookings SET keep_until = GREATEST(keep_until, ${keep}::timestamptz) WHERE trip_id = ${t.id} AND status = 'held' AND keep_until > now()`;
     if(rules.overdue(t)) await sql`UPDATE speed_passengers SET boarded_at = NULL WHERE booking_id IN (SELECT id FROM speed_bookings WHERE trip_id = ${t.id} AND status <> 'cancelled')`;
   }
 
@@ -140,7 +143,12 @@ module.exports = function createTicketChanges(o){
   // The refund charge is per person who paid, and never for what the boat did.
   function mayOf(b, t, people, now){
     const boarded = people.some(p => p.boarded_at || p.boardedAt);
-    if(!paidIn(b)) return { change: false, pct: 0, fault: null };
+    if(!paidIn(b)){
+      // Money on its way, to the boat or from a guest to the agent, is looked at first.
+      const open = !b.slip && !b.guest_slip && !b.guest_paid_at && (b.status !== 'cancelled' || (b.ended === 'trip' && !b.agent));
+      const fault = open ? rules.unpaidMay({ ended: b.status === 'cancelled', moved: !!b.moved_from, boarded }, t, t.ticket_rules, now) : null;
+      return { change: !!fault, pct: 0, fault, unpaid: true, refund: 0, refundUsd: 0 };
+    }
     const may = rules.ticketMay({ rules: b.rules || t.ticket_rules, cancelled: b.status === 'cancelled', waits: b.ended === 'trip' && !b.agent && !b.refunded_at && Number(b.refund) + Number(b.refund_usd) > 0, asked: !!b.refund_to, moved: !!b.moved_from, changes: b.changes, cap: b.refund_cap, boarded }, t, now);
     const all = money(b), r = rules.ticketRules(b.rules || t.ticket_rules), payers = usd => people.filter(p => p.usd === usd && Number(p.fare) > 0).length;
     const part = (n, charge, usd) => Math.max(0, agentRules.round(n * may.pct / 100 - (may.fault ? 0 : charge * payers(usd))));
@@ -178,8 +186,8 @@ module.exports = function createTicketChanges(o){
     const byId = new Map(rows.map(b => [b.id, b]));
     return shown.map(b => {
       const row = byId.get(b.id), c = waiting.find(x => x.booking_id === b.id);
-      const may = b.status !== 'cancelled' && row.paid_at ? mayOf(row, t, b.people) : null;
-      return { ...b, ...(may && { rulePct: may.pct, ruleBack: { mvr: may.refund, usd: may.refundUsd }, fault: may.fault || undefined }), ...(c && { change: showChange(c, to[c.trip_id]) }), ...(sells && b.refundAsked && { refundTo: account(row), abroad: !local(row) }) };
+      const may = b.status !== 'cancelled' && row.paid_at ? mayOf(row, t, b.people) : null, free = !row.paid_at && !row.slip && mayOf(row, t, b.people).change;
+      return { ...b, ...(may && { rulePct: may.pct, ruleBack: { mvr: may.refund, usd: may.refundUsd }, fault: may.fault || undefined }), ...(free && { canChoose: true }), ...(c && { change: showChange(c, to[c.trip_id]) }), ...(sells && b.refundAsked && { refundTo: account(row), abroad: !local(row) }) };
     });
   }
   // Slips for the difference, for the list of payments to check.
@@ -206,7 +214,7 @@ module.exports = function createTicketChanges(o){
     await keepFilled(null);
     const until = maldivesDay(rules.leavesAt(old) + rules.CHANGE_DAYS * 24 * HOUR), now = Date.now(), closes = closing(await switches.all());
     const rows = await sql`
-      SELECT t.*, x.name AS boat_name, x.seats, x.reserved AS boat_reserved, EXISTS (SELECT 1 FROM speed_seats y WHERE y.trip_id = t.id) AS sold
+      SELECT t.*, x.name AS boat_name, x.seats, x.reserved AS boat_reserved, o.hold_hours, EXISTS (SELECT 1 FROM speed_seats y WHERE y.trip_id = t.id) AS sold
       FROM speed_trips t JOIN boats x ON x.id = t.boat_id JOIN organizations o ON o.id = t.organization_id
       WHERE t.organization_id = ${old.organization_id} AND t.status = 'open' AND t.step = 0 AND t.day >= ${maldivesDay(now)} AND t.day <= ${until} AND (${only || null}::text IS NULL OR t.id = ${only || null})
         AND x.status = 'active' AND o.status = 'active' AND NOT (${b.status !== 'cancelled'}::boolean AND t.id = ${b.trip_id}) ORDER BY t.day, t.leaves LIMIT 1000`;
@@ -244,12 +252,14 @@ module.exports = function createTicketChanges(o){
   ];
   // Puts the booking on its new trip, all of it or nothing.
   async function goOn(b, t, part, people, seats, more, { cap, counts, change, before = [] }){
+    // Booked in the app and not paid yet: the seats are kept for a while, as always.
+    const keep = !b.paid_at && !b.slip && (b.public || b.agent) ? rules.holdUntil(stepOf(t), t.hold_hours, Date.now()) : null;
     try{
       await sql.transaction([
         ...before,
         release(t.id),
         sql`WITH up AS (
-              UPDATE speed_bookings b SET trip_id = ${t.id}, from_stop = ${part.from}, to_stop = ${part.to}, total = total + ${more.extra}, total_usd = total_usd + ${more.extraUsd}, status = 'booked', ended = NULL, keep_until = NULL,
+              UPDATE speed_bookings b SET trip_id = ${t.id}, from_stop = ${part.from}, to_stop = ${part.to}, total = total + ${more.extra}, total_usd = total_usd + ${more.extraUsd}, status = ${keep ? 'held' : 'booked'}, ended = NULL, keep_until = ${keep}::timestamptz,
                 refund = 0, refund_usd = 0, moved_from = NULL, changes = changes + ${counts ? 1 : 0}::int, refund_cap = LEAST(COALESCE(refund_cap, 100), ${cap}::int)
               WHERE b.id = ${b.id} AND b.trip_id = ${b.trip_id} AND b.status = ${b.status} AND b.changes = ${b.changes} AND b.refunded_at IS NULL AND b.refund_to IS NULL AND b.moved_from IS NOT DISTINCT FROM ${b.moved_from}
                 AND NOT EXISTS (SELECT 1 FROM speed_passengers p WHERE p.booking_id = b.id AND p.boarded_at IS NOT NULL) AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'open' AND step <= ${2 * part.from}::int) RETURNING 1)
@@ -331,7 +341,7 @@ module.exports = function createTicketChanges(o){
       // `list`: from this day on, a dozen trips or so, and the day to go on from. Otherwise only this day.
       let last = days.indexOf(day);
       if(req.query.list) while(last < days.length - 1 && all.filter(y => y.t.day >= day && y.t.day <= days[last]).length < 12) last++;
-      res.json({ ok:true, days, day, free: !!x.may.fault, from: x.t.run.stops[x.b.from_stop], to: x.t.run.stops[x.b.to_stop], seats: x.people.length, agent: !!x.b.agent, split: canSplit(x.b, x.people), next: (req.query.list && days[last + 1]) || undefined,
+      res.json({ ok:true, days, day, free: !!x.may.fault, unpaid: x.may.unpaid, from: x.t.run.stops[x.b.from_stop], to: x.t.run.stops[x.b.to_stop], seats: x.people.length, agent: !!x.b.agent, split: canSplit(x.b, x.people), next: (req.query.list && days[last + 1]) || undefined,
         trips: await Promise.all(all.filter(y => y.t.day >= day && y.t.day <= days[last]).map(async ({ t, part, more }) => ({ id: t.id, day: t.day, leaves: t.leaves, boatName: t.boat_name, extra: more.extra, extraUsd: more.extraUsd, left: (await freeSeats(t, part.from, part.to)).size }))) });
     }));
     app.get(`${at}/trips/:tripId`, limit('ticket-trip', 240, 10), answer(async (req, res) => {
@@ -341,7 +351,7 @@ module.exports = function createTicketChanges(o){
       const [y] = await choices(x.b, x.t, x.people, x.may.fault, req.params.tripId);
       if(!y) return no(res, 404, 'This trip can\u2019t be chosen any more.');
       const { b, people, may } = x, r = y.t.run, each = canSplit(b, people);
-      res.json({ ok:true, seats: x.people.length, old: x.people.map(p => p.seat), split: each, free: !!may.fault, waits: b.status === 'cancelled',
+      res.json({ ok:true, seats: x.people.length, old: x.people.map(p => p.seat), split: each, free: !!may.fault, unpaid: may.unpaid, waits: b.status === 'cancelled',
         // What each of them paid, and pays on this trip.
         people: each ? people.map(p => ({ id: p.id, name: p.name, seat: p.seat, usd: p.usd, paid: shareOf(people, [p], p.usd ? b.total_usd : b.total, p.usd), fare: rules.fare(r, y.part.from, y.part.to, { visitor: p.usd, child: p.child, infant: p.infant }) })) : undefined,
         extra: y.more.extra, extraUsd: y.more.extraUsd,

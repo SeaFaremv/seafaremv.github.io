@@ -685,6 +685,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
   });
   await t.test('staff', async t => {
+    const month = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 7); // the pages show this month
     const C = await crew(await signUp()), base = `/api/staff/${C.boatId}`;
     const list = async (token = C.token, more = '') => get(base + more, token);
     const byName = async (name, token) => (await list(token)).people.find(p => p.name === name);
@@ -705,13 +706,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await call('PUT', `${base}/people/${ali.id}/pay`, { token: C.token, body: { type: 'monthly', basic: 9000, local: true } })).status, 200);
       assert.equal((await byName('Ali')).pay.basic, 9000);
       assert.equal(/9000|"pay"/.test(JSON.stringify(await list(C.manager))), false);
-      assert.equal((await call('PUT', `${base}/people/${mona.id}/days/2026-12-01`, { token: C.manager, body: { status: 'work' } })).status, 404);
-      assert.equal((await call('PUT', `${base}/people/${ali.id}/days/2026-12-01`, { token: C.manager, body: { status: 'absent' } })).status, 200);
+      assert.equal((await call('PUT', `${base}/people/${mona.id}/days/${month}-01`, { token: C.manager, body: { status: 'work' } })).status, 404);
+      assert.equal((await call('PUT', `${base}/people/${ali.id}/days/${month}-01`, { token: C.manager, body: { status: 'absent' } })).status, 200);
       assert.equal((await call('PUT', `${base}/people/${ali.id}`, { token: A.token, body: { name: 'Z', job: 'crew' } })).status, 403);
       assert.equal((await call('PUT', `/api/staff/${A.boatId}/people/${ali.id}`, { token: A.token, body: { name: 'Z', job: 'crew' } })).status, 404);
     });
     await t.test('leave: asked by one, decided by another', async () => {
-      const ask = { id: 'leave-ali-1', kind: 'annual', from: '2026-12-10', to: '2026-12-12' }, ali = await byName('Ali');
+      const ask = { id: 'leave-ali-1', kind: 'annual', from: `${month}-10`, to: `${month}-12` }, ali = await byName('Ali');
       assert.equal((await post(base + '/leave', ask, C.staff)).status, 200);
       assert.equal((await post(base + '/leave', { ...ask, id: 'leave-bee-1', personId: ali.id }, C.cy)).status, 403);
       assert.equal((await post(`${base}/leave/leave-ali-1/decide`, { approve: true }, C.staff)).status, 403);
@@ -724,7 +725,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(`${base}/leave/leave-mona-1/decide`, { approve: true }, C.manager)).status, 404); // not their own
     });
     await t.test('a paid salary stays as it was; the owner and the manager see it, staff do not', async () => {
-      const ali = await byName('Ali'), pay = `${base}/pay/2026-12`;
+      const ali = await byName('Ali'), pay = `${base}/pay/${month}`;
       const of = async () => (await get(pay, C.token)).people.find(p => p.id === ali.id);
       assert.deepEqual([(await of()).slip.absence, (await of()).slip.net], [300, 9000 - 300]); // ticked as Maldivian before; no pension is taken off now
       assert.equal((await get(base + '/me', C.staff)).slips.length, 0);
@@ -740,7 +741,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal(seen.find(p => p.id === ali.id).slip.net, 7700);
       assert.ok(seen.every(p => all.some(x => x.id === p.id)));
       assert.equal((await call('PUT', `${pay}/${ali.id}`, { token: C.manager, body: { paid: false } })).status, 403);
-      const m = await get(`/api/money/${C.boatId}/2026-12`, C.token);
+      const m = await get(`/api/money/${C.boatId}/${month}`, C.token);
       assert.deepEqual([m.total.pay, m.total.profit], [8700, -8700]);
     });
     await t.test('crew papers: photo scrambled, warning before they end', async () => {

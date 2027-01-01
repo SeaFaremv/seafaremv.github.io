@@ -790,7 +790,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const to = can.sell || can.board ? await payTo(t) : {}; // for what a customer gets
       if(!can.sell) delete to.bank;
       const people = isLead(req.session) && ['open', 'sea'].includes(t.status) ? aboard : undefined;
-      res.json({ ok:true, can, canSell: can.sell, counterOpen: (await switches.all()).boatTickets, takesParcels: t.takes_parcels, people, ...to, trip: { ...trips[0], ...boardingOf(t), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), held: heldSeats(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
+      res.json({ ok:true, can, canSell: can.sell, ticketRules: rules.ticketRules(t.ticket_rules), counterOpen: (await switches.all()).boatTickets, takesParcels: t.takes_parcels, people, ...to, trip: { ...trips[0], ...boardingOf(t), registration: (t.fleet && t.fleet.registration) || '', layout: layoutOf(t), held: heldSeats(t), oldSeats: t.sold && !!t.layout && JSON.stringify(t.layout) !== JSON.stringify(t.seats) },
         bookings: can.sell || can.board ? await changes.forStaff(t, rows, await bookingsWhere(rows, t.organization_id), can.sell) : [], taken: seats.map(x => ({ seat: x.seat, leg: x.leg, bookingId: x.booking_id })), parcels: can.cargo ? parcels.map(showParcel) : [], crew: aboard.filter(p => CREW.includes(p.job) && !p.away.length).map(p => ({ name: p.name, job: p.job })) });
     }));
     // Who sails this one trip.

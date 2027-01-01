@@ -207,8 +207,10 @@ const holdUntil = (trip, hours, now) => new Date(Math.min(now + hours * 3600000,
    before the trip leaves counts as early and as too late, how much money goes
    back, and whether the trip can be changed or the money given back at all.
    charge, chargeUsd: kept by the boat for each passenger who paid in MVR or USD,
-   only when the customer cancels. What the boat cancels goes back in full. */
-const TICKET_RULES = { changes: true, refunds: true, early: 24, late: 3, pctEarly: 100, pctLate: 50, charge: 0, chargeUsd: 0 };
+   only when the customer cancels. What the boat cancels goes back in full.
+   unpaidCancel, unpaidMoved: a booking that is not paid yet may go on another
+   trip at its own price when the boat cancels the trip or changes its time. */
+const TICKET_RULES = { changes: true, refunds: true, early: 24, late: 3, pctEarly: 100, pctLate: 50, charge: 0, chargeUsd: 0, unpaidCancel: true, unpaidMoved: true };
 const EARLY_HOURS = [6, 12, 24, 48, 72], LATE_HOURS = [1, 2, 3, 6, 12], CHANGE_DAYS = 30;
 const ticketRules = stored => ({ ...TICKET_RULES, ...(stored || {}) });
 function cleanTicketRules(raw){
@@ -219,7 +221,17 @@ function cleanTicketRules(raw){
   const charge = v.charge || 0, chargeUsd = v.chargeUsd || 0, sum = n => typeof n === 'number' && n >= 0 && n <= 10000 && Math.round(n * 100) / 100 === n;
   if(!sum(charge) || !sum(chargeUsd)) return { error: 'Enter the refund charge as an amount, like 50.' };
   if(v.pctLate > v.pctEarly) return { error: 'Later can\u2019t give more money back than earlier.' };
-  return { data: { changes: v.changes, refunds: v.refunds, early: v.early, late: v.late, pctEarly: v.pctEarly, pctLate: v.pctLate, charge, chargeUsd } };
+  const unpaidCancel = v.unpaidCancel === undefined || v.unpaidCancel, unpaidMoved = v.unpaidMoved === undefined || v.unpaidMoved; // an older page doesn't send them
+  if(typeof unpaidCancel !== 'boolean' || typeof unpaidMoved !== 'boolean') return { error: 'Something went wrong. Try again.' };
+  return { data: { changes: v.changes, refunds: v.refunds, early: v.early, late: v.late, pctEarly: v.pctEarly, pctLate: v.pctLate, charge, chargeUsd, unpaidCancel, unpaidMoved } };
+}
+// A booking nobody paid yet: 'cancelled' or 'moved' when it may go on another
+// trip because of the boat, or null. There is no money to give back. The rules
+// are those of the boat now. `b`: { ended (by the trip), moved, boarded }.
+function unpaidMay(b, trip, stored, now = Date.now()){
+  const r = ticketRules(stored), at = leavesAt(trip);
+  if(b.ended) return r.unpaidCancel && now < at + CHANGE_DAYS * 86400000 ? 'cancelled' : null;
+  return b.moved && r.unpaidMoved && !b.boarded && trip.status === 'open' && now < at ? 'moved' : null;
 }
 // { change, pct, fault }: may they go on another trip, how many percent of the
 // money goes back, and is it because of the boat: 'moved' or 'cancelled'. Then
@@ -261,5 +273,5 @@ function cleanParcel(raw, run){
 module.exports = {
   HOLD_HOURS, BOARD_MINS, boards, boardsAt, boardingOpen, mayBoardEarly, PUBLIC_MAX, COUNTER_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
   leavesAt, LATEST, overdue, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
-  TICKET_RULES, CHANGE_DAYS, ticketRules, cleanTicketRules, ticketMay, TWINS, placeOf, sameStop, sameIslands, atollMissing,
+  TICKET_RULES, CHANGE_DAYS, ticketRules, cleanTicketRules, ticketMay, unpaidMay, TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

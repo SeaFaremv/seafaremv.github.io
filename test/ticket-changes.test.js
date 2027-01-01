@@ -208,6 +208,45 @@ test('changing plans', { skip: !local && 'set TEST_DATABASE_URL to a local datab
     assert.equal((await ok('GET', s, O.token)).refunds.find(r => r.id === y.id).asked, true);
   });
 
+  await t.test('not paid yet: when the boat cancels or moves the trip', async () => {
+    const mine = { 7711111: Sana, 7722222: Riza }, book = async (id, mobile, seat, mvr = {}) => { const r = await sell(id, mobile, [seat], mvr); await q('UPDATE speed_bookings SET paid_at = NULL, method = NULL WHERE id = $1', [r.id]); return r; };
+    const set = async more => ok('PUT', `${s}/rules`, O.token, { ...(await ok('GET', s, O.token)).ticketRules, ...more }), may = async (x, who) => { const m = (await see(x, who)).may; return [m.fault, m.change, m.pct, m.refund, m.unpaid]; };
+    // Cancelled: another trip at the old price, and nothing to give back.
+    const id = await trip(42.1), to = await trip(56, 'route-dear1'), x = await book(id, '7711111', '1'), y = await book(id, '7722222', '2');
+    await q("UPDATE speed_bookings SET public = true, status = 'held', keep_until = now() + interval '1 hour' WHERE id = $1", [y.id]); // booked in the app
+    assert.deepEqual(await may(x, Sana), [null, false, 0, 0, true]);
+    await ok('POST', `${s}/trips/${id}/cancel`, O.token, { reason: 'Bad weather' });
+    assert.deepEqual([await may(x, Sana), (await ok('GET', '/api/customer/tickets', Sana)).tickets.find(b => b.code === x.code).choose, (await open(id)).bookings.every(b => b.canChoose)], [['cancelled', true, 0, 0, true], true, true]);
+    await soon(async () => (await told('customer:7711111')).some(n => n.title === 'Your trip is cancelled' && /due to bad weather\. You have nothing to pay\. Do you want to go on another trip\? Open it to choose\.$/.test(n.body)));
+    assert.equal((await call('POST', `${T}${x.code}/refund`, Sana, bank)).status, 409);
+    for(const [b, who, seat] of [[x, Sana, '11'], [y, Riza, '12']]){ const list = await ok('GET', `${T}${b.code}/trips/${to}`, who); assert.deepEqual([list.unpaid, list.extra], [true, 0]); await ok('POST', `${T}${b.code}/move`, who, { tripId: to, seats: [seat] }); }
+    const a = await row(x), b = await row(y);
+    assert.deepEqual([a.status, a.keep_until, a.paid_at, Number(a.total), a.trip_id, await seatsOf(x)], ['booked', null, null, 100, to, [`${to}:11`]]); // kept like a booking of the boat
+    assert.deepEqual([b.status, b.keep_until > new Date(), b.paid_at, b.trip_id], ['held', true, null, to]); // paid in time, like one of the app
+    await soon(async () => (await told('customer:7711111')).some(n => n.title === 'Your booking is for another trip now' && /MVR 100\. Open it to pay\.$/.test(n.body)));
+    // Another time: it goes along, with time to pay. Another trip, or cancel it.
+    await q("UPDATE speed_bookings SET keep_until = now() + interval '2 minutes' WHERE id = $1", [y.id]);
+    await ok('PUT', `${s}/trips/${to}/time`, O.token, at(57));
+    assert.deepEqual([await may(x, Sana), (await see(x, Sana)).movedFrom !== undefined, (await row(y)).keep_until > new Date(Date.now() + 36e5)], [['moved', true, 0, 0, true], true, true]);
+    await soon(async () => (await told('customer:7711111')).some(n => /Your booking goes along\. If it doesn\u2019t suit you, open it to choose another trip or cancel\.$/.test(n.body)));
+    await ok('POST', `${T}${y.code}/slip`, Riza, { photo }); // a slip is looked at first
+    assert.deepEqual([(await may(y, Riza))[1], (await call('POST', `${T}${y.code}/move`, Riza, { tripId: id, seats: ['1'] })).status], [false, 409]);
+    // Switched off, for bookings there are already too.
+    await set({ unpaidMoved: false });
+    assert.deepEqual((await may(x, Sana)).slice(0, 2), [null, false]);
+    assert.equal((await call('GET', `${T}${x.code}/trips`, Sana)).status, 409);
+    await ok('POST', `${T}${x.code}/cancel`, Sana, {});
+    assert.deepEqual((await may(x, Sana)).slice(0, 2), [null, false]); // their own cancelling is the end
+    await set({ unpaidCancel: false });
+    const id2 = await trip(42.3), z = await book(id2, '7711111', '1');
+    await ok('POST', `${s}/trips/${id2}/cancel`, O.token, {});
+    assert.deepEqual([(await may(z, Sana)).slice(0, 2), (await open(id2)).bookings[0].canChoose], [[null, false], undefined]);
+    await soon(async () => (await told('customer:7711111')).some(n => /You have nothing to pay\.$/.test(n.body)));
+    await set({ unpaidMoved: true, unpaidCancel: true });
+    assert.equal((await may(z, Sana))[1], true);
+    assert.equal((await call('PUT', `${s}/rules`, O.token, { ...rules.TICKET_RULES, unpaidCancel: 'no' })).status, 400);
+  });
+
   await t.test('a group goes on over several trips', async () => {
     const id = await trip(44), a = await trip(57), c = await trip(58, 'route-dear1'), x = await sell(id, '7711111', ['1', '2', '3']), P = T + x.code;
     await ok('POST', `${s}/trips/${id}/cancel`, O.token, {});

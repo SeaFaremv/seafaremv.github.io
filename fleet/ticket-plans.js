@@ -41,6 +41,7 @@ function planTop(data, many){
       ${c.off ? `<div class="fl-stop"><b>${t('That trip does not go any more')}</b>${t('The boat gives the difference back. Your ticket stays as it is.')}</div>` : may.signIn ? planButtons(data) : c.hasSlip ? '' : toPay({ ...b, total: c.extra, totalUsd: c.extraUsd, hasSlip: c.hasSlip, slipRefused: c.refused, keepUntil: c.keepUntil, byBoat: false }, { data: { ...data, signIn: false, rules: null }, seats, many, known: known.filter(y => y[1]), ask: known.filter(y => !y[1]).map(y => y[3] === 'Amount, USD' ? usdWord(y[0]) : fmtMoney(y[0])).join(' + '), copyRow })}
       ${c.hasSlip || may.signIn ? '' : sfBtn(t('Keep my old trip'), `${arDo('plandrop', b.code)} style="width:100%;margin-bottom:14px;"`)}`;
   }
+  if(may.unpaid && data.movedFrom) return `<div class="fl-card plan-card"><b class="week-name">${t('The boat changed the time')}</b><p class="sub" style="margin:4px 0 ${may.change ? 12 : 0}px;">${esc(tf('Before: {a}. Now: {b}.', { a: `${dayName(data.movedFrom.day)}, ${data.movedFrom.leaves}`, b: `${dayName(x.day)}, ${x.leaves}` }))} ${t(b.hasSlip ? 'Your booking goes along. Once the boat has approved your payment you can also choose another trip or a refund.' : may.change ? 'Your booking goes along. If it doesn\u2019t suit you, choose another trip at the same price, or cancel the booking below.' : 'Your booking goes along. If it doesn\u2019t suit you, cancel it below.')}</p>${may.change ? planButtons(data) : ''}</div>`;
   if(may.fault === 'moved' && b.status !== 'cancelled') return `<div class="fl-card plan-card"><b class="week-name">${t('The boat changed the time')}</b><p class="sub" style="margin:4px 0 12px;">${esc(tf('Before: {a}. Now: {b}.', { a: `${dayName(data.movedFrom.day)}, ${data.movedFrom.leaves}`, b: `${dayName(x.day)}, ${x.leaves}` }))} ${t('Your ticket goes along, so you don\u2019t have to do anything. If it doesn\u2019t suit you:')}</p>${planButtons(data)}</div>`;
   return data.late && b.status !== 'cancelled' ? lateNote() : '';
 }
@@ -55,7 +56,7 @@ function planUnder(data){
 // A cancelled ticket with money in it: choose, wait for the money, or got it.
 function planCancelled(data){
   const { may, back, ticket: b } = data, n = bothWord(b.refund, b.refundUsd);
-  if(!back) return '';
+  if(!back) return may && may.unpaid && may.change ? `<div class="fl-card plan-card"><b class="week-name">${t('Do you still want to go?')}</b><p class="sub" style="margin:4px 0 12px;">${esc(tf('Choose another trip at the same price: {n}. You pay after you have chosen.', { n: bothWord(b.total, b.totalUsd) }))}</p>${planButtons(data)}</div>` : '';
   if(b.refunded) return `<div class="fl-card plan-card"><b class="week-name">${esc(tf('You got {n} back', { n }))}</b>${back.slip && !may.signIn ? `<div id="slip-box" style="margin-top:10px;">${sfBtn(t('See the transfer slip'), `${arDo('backslip', b.code)} style="width:100%;"`)}</div>` : ''}</div>`;
   if(back.asked) return `<div class="fl-card plan-card"><b class="week-name">${esc(tf('{n} is on its way', { n }))}</b><p class="sub" style="margin:4px 0 0;">${t('The boat transfers it to your account and adds the slip. You see it here.')}</p>${back.to ? `${sfSums([[t('Account name'), back.to.name], back.to.number ? [t('Account number'), back.to.number] : null, back.to.usd ? [t('USD account number'), back.to.usd] : null])}${sfBtn(t('Correct the account'), `${arDo('moneyback', b.code)} style="width:100%;"`)}` : ''}</div>`;
   return `<div class="fl-card plan-card"><b class="week-name">${t(may.change ? 'What would you like?' : 'Your money goes back')}</b><p class="sub" style="margin:4px 0 12px;">${esc(may.change ? tf('Go on another trip for free, or get {n} back.', { n }) : tf('You get {n} back. Write the account to send it to.', { n }))}</p>
@@ -63,7 +64,7 @@ function planCancelled(data){
 }
 function otherTrips(data, code){
   const i = data.days.indexOf(data.day), to = d => d ? arDo('planday', d) : 'disabled';
-  const more = x => x.extra || x.extraUsd ? tf('{n} more', { n: bothWord(x.extra, x.extraUsd) }) : t(data.free ? 'Free' : 'No extra cost');
+  const more = x => x.extra || x.extraUsd ? tf('{n} more', { n: bothWord(x.extra, x.extraUsd) }) : t(data.unpaid ? 'Same price' : data.free ? 'Free' : 'No extra cost');
   const few = x => x.left > 0 && x.left < data.seats && data.split;
   const card = x => { const off = (x.left < data.seats && !few(x)) || (data.agent && x.extra + x.extraUsd > 0); return `<button type="button" class="fl-card fl-tap trip-shade" ${off ? 'disabled' : arDo('plantrip', `${code}|${x.id}`)}><div class="fl-top"><b class="trip-time">${x.leaves}</b><div><b>${esc(x.boatName)}</b><small>${esc(x.left >= data.seats && off ? t('Costs more. Call the boat.') : few(x) ? tf('Room for {n} of your {m}', { n: x.left, m: data.seats }) : more(x))}</small></div>${x.left ? fleetPill(x.left >= data.seats ? 'delivered' : 'pending', countOf(x.left, '1 seat left', '{n} seats left')) : fleetPill('bad', t('Full'))}</div></button>`; };
   return `${sfBack(arGo('ticket', code), t('My ticket'))}<h2>${t('Go on another trip')}</h2><p class="sub">${esc(`${sfWay([data.from, data.to])}, ${countOf(data.seats, '1 seat', '{n} seats')}`)}</p>
@@ -81,7 +82,7 @@ function otherSeats(data, arg){
   return `${sfBack(arGo('other', code), t('Back'))}<h2>${t('Pick your new seats')}</h2><p>${esc(`${sfWay([x.stops[x.from], x.stops[x.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p>
     ${some.length ? `<details class="sf-details plan-who" ${part || plan2.open ? 'open' : ''}><summary>${esc(tf('Who goes on this trip? {n} of {m}', { n: goes, m: data.seats }))}</summary>${sfList(some.map(row))}<p class="fl-hint" style="margin:0 0 14px;">${t(data.waits ? 'The others can choose another trip after this, or a refund.' : 'The others keep their seats on the old trip.')}</p></details>` : ''}
     <div class="fl-card">${pickMap(x.layout, taken, plan2.seats, 'planpick')}${seatWords('Yours')}</div>
-    <p class="fl-hint" style="margin:0 0 12px;">${esc(cost ? tf('This trip costs {n} more. You pay that first, and keep your old ticket until the boat has approved it.', { n: bothWord(extra, extraUsd) }) : t(data.waits ? 'It costs nothing extra.' : 'It costs nothing extra. Your old seats go back on sale.'))}</p>
+    <p class="fl-hint" style="margin:0 0 12px;">${esc(cost ? tf('This trip costs {n} more. You pay that first, and keep your old ticket until the boat has approved it.', { n: bothWord(extra, extraUsd) }) : t(data.unpaid ? 'The price stays the same. You pay after this.' : data.waits ? 'It costs nothing extra.' : 'It costs nothing extra. Your old seats go back on sale.'))}</p>
     ${sfBtn(!goes ? t('Choose who goes') : left() ? tf('Pick {n} more', { n: left() }) : cost ? t('Continue to payment') : part ? tf('{n} of {m} go on this trip', { n: goes, m: data.seats }) : t('Go on this trip'), `${arDo('plansave', arg)} ${left() || !goes ? 'disabled' : ''}`, 'btn-primary btn-lg')}`;
 }
 const planRoom = data => data.trip.left;
@@ -108,8 +109,8 @@ const planDo = {
   planpick: n => { const most = planGoes(planNow()); if(!most) return; plan2.seats = plan2.seats.includes(n) ? plan2.seats.filter(x => x !== n) : [...plan2.seats, n].slice(-most); passenger.draw(); },
   plansave: async (arg, b) => {
     const [code, tripId] = arg.split('|'), data = planNow(), x = data.trip, goes = planGoes(data), rest = data.seats - goes, { extra, extraUsd } = planCost(data), cost = extra || extraUsd;
-    if(!cost && !(await passenger.ask('Go on this trip?', `${sfWay([x.stops[x.from], x.stops[x.to]])}\n${dayName(x.day)}, ${x.leaves}, ${x.boatName}\n${tf('Seat {n}', { n: plan2.seats.join(', ') })}${rest ? `\n\n${tf(goes === 1 ? '1 of you goes on this trip.' : '{n} of you go on this trip.', { n: goes })} ${t(data.waits ? 'The others choose after this.' : 'The others stay on the old trip.')}` : ''}`, rest ? 'Yes, make their ticket' : 'Yes, change my ticket'))) return;
-    const r = await passenger.send('POST', openPath(`/tickets/${code}/move`), { tripId, seats: plan2.seats, ...(rest && { people: data.people.filter(p => plan2.who.includes(p.id)).map(p => p.id) }) }, { button: b, say: cost ? 'Seats kept for you' : rest ? 'Their ticket is ready' : 'Your ticket is changed' });
+    if(!cost && !(await passenger.ask('Go on this trip?', `${sfWay([x.stops[x.from], x.stops[x.to]])}\n${dayName(x.day)}, ${x.leaves}, ${x.boatName}\n${tf('Seat {n}', { n: plan2.seats.join(', ') })}${rest ? `\n\n${tf(goes === 1 ? '1 of you goes on this trip.' : '{n} of you go on this trip.', { n: goes })} ${t(data.waits ? 'The others choose after this.' : 'The others stay on the old trip.')}` : ''}`, rest ? 'Yes, make their ticket' : data.unpaid ? 'Yes, change my booking' : 'Yes, change my ticket'))) return;
+    const r = await passenger.send('POST', openPath(`/tickets/${code}/move`), { tripId, seats: plan2.seats, ...(rest && { people: data.people.filter(p => plan2.who.includes(p.id)).map(p => p.id) }) }, { button: b, say: cost ? 'Seats kept for you' : rest ? 'Their ticket is ready' : data.unpaid ? 'Your booking is changed' : 'Your ticket is changed' });
     plan2.seats = [];
     if(!r){ plan2.who = null; passenger.draw(); return; }
     noSlip(); passenger.stale();
@@ -150,18 +151,23 @@ function changeCard(b){
 }
 // Money that has to go back: where to, or that the customer still chooses.
 function refundCard(b, data){
+  if(b.status === 'cancelled' && b.canChoose){
+    drawTicketPicture(b, data);
+    return sendLinkCard('Not paid, the customer can choose', 'Nothing has to go back. They can go on another trip at the same price, on their booking. Send them the link:');
+  }
   if(b.status !== 'cancelled' || b.agent || !(b.refund + b.refundUsd > 0)) return '';
   const copy = (label, v) => `<button type="button" class="fl-line" ${arDo('copy', v)}><div><small>${t(label)}</small><b>${esc(v)}</b></div><span class="end">${t('Copy')}</span></button>`, to = b.refundTo;
   if(b.refundedAt) return '';
   const unchecked = !b.paidAt && b.hasSlip ? `<div class="fl-stop"><b>${t('The payment was never checked')}</b>${t('The customer sent a slip, but nobody approved it. Look at it before you give money back.')}</div>` : '';
   if(to) return `${unchecked}${sfGroup(t('Send the money to'))}${sfList([copy('Account name', to.name), to.number ? copy('Account number', to.number) : '', to.usd ? copy('USD account number', to.usd) : '', b.refund ? copy('Amount, MVR', String(b.refund)) : '', b.refundUsd ? copy('Amount, USD', String(b.refundUsd)) : ''].filter(Boolean))}${b.abroad ? `<div class="fl-stop"><b>${t('Call the customer before you pay')}</b>${t('Their number is from abroad, so we couldn\u2019t check who wrote this account.')}</div>` : ''}`;
   drawTicketPicture(b, data);
-  return `${unchecked}<div class="fl-card send-card"><b class="week-name">${t(b.ended === 'trip' ? 'The customer chooses' : 'No account yet')}</b><p class="sub" style="margin:2px 0 12px;">${t(b.ended === 'trip' ? 'Another trip for free, or a refund. They do it on their ticket. Send them the link:' : 'The customer writes the bank account on their ticket. Send them the link:')}</p>
-    <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('viber')}>${appIcon('viber')}Viber</button></div><div class="fl-pair" style="margin:0;">${sfBtn(t('Save as image'), arDo('picture'))}${sfBtn(t('Another way'), arDo('share'))}</div></div>`;
+  return unchecked + (b.ended === 'trip' ? sendLinkCard('The customer chooses', 'Another trip for free, or a refund. They do it on their ticket. Send them the link:') : sendLinkCard('No account yet', 'The customer writes the bank account on their ticket. Send them the link:'));
 }
+const sendLinkCard = (title, words) => `<div class="fl-card send-card"><b class="week-name">${t(title)}</b><p class="sub" style="margin:2px 0 12px;">${t(words)}</p>
+    <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('viber')}>${appIcon('viber')}Viber</button></div><div class="fl-pair" style="margin:0;">${sfBtn(t('Save as image'), arDo('picture'))}${sfBtn(t('Another way'), arDo('share'))}</div></div>`;
 // The message with the link of a cancelled ticket.
 const cancelledWords = (b, x) => [`${t(b.ended === 'trip' ? 'The boat cancelled your trip' : 'Your ticket is cancelled')}: ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}, ${x.boatName}`,
-  `${b.ended === 'trip' ? tf('Choose another trip for free, or get {n} back:', { n: bothWord(b.refund, b.refundUsd) }) : tf('Write the account for your {n}:', { n: bothWord(b.refund, b.refundUsd) })} ${pageLink('t/' + b.code)}`].join('\n');
+  `${b.canChoose ? t('You have nothing to pay. Choose another trip at the same price:') : b.ended === 'trip' ? tf('Choose another trip for free, or get {n} back:', { n: bothWord(b.refund, b.refundUsd) }) : tf('Write the account for your {n}:', { n: bothWord(b.refund, b.refundUsd) })} ${pageLink('t/' + b.code)}`].join('\n');
 const changeDo = {
   copy: v => copyText(v),
   sailed: async (id, b) => {
@@ -199,7 +205,7 @@ const ruleSettings = createArea({
   on: {
     rulechanges: (v, b) => saveRule({ changes: v === 'on' }, b), rulerefunds: (v, b) => saveRule({ refunds: v === 'on' }, b),
     ruleearly: v => saveRule({ early: +v }), rulelate: v => saveRule({ late: +v }), pctearly: v => saveRule({ pctEarly: +v }), pctlate: v => saveRule({ pctLate: +v }),
-    rulecharge: chargeForm,
+    rulecharge: chargeForm, ruleuncancel: (v, b) => saveRule({ unpaidCancel: v === 'on' }, b), ruleunmoved: (v, b) => saveRule({ unpaidMoved: v === 'on' }, b),
   },
 });
 // What is kept for each person when the customer cancels.
@@ -221,10 +227,14 @@ function ruleScreen(data){
   const pick = (id, act, label, list, v, word) => `<div><label for="${id}">${esc(label)}</label><select id="${id}" ${arDo(act)}>${list.map(n => `<option value="${n}" ${n === v ? 'selected' : ''}>${esc(word(n))}</option>`).join('')}</select></div>`;
   const hours = n => n === 1 ? t('1 hour') : tf('{n} hours', { n }), pct = n => n ? `${n}%` : t('Nothing'), some = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
   return `<p class="sub">${t('What customers can do with a paid ticket when their plans change. They see it before they pay and on their ticket.')}</p>
-    ${sfList([onOff('rulechanges', r.changes, 'Change to another trip', 'Free, one time, on the same way'), onOff('rulerefunds', r.refunds, 'Refunds', 'They cancel the ticket and write their bank account')])}
+    ${r.unpaidCancel === undefined ? '' : sfGroup(t('Paid tickets'))}    ${sfList([onOff('rulechanges', r.changes, 'Change to another trip', 'Free, one time, on the same way'), onOff('rulerefunds', r.refunds, 'Refunds', 'They cancel the ticket and write their bank account')])}
     ${r.changes || r.refunds ? `<div class="sf-card"><div class="sf-two">${pick('rule-early', 'ruleearly', t('Early is before'), [6, 12, 24, 48, 72].filter(n => n > r.late), r.early, hours)}${pick('rule-late', 'rulelate', t('Nothing from'), [1, 2, 3, 6, 12].filter(n => n < r.early), r.late, hours)}</div>
       ${r.refunds ? `<div class="sf-two">${pick('rule-pct-early', 'pctearly', t('Refund, early'), [...new Set([...some, r.pctEarly])].filter(n => n >= r.pctLate).sort((a, b) => a - b), r.pctEarly, pct)}${pick('rule-pct-late', 'pctlate', t('Refund, after that'), [...new Set([...some, r.pctLate])].filter(n => n <= r.pctEarly).sort((a, b) => a - b), r.pctLate, pct)}</div>` : ''}</div>` : ''}
     ${r.refunds && r.charge !== undefined ? sfList([sfLine(t('Refund charge'), chargeWords(r) || t('No charge when a customer cancels'), '', arDo('rulecharge'))]) : ''}
+    ${r.unpaidCancel === undefined ? '' : `${sfGroup(t('Bookings not paid yet'))}${sfList([
+      onOff('ruleuncancel', r.unpaidCancel, 'You cancel the trip', r.unpaidCancel ? 'They can go on another trip at the same price' : 'The booking ends, and they have nothing to pay'),
+      onOff('ruleunmoved', r.unpaidMoved, 'You change the day or time', r.unpaidMoved ? 'The booking goes along. They can also choose another trip at the same price, or cancel' : 'The booking goes along. They can only cancel it')])}
+    <p class="fl-hint" style="margin:0 0 14px;">${t('Switch on to let them choose another trip, for 30 days, on the same way. These two work at once, also for bookings you have already.')}</p>`}
     ${sfGroup(t('What customers see'))}<div class="fl-card">${ruleTable(r)}</div>
     <p class="fl-hint" style="margin:0 0 14px;">${t('New rules are for tickets booked from now on. Tickets already booked keep the rules the customer saw. You and your managers can always allow more: open the ticket to move it or give money back.')}</p>`;
 }

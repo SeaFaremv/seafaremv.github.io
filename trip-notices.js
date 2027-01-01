@@ -5,6 +5,8 @@ const dayWord = day => { const d = new Date(`${day}T00:00:00Z`); return Number.i
 const count = (n, one, many) => n === 1 ? `1 ${one}` : `${n} ${many}`;
 const money = (mvr, usd) => [Number(mvr) > 0 && `MVR ${Number(mvr)}`, Number(usd) > 0 && `USD ${Number(usd)}`].filter(Boolean).join(' and ');
 
+const { ticketRules } = require('./booking-rules');
+
 module.exports = function createTripNotices({ sql, notify, onTrip }){
   const { tell, send, leadsOf, whoOf, personOf } = notify;
   const tripUrl = t => `/fleet/#go/${t.boat_id}/${t.id}`, ticketUrl = code => `/customer/#t/${code}`;
@@ -76,7 +78,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     refused: b => ['Payment slip not accepted', `${b.trip}. Send another slip to keep your seats.`],
     cancelled: b => ['Booking cancelled', `${b.trip}. ${b.back ? `${b.back} ${b.on_account ? 'is taken off your account' : b.agent ? 'is on your account now' : 'will be given back'}.${b.agent ? '' : ' Open it to write the account for your money.'}` : 'Call the boat if you have a question.'}`],
     repaid: b => ['Your money is given back', `${b.back}. ${b.trip}. Open it to see the transfer.`],
-    other: b => ['Your ticket is for another trip now', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it for the QR code.`],
+    other: b => b.paid_at || b.slip ? ['Your ticket is for another trip now', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it for the QR code.`] : ['Your booking is for another trip now', `${b.trip}. ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay.`],
     notother: b => ['The boat did not accept the slip', `It was for changing to another trip. Your ticket is still for ${b.trip}.`],
     changed: b => ['Your booking has changed', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it to see your seats.`],
   };
@@ -124,17 +126,19 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
   const crewWho = async t => (await onTrip(t.organization_id, [t]))[0].map(p => personOf(p.id));
   const newTrip = (t, session) => tell(async () => send(await crewWho(t), { url: tripUrl(t), title: `New trip: ${way(t.run.stops)}`, body: `${when(t)}, ${t.boat_name}.`, ref: `new:${t.id}` }, await whoOf(session)));
   // The bookings are read before the trip is cancelled, as they end with it.
-  const bookedOn = t => sql`SELECT code, mobile, public, agent, on_account, collect, from_stop, to_stop, (paid_at IS NOT NULL OR (agent IS NULL AND slip IS NOT NULL)) AS paid FROM speed_bookings WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
+  const bookedOn = t => sql`SELECT code, mobile, public, agent, on_account, collect, from_stop, to_stop, (paid_at IS NOT NULL OR (agent IS NULL AND slip IS NOT NULL)) AS paid, (slip IS NULL AND guest_slip IS NULL AND guest_paid_at IS NULL) AS unsent FROM speed_bookings WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
   const changed = (t, bookings, session, leaves, missed, reason) => tell(async () => {
     // "Bad weather" goes into a sentence: "cancelled due to bad weather".
     const due = reason ? ` due to ${/^[A-Z][a-z]/.test(reason) ? reason[0].toLowerCase() + reason.slice(1) : reason}` : '';
     const gone = (b, yours) => `${yours} to ${t.run.stops[b.to_stop]} from ${t.run.stops[b.from_stop]} on ${dayWord(t.day)} at ${t.leaves} is cancelled${due}.`;
+    const { unpaidCancel, unpaidMoved } = ticketRules(t.ticket_rules);
     for(const b of bookings){
+      const notPaid = leaves ? ` Your booking goes along.${b.unsent ? ` If it doesn\u2019t suit you, open it to ${unpaidMoved ? 'choose another trip or cancel' : 'cancel'}.` : ''}` : ` You have nothing to pay${b.agent && !b.unsent ? ' to the boat' : ''}.${unpaidCancel && !b.agent ? ' Do you want to go on another trip? Open it to choose.' : ''}`;
       const trip = `${way(t.run.stops, b.from_stop, b.to_stop)}, ${dayWord(t.day)}, ${t.boat_name}`;
       const title = leaves ? 'Your trip leaves at another time' : `Your ${b.paid ? 'paid ' : ''}trip is cancelled`;
       const back = b.on_account ? ' It is taken off your account.' : b.agent ? ' What you paid is on your account now.' : ' Do you want to reschedule or take a refund? Open it to choose.';
       if(b.agent && b.mobile !== b.agent && (b.paid || b.collect)) await send([`customer:${b.mobile}`], { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.` : `${gone(b, 'Your trip')} Ask the agent who booked it for you.` });
-      await send(readersOf(b), { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.${b.paid ? ' Your ticket goes along. If it doesn\u2019t suit you, open it to choose another trip or request a refund.' : ''}` : `${gone(b, b.paid ? 'Your paid trip' : 'Your trip')}${b.paid ? back : ''}` });
+      await send(readersOf(b), { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.${b.paid ? ' Your ticket goes along. If it doesn\u2019t suit you, open it to choose another trip or request a refund.' : notPaid}` : `${gone(b, b.paid ? 'Your paid trip' : 'Your trip')}${b.paid ? back : notPaid}` });
     }
     await send([...await leadsOf(t.organization_id, t.boat_id), ...await crewWho(t)], {
       url: tripUrl(t), title: leaves ? `${t.boat_name}: trip now leaves at ${leaves}` : `${t.boat_name}: trip cancelled`,
