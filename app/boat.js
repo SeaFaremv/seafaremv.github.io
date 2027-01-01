@@ -13,7 +13,9 @@ const startBoat = (() => {
   const rnd = n => { const x = Math.sin(n * 127.1) * 43758.5453; return x - Math.floor(x); };
   function size(){
     const d = Math.min(devicePixelRatio || 1, 2);
-    W = innerWidth; H = innerHeight; L = Math.min(300, Math.max(Math.min(210, W * .56), W * .2));
+    // The screen as it is drawn. An iPhone's home screen app says a shorter
+    // innerHeight when it opens, and the boat then sat above its own foam.
+    W = el.clientWidth || innerWidth; H = el.clientHeight || innerHeight; L = Math.min(300, Math.max(Math.min(210, W * .56), W * .2));
     el.style.setProperty('--boat', `${L}px`);
     canvas.width = W; canvas.height = H; // water and foam are soft: no need for every dot of the screen
     // The boat is sharp. It is drawn once and then only moved, as a layer of its own.
@@ -196,14 +198,15 @@ const startBoat = (() => {
   }
   let going = true;
   const loop = now => { if(!going) return; draw(now); requestAnimationFrame(loop); };
-  textures(); size(); addEventListener('resize', size);
+  textures(); size(); const fit = new ResizeObserver(() => { if(el.clientWidth && (el.clientWidth !== W || el.clientHeight !== H)){ size(); draw(last); } });
+  fit.observe(el);
   // The foam is already there in the first picture.
   for(let i = 0; i < 40; i++) move(40, (W - L) / 2, H / 2, 1);
   draw(performance.now());
   canvas.style.opacity = 1;
   if(!still) requestAnimationFrame(loop);
   return { open(screen){
-    const done = () => { going = false; removeEventListener('resize', size); screen.remove(); };
+    const done = () => { going = false; fit.disconnect(); screen.remove(); };
     if(still || document.hidden) return done();
     screen.classList.add('open');
     from = performance.now();
