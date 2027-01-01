@@ -64,6 +64,7 @@ const passenger = createArea({
     const from = trip4.agent ? more => `/api/agent${more}` : openPath; // an agent sees the boats that added them
     if(agentSource(view, arg)) return agentSource(view, arg);
     if(planSource(view, arg)) return planSource(view, arg);
+    if(hireSource(view, arg)) return hireSource(view, arg);
     if(view === 'trips') return from(`/trips?from=${encodeURIComponent(trip4.from)}&to=${encodeURIComponent(trip4.to)}&day=${trip4.day}${boat && `&${boat}`}`);
     if(view === 'seats'){ const [id, a, b] = arg.split('|'); return from(`/trips/${id}?from=${a}&to=${b}`); }
     if(view === 'ticket') return openPath(`/tickets/${arg}`);
@@ -71,11 +72,13 @@ const passenger = createArea({
     if(view === 'signin') return [];
     return from(`/stops${boat && `?${boat}`}`);
   },
-  screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket, mine: myTicketList, other: (...a) => otherTrips(...a), otherseats: (...a) => otherSeats(...a), signin: customerSignIn, agent: agentHome, agentbookings: agentBookings, agentcompany: agentCompany, agentpay: agentPay, agentpayment: agentPayment },
+  screens: { '': searchScreen, trips: foundTrips, seats: publicSeats, ticket: publicTicket, mine: myTicketList, other: (...a) => otherTrips(...a), otherseats: (...a) => otherSeats(...a), signin: customerSignIn, hire: (...a) => hireAskScreen(...a), hireboats: (...a) => hireBoats(...a), agent: agentHome, agentbookings: agentBookings, agentcompany: agentCompany, agentpay: agentPay, agentpayment: agentPayment },
   on: {
     ...agentDoes,
     // Another trip, or the money back (ticket-plans.js, which is loaded later).
     ...Object.fromEntries(['plansign', 'plan', 'planday', 'plantrip', 'planpick', 'planwho', 'plansave', 'plandrop', 'backslip', 'moneyback'].map(k => [k, (...a) => planDo[k](...a)])),
+    // A whole boat (hire.js, which is loaded later).
+    ...Object.fromEntries(['hireboat', 'hireagain', 'hiretake', 'hiredrop', 'hirelose', 'hiredate'].map(k => [k, (...a) => hireDoes[k](...a)])),
     pick: n => { trip4.seats = trip4.seats.includes(n) ? trip4.seats.filter(x => x !== n) : [...trip4.seats, n]; if(trip4.seats.length > passenger.get(passenger.paths()[0]).trip.most) trip4.seats.shift(); passenger.draw(); },
     day: d => { trip4.day = d; passenger.go('trips'); },
     pickday: d => { if(d && d >= todayHere()){ trip4.day = d; passenger.go('trips'); } },
@@ -131,7 +134,7 @@ function openPassengerPage(parts){
   if(agent) passenger.show(_tokens.customer ? AGENT_VIEWS[parts[1] || ''] ?? 'agent' : 'signin', _tokens.customer ? parts[2] : 'agent');
   else if(parts[0] === 'my') passenger.show(_tokens.customer ? 'mine' : 'signin');
   else if(parts[0] === 't') passenger.show('ticket', (parts[1] || '').toUpperCase());
-  else { if(trip4.boat !== (parts[1] || '')) Object.assign(trip4, { boat: parts[1] || '', from: '', to: '', fromIn: '', toIn: '' }); passenger.show(''); }
+  else { if(trip4.boat !== (parts[1] || '')) Object.assign(trip4, { boat: parts[1] || '', from: '', to: '', fromIn: '', toIn: '' }); passenger.show(parts[2] === 'hire' ? 'hire' : ''); }
   passenger.stale(); passenger.clear(); passenger.draw();
 }
 function customerSignIn(){
@@ -139,11 +142,11 @@ function customerSignIn(){
   return `${sfBack(passenger.arg ? arGo('ticket', passenger.arg) : arDo('open', ''), t('Back'))}<h2>${t(passenger.arg && !paying.plan ? 'Sign in to pay' : 'Sign in')}</h2><p>${t(passenger.arg && paying.plan ? 'Use the mobile number this ticket was booked with.' : 'Use your mobile number.')}</p><div id="customer-gate"></div>`;
 }
 function myTicketList(data){
-  const pill = b => b.choose ? fleetPill('pending', t('Choose')) : b.status === 'cancelled' ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : fleetPill('pending', t('Not paid'));
-  const line = b => sfLine(sfWay([b.from, b.to]), `${dayName(b.day)}, ${b.leaves}, ${countOf(b.seats, '1 seat', '{n} seats')}, ${b.boatName}`, pill(b), arDo('open', `t/${b.code}`));
+  const pill = b => b.choose ? fleetPill('pending', t('Choose')) : b.status === 'cancelled' ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : b.hire && b.hire.got ? fleetPill('delivered', t('Deposit paid')) : fleetPill('pending', t('Not paid'));
+  const line = b => sfLine(listedWay(b), `${dayName(b.day)}, ${b.leaves}, ${b.hire ? hireWhole(b.seats) : countOf(b.seats, '1 seat', '{n} seats')}, ${b.boatName}`, pill(b), arDo('open', `t/${b.code}`));
   const next = data.tickets.filter(b => b.choose || (b.day >= data.today && b.status !== 'cancelled')), old = data.tickets.filter(b => !next.includes(b)), me = customerNow() || {};
   return `${sfBack(arDo('open', ''), t('Back'))}<h2>${t('My tickets')}</h2><p>${esc([me.name, me.mobile].filter(Boolean).join(', '))}</p>
-    ${sfList(next.map(line)) || sfEmpty(t('No trips booked with this number.'))}${old.length ? sfGroup(t('Earlier and cancelled')) + sfList(old.map(line)) : ''}
+    ${hireWaiting(data)}${sfList(next.map(line)) || ((data.hires || []).length ? '' : sfEmpty(t('No trips booked with this number.')))}${old.length ? sfGroup(t('Earlier and cancelled')) + sfList(old.map(line)) : ''}
     <div class="fl-stack">${sfBtn(t('Book a speedboat'), arDo('open', 'book'))}<button type="button" class="btn-link" ${arDo('noticeset')}>${t('Notification settings')}</button><button type="button" class="btn-link" ${arDo('signout')}>${t('Log out')}</button></div>`;
 }
 const findForm = data => `<form id="public-find" class="sf-card" novalidate>${placeFields(trip4, [[['from', 'From'], ['to', 'To']]], data.stops)}<label for="find-day">${t('Date')}</label><input type="date" id="find-day" value="${esc(trip4.day || data.today)}" min="${data.today}">
@@ -154,7 +157,7 @@ function searchScreen(data){
     ${data.closed ? `<div class="fl-stop"><b>${t('Booking by agents is not open right now')}</b></div>` : data.stops.length ? findForm(data) : sfEmpty(t('The boats that added you have no trips on sale right now.'))}`;
   const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2));
   return `<h2>${t('Book a speedboat')}</h2>${closed || `<p>${t('Pick your seats and pay by bank transfer.')}</p>
-    ${findForm(data)}`}
+    ${findForm(data)}${hireButton(data)}`}
     <form id="public-code"><label for="code-text">${t('Have a ticket code?')}</label><div class="sf-two"><input type="text" id="code-text" autocapitalize="characters" autocomplete="off" maxlength="14"><button type="submit" class="btn btn-ghost">${t('Open')}</button></div></form>
     ${mine.length ? sfGroup(t('My tickets')) + sfList(mine.map(x => sfLine(x.title.split(', ')[0], `${dayName(x.day)}, ${spaced(x.code)}`, '', arDo('open', `t/${x.code}`)))) : ''}
     <button type="button" class="btn btn-ghost" ${arDo('open', '')} id="book-back">${t('Back to the first page')}</button>`;
@@ -164,7 +167,7 @@ passenger.wire = root => {
   passengerWire(root);
   const gate = root.querySelector('#customer-gate');
   if(gate) renderPhoneGate(gate, passenger.arg === 'agent' ? AGENT_GATE : CUSTOMER_GATE);
-  wireAgent(root);
+  wireAgent(root); wireHire(root);
   const v = id => document.getElementById(id).value.trim();
   root.querySelector('#public-find')?.addEventListener('submit', e => {
     e.preventDefault();
@@ -174,7 +177,7 @@ passenger.wire = root => {
     if(!wrong) passenger.go('trips');
   });
   root.querySelector('#find-day')?.addEventListener('change', e => { trip4.day = e.target.value; });
-  wirePlaceFields(root);
+  if(!root.querySelector('#hire-ask')) wirePlaceFields(root);
   root.querySelector('#public-code')?.addEventListener('submit', e => { e.preventDefault(); const code = v('code-text').replace(/[^A-Za-z0-9]/g, '').toUpperCase(); if(code) location.hash = `t/${code}`; });
 };
 function foundTrips(data){
@@ -201,37 +204,38 @@ function publicTicket(data, code){
     return `${back}<h2>${t('Parcel')}: ${esc(p.what)}</h2><p>${esc(`${sfWay([x.stops[p.from], x.stops[p.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p>
       <div class="fl-card"><ol class="trip-steps" style="margin-bottom:0;">${steps.map((s, i) => `<li class="${i <= now ? 'done' : ''}">${t(PARCEL_NAMES[s])}</li>`).join('')}</ol></div>${sfSums([[t('From'), p.sender], [t('To'), p.receiver]])}`;
   }
-  const b = data.ticket, live = b.status !== 'cancelled', off = x.status === 'cancelled', sea = x.status === 'sea';
-  if(live && !mine) keepTicket({ code: b.code, title: sfWay([x.stops[b.from], x.stops[b.to]]), day: x.day });
-  const pill = !live ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : fleetPill('pending', t('Not paid'));
+  if(data.hire && !data.ticket) return hireRequestPage(data);
+  const b = data.ticket, hired = data.hire, live = b.status !== 'cancelled', off = x.status === 'cancelled', sea = x.status === 'sea';
+  if(live && !mine) keepTicket({ code: b.code, title: bookedWay(x, b), day: x.day });
+  const pill = !live ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : hired && hired.got ? fleetPill('delivered', t('Deposit paid')) : fleetPill('pending', t('Not paid'));
   const copyRow = (label, v) => `<button type="button" class="fl-line" ${arDo('copy', v)}><div><small>${t(label)}</small><b>${esc(v)}</b></div><span class="end">${t('Copy')}</span></button>`;
   // What to pay into which account. A currency without an account: call the boat.
   const accounts = [[b.total, data.bank.number, 'Account number', 'Amount, MVR'], [b.totalUsd, data.bank.usd, 'USD account number', 'Amount, USD']].filter(x => x[0]);
-  const seats = b.people.map(p => p.seat).join(', '), many = countOf(b.people.length, '1 seat', '{n} seats');
+  const seats = b.people.map(p => p.seat).join(', '), many = hired ? hireWhole(b.people.length) : countOf(b.people.length, '1 seat', '{n} seats');
   const known = accounts.filter(x => x[1]), ask = accounts.filter(x => !x[1]).map(x => x[3] === 'Amount, USD' ? usdWord(x[0]) : fmtMoney(x[0])).join(' + ');
   const track = live && x.status !== 'done' && data.tracking ? `<a class="btn btn-ghost btn-track" href="${esc(data.tracking)}" target="_blank" rel="noopener noreferrer">${uiIcon('pin')}${t('Track the boat')}</a>` : '';
   const under = sea || x.status === 'done' ? `<p class="fl-hint" style="margin:0 0 12px;">${esc(x.status === 'done' ? t('This trip is finished.') : x.step % 2 ? tf('The boat has left {place}.', { place: x.stops[(x.step - 1) / 2] }) : tf('The boat is at {place}.', { place: x.stops[x.step / 2] }))}</p>` : '';
-  const people = sfList(b.people.map(p => sfLine(p.name, [tf('Seat {n}', { n: p.seat }), p.infant ? t('infant') : p.child ? t('child') : '', g && !mine && !g.collect ? '' : p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(', '), p.boarded ? fleetPill('in_transit', t('On board')) : '')));
+  const people = sfList(b.people.map(p => sfLine(p.name, hired ? tf('Seat {n}', { n: p.seat }) : [tf('Seat {n}', { n: p.seat }), p.infant ? t('infant') : p.child ? t('child') : '', g && !mine && !g.collect ? '' : p.fare ? priceWord(p.fare, p.usd) : t('free')].filter(Boolean).join(', '), p.boarded ? fleetPill('in_transit', t('On board')) : '')));
   // The ticket fits one screen: a card, and what can be done with it.
   const card = live && b.paid && {
-      way: sfWay([x.stops[b.from], x.stops[b.to]]), when: `${dayName(x.day)}, ${x.leaves}`, side: pill,
-      rows: [[t('Name'), b.name], [t('Boat'), x.boatName], [t('Leaves from'), leavesFrom(x.stops[b.from], data.place)], [t('Seats'), seatsWord(b.people)],
+      way: bookedWay(x, b), when: `${dayName(x.day)}, ${x.leaves}`, side: pill,
+      rows: [[t('Name'), b.name], [t('Boat'), x.boatName], [t('Leaves from'), leavesFrom(x.stops[b.from], data.place)], hired ? [t('Private hire'), countOf(b.people.length, '1 guest', '{n} guests')] : [t('Seats'), seatsWord(b.people)],
         x.boards && x.status === 'open' && b.from === 0 ? [t('Boarding starts'), `${x.boards.day === x.day ? '' : `${dayName(x.boards.day)}, `}${x.boards.time}`] : null, g ? [t('Booked by'), g.name] : [t('Paid'), bothWord(b.total, b.totalUsd)]],
       qr: qrPicture('SEAFARE:' + b.code), code: spaced(b.code), under: [t('Show this when you board.')],
     };
   if(card) return `${back}${under}${planTop(data, many)}${ticketCard(card)}
     ${mine ? `${track}${agentSend(data, card)}${agentSums(data)}` : `<div class="fl-pair" style="margin:0 0 12px;">${track}${sfBtn(t('Send the ticket'), arDo('share', b.code))}</div>`}
-    <details class="sf-details"><summary>${t('Passengers')} (${b.people.length})</summary>${people}</details>${planParts(data)}${planUnder(data)}${contact}`;
+    <details class="sf-details"><summary>${t('Passengers')} (${b.people.length})</summary>${people}</details>${planParts(data)}${hired ? hireUnder(data) : planUnder(data)}${contact}`;
   return `${back}
-    <div class="fl-top" style="margin-bottom:12px;"><div><h2 style="margin:0;">${esc(sfWay([x.stops[b.from], x.stops[b.to]]))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${pill}</div>
-    ${under}${live ? planTop({ ...data, change: null, may: data.may && data.may.unpaid ? data.may : null }) : ''}
+    <div class="fl-top" style="margin-bottom:12px;"><div><h2 style="margin:0;">${esc(bookedWay(x, b))}</h2><small>${esc(`${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</small></div>${pill}</div>
+    ${under}${live ? planTop({ ...data, change: null, may: data.may && (data.may.unpaid || hired) ? data.may : null }) : ''}
     ${live && data.place ? sfSums([[t('Leaves from'), leavesFrom(x.stops[b.from], data.place)]]) : ''}${track}
-    ${!live ? `<div class="fl-stop"><b>${t(off ? 'The boat cancelled this trip' : 'This booking is cancelled')}</b>${off && x.reason ? `${esc(tf('Reason: {why}', { why: x.reason }))}. ` : ''}${b.ended === 'late' ? `${t('It was not paid in time.')}${g && g.guestPaid ? ` ${mine ? t('Give the guest\u2019s money back.') : esc(tf('Ask {name} to give your money back.', { name: g.name }))}` : ''}` : g && !mine ? t('Ask the agent who booked it for you.')   : data.back ? '' : data.may && data.may.unpaid && b.ended === 'trip' ? t('You have nothing to pay.') : b.refund + b.refundUsd ? esc(tf(g ? g.onAccount ? '{n} is taken off your account.' : '{n} is on your account now.' : b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>${planCancelled(data)}${planParts(data)}` : ''}
+    ${!live ? `<div class="fl-stop"><b>${t(off && !(hired && b.ended !== 'trip') ? 'The boat cancelled this trip' : hired ? 'This hire is cancelled' : 'This booking is cancelled')}</b>${off && x.reason && !(hired && b.ended !== 'trip') ? `${esc(tf('Reason: {why}', { why: x.reason }))}. ` : ''}${b.ended === 'late' ? `${t('It was not paid in time.')}${g && g.guestPaid ? ` ${mine ? t('Give the guest\u2019s money back.') : esc(tf('Ask {name} to give your money back.', { name: g.name }))}` : ''}` : g && !mine ? t('Ask the agent who booked it for you.')   : data.back ? '' : data.may && data.may.unpaid && b.ended === 'trip' ? t('You have nothing to pay.') : b.refund + b.refundUsd ? esc(tf(g ? g.onAccount ? '{n} is taken off your account.' : '{n} is on your account now.' : b.refunded ? 'You got {n} back.' : 'You get {n} back. Call the boat.', { n: bothWord(b.refund, b.refundUsd) })) : ''}</div>${planCancelled(data)}${planParts(data)}` : ''}
     ${live && !b.paid && g && mine && agentCollects(data) ? agentCollects(data) : live && !b.paid && g && !mine && g.collect ? g.guestPaid ? `<div class="fl-card"><b class="week-name">${esc(tf('{name} has your payment', { name: g.name }))}</b><p class="sub" style="margin:4px 0 0;">${esc(tf('Your ticket shows here as soon as {name} has paid the boat.', { name: g.name }))}</p></div>` : toPay(b, { data, seats, many, known, ask, copyRow }) : live && !b.paid && g && !mine ? `<div class="fl-card"><b class="week-name">${esc(tf('{name} has not paid for these seats yet', { name: g.name }))}</b><p class="sub" style="margin:4px 0 0;">${t('Your ticket shows here as soon as it is paid.')}</p></div>` : live && !b.paid ? (mine && g.guestPaid ? `<p class="slip-ok">${fleetPill('delivered', t('The guest has paid you'))}</p>${sfGroup(t('Now pay the boat'))}` : '') + toPay(b, { data, seats, many, known, ask, copyRow }) : ''}
     ${b.boards && !off && x.status !== 'done' && !b.people.every(p => p.boarded) ? `<div class="fl-card ticket-code board-code">${qrPicture('SEAFARE:' + b.code)}<b>${esc(spaced(b.code))}</b><small>${t('You can also board first and pay later. Show this when you board.')}</small></div>` : ''}
-    ${mine ? agentSums(data) : ''}${live && !b.paid && data.rules ? ruleBox(data.rules) : ''}
-    ${live && !b.paid && data.signIn ? '' : sfGroup(t('Passengers')) + people}
-    ${contact}<div class="fl-stack">${live && !b.paid && !b.hasSlip && !data.signIn && !b.people.some(p => p.boarded) && (!g || mine) ? sfBtn(t('Cancel the booking'), arDo('cancel', `${b.code}${g && (g.guestSlip || g.guestPaid) ? '|guest' : ''}`), 'btn-danger') : ''}</div>`;
+    ${mine && !hired ? agentSums(data) : ''}${hired ? hireUnder(data) : live && !b.paid && data.rules ? ruleBox(data.rules) : ''}
+    ${hired || (live && !b.paid && data.signIn) ? '' : sfGroup(t('Passengers')) + people}
+    ${contact}<div class="fl-stack">${live && !b.paid && !(hired && hired.got) && !b.hasSlip && !data.signIn && !b.people.some(p => p.boarded) && (!g || mine) ? sfBtn(t('Cancel the booking'), arDo('cancel', `${b.code}${g && (g.guestSlip || g.guestPaid) ? '|guest' : ''}`), 'btn-danger') : ''}</div>`;
 }
 // Why a slip was not taken. Nothing of it was uploaded.
 function slipRefusal(wrong, why = 'It was not uploaded, because it does not match this booking.'){
@@ -243,7 +247,7 @@ function slipRefusal(wrong, why = 'It was not uploaded, because it does not matc
 function toPay(b, { data, seats, many, known, ask, copyRow }){
   // Who gets the money and looks at the slip: the boat, or the agent of the guest.
   const to = data.agent && !data.agent.mine ? data.agent : null;
-  const total = `<div class="fl-card pay-total"><span>${t('To pay')}</span><b>${esc(bothWord(b.total, b.totalUsd))}</b><span>${esc(`${many}: ${seats}`)}</span></div>`;
+  const h = data.hire, total = `<div class="fl-card pay-total"><span>${h ? esc(h.got ? t('Left to pay') : h.deposit ? tf('Deposit to pay, {n}%', { n: h.pct }) : t('To pay')) : t('To pay')}</span><b>${esc(bothWord(b.total, b.totalUsd))}</b><span>${esc(h ? many : `${many}: ${seats}`)}</span></div>`;
   const wrong = b.slipRefused ? `<div class="fl-stop"><b>${to ? esc(tf('{name} did not accept the slip', { name: to.name })) : t('The boat did not accept the slip')}</b>${t('Check the payment and send a photo of the right slip.')}</div>` : '';
   const before = b.keepUntil ? `<div class="fl-stop"><b>${esc(tf('Pay before: {time}', { time: fleetWhen(b.keepUntil) }))}</b>${t('Send the money by bank transfer, then send a photo of the slip here.')}</div>` : '';
   if(b.hasSlip) return `<div class="fl-card"><b class="week-name">${to ? esc(tf('Thank you. {name} is checking your payment.', { name: to.name })) : t('Thank you. The boat is checking your payment.')}</b><p class="sub" style="margin:4px 0 0;">${to ? t('Your ticket shows here after that.') : t('Your ticket shows here as soon as the boat approves it.')}</p></div>${total}`;

@@ -5,12 +5,13 @@ const dayWord = day => { const d = new Date(`${day}T00:00:00Z`); return Number.i
 const count = (n, one, many) => n === 1 ? `1 ${one}` : `${n} ${many}`;
 const money = (mvr, usd) => [Number(mvr) > 0 && `MVR ${Number(mvr)}`, Number(usd) > 0 && `USD ${Number(usd)}`].filter(Boolean).join(' and ');
 
-const { ticketRules } = require('./booking-rules');
+const { ticketRules } = require('./booking-rules'), { dueNow, stopsOf } = require('./hire-rules');
 
-module.exports = function createTripNotices({ sql, notify, onTrip }){
+module.exports = function createTripNotices({ sql, notify, onTrip, mayDo }){
   const { tell, send, leadsOf, whoOf, personOf } = notify;
   const tripUrl = t => `/fleet/#go/${t.boat_id}/${t.id}`, ticketUrl = code => `/customer/#t/${code}`;
-  const way = (stops, from = 0, to = stops.length - 1) => `${stops[from]} to ${stops[to]}`;
+  // There and back (a private hire): "Male to Maafushi and back".
+  const way = (stops, from = 0, to = stops.length - 1) => to - from === 2 && stops[from] === stops[to] ? `${stops[from]} to ${stops[from + 1]} and back` : `${stops[from]} to ${stops[to]}`;
   const when = t => [dayWord(t.day), t.leaves].filter(Boolean).join(', '); // a cargo trip may have no time
   const line = t => `${way(t.run.stops)}, ${when(t)}`;
   // An agent looks after what they booked for a guest.
@@ -58,7 +59,7 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
   // nobody here sold (booked in the app), or somebody who left, goes to the owner and the managers.
   const unpaid = t => tell(async () => {
     const rows = await sql`
-      SELECT b.name, b.total, b.total_usd, CASE WHEN b.sold_by LIKE 'owner:%' OR EXISTS (SELECT 1 FROM staff_people p WHERE 'person:' || p.id = b.sold_by AND p.left_at IS NULL) THEN b.sold_by END AS seller
+      SELECT b.name, b.total - CASE WHEN b.got_at IS NOT NULL THEN b.deposit ELSE 0 END AS total, b.total_usd - CASE WHEN b.got_at IS NOT NULL THEN b.deposit_usd ELSE 0 END AS total_usd, CASE WHEN b.sold_by LIKE 'owner:%' OR EXISTS (SELECT 1 FROM staff_people p WHERE 'person:' || p.id = b.sold_by AND p.left_at IS NULL) THEN b.sold_by END AS seller
       FROM speed_bookings b WHERE b.trip_id = ${t.id} AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.agent IS NULL AND b.total + b.total_usd > 0 ORDER BY b.created_at`;
     for(const seller of new Set(rows.map(b => b.seller))){
       const list = rows.filter(b => b.seller === seller), sum = k => Math.round(list.reduce((n, b) => n + Number(b[k]), 0) * 100) / 100;
@@ -69,8 +70,16 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
   });
 
   /* ---------------- Customers ---------------- */
+  // What is booked, and what is to pay: a hire is the whole boat and paid in parts.
+  const seatsOf = b => b.hire ? `The whole boat, ${count(b.seats, 'guest', 'guests')}` : count(b.seats, 'seat', 'seats');
+  const toPay = b => { const now = b.hire ? dueNow(b) : { mvr: b.total, usd: b.total_usd }; return money(now.mvr, now.usd); };
   const WORDS = {
-    issued: b => ['Ticket issued', `${b.trip}. ${count(b.seats, 'seat', 'seats')}. Open it for the QR code.`],
+    hired: b => b.paid_at ? ['Your private hire is booked', `${b.trip}. ${seatsOf(b)}. Open it for the QR code.`] : ['The boat accepted your hire', `${b.trip}. Pay ${toPay(b)}${Number(b.deposit) + Number(b.deposit_usd) > 0 ? ' as a deposit' : ''} within 24 hours to keep the boat. Open it to pay and send the slip.`],
+    deposit: b => ['Deposit received, the boat is yours', `${b.trip}. ${toPay(b)} is left to pay before boarding.`],
+    rest: b => ['Pay the rest before boarding', `${b.trip}. ${toPay(b)} is left to pay. Open it to pay and send the slip.`],
+    unpaid: b => ['Your hire has ended', `${b.trip}. It was not paid in time, so the boat is free again. Call the boat if you still want to go.`],
+    newdate: b => ['Your hire has a new date', `${b.trip}. ${b.paid_at || b.got_at ? 'What you paid counts for it.' : 'Open it to pay.'}`],
+    issued: b => ['Ticket issued', `${b.trip}. ${seatsOf(b)}. Open it for the QR code.`],
     booked: b => ['Seats booked for you', `${b.trip}. ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay.`],
     more: b => ['Seats added to your booking', `${b.trip}. Now ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay.`],
     owes: b => ['Please pay for your trip', `${b.trip}. ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. Open it to pay and send the slip.`],
@@ -114,31 +123,58 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
       refund: ['Money to give back', b.agent ? `${b.agent_name} cancelled ${b.name}. ${money(b.refund, b.refund_usd)} is on their account.` : `${b.name} wants ${money(b.refund, b.refund_usd)} back and wrote a bank account. ${seats}.`],
       account: ['Another account for the money back', `${b.name}, ${money(b.refund, b.refund_usd)}. Look at it again before you pay.`],
       other: ['Ticket changed to another trip', `${b.name}, ${count(b.seats, 'seat', 'seats')}, now ${seats}.`],
+      gone: ['Private hire cancelled', `${b.name} cancelled. The deposit stays with you. ${seats}.`],
+      unpaid: ['Private hire was not paid', `${b.name} did not pay within 24 hours, so the boat is free again. ${seats}.`],
       change: ['Payment slip to check', `${b.name} pays the difference to go on another trip. Now ${seats}.`],
     }[what];
     if(told){ await send([...await leadsOf(b.organization_id, b.boat_id), ...(what === 'change' ? [b.sold_by] : [])], { url: ofBooking(b), title: told[0], body: told[1] }); return; }
     await send([...await leadsOf(b.organization_id, b.boat_id), ...(what === 'slip' ? [b.sold_by] : [])], {
       url: ofBooking(b), title: what === 'slip' ? 'Payment slip to check' : b.agent ? `New booking by ${b.agent_name}` : what === 'more' ? 'Seats added to a booking' : 'New booking',
-      body: `${b.name}, ${count(b.seats, 'seat', 'seats')}, ${money(b.total, b.total_usd)}. ${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}.` });
+      body: `${b.name}, ${b.hire ? 'private hire' : count(b.seats, 'seat', 'seats')}, ${b.hire ? toPay(b) : money(b.total, b.total_usd)}. ${way(b.run.stops, b.from_stop, b.to_stop)}, ${when(b)}, ${b.boat_name}.` });
   });
+
+  /* ---------------- Private hire ---------------- */
+  // `h`: a request, before it is a trip. Who decides: the owner, the managers
+  // and staff of the boat who were allowed to.
+  const askLine = h => `${way(stopsOf(h.data))}, ${dayWord(h.data.day)}, ${h.data.leaves}`, hireUrl = h => `/fleet/#go/${h.boat_id}/hires`;
+  const priceOf = h => h.price === null ? '' : money(h.usd ? 0 : h.price, h.usd ? h.price : 0);
+  const askedOf = h => h.agent ? [`customer:${h.agent}`] : [`customer:${h.mobile}`, ...(h.public ? [`ticket:${h.code}`] : [])];
+  async function decidersOf(h){
+    const staff = (await sql`SELECT id FROM staff_people WHERE organization_id = ${h.organization_id} AND boat_id = ${h.boat_id} AND left_at IS NULL`).map(p => p.id);
+    return [...await leadsOf(h.organization_id, h.boat_id, false), ...(await mayDo(staff, 'hire')).map(personOf)];
+  }
+  const hireAsked = h => tell(async () => send(await decidersOf(h), { ref: `hire:${h.id}`, url: hireUrl(h), title: `${h.boat_name}: private hire to answer`, body: `${h.agent ? `${h.agent_name} for ` : ''}${h.name}, ${count(h.data.guests, 'guest', 'guests')}. ${askLine(h)}. ${priceOf(h) || 'You set the price'}. Answer within 24 hours.` }));
+  const hire = (h, what) => tell(async () => {
+    const trip = `${askLine(h)}, ${h.boat_name}.`, [title, body] = {
+      priced: ['The boat sent a price', `${priceOf(h)} for the whole boat. ${trip} Open it to accept within 24 hours.`],
+      refused: ['The boat can\u2019t do your hire', `${trip}${h.reason ? ` ${h.reason}.` : ''} Try another boat or time.`],
+      ended: h.reason === 'boat' ? ['No answer from the boat', `${trip} Your request has ended. Try another boat.`] : ['Your request has ended', `${trip} The price was not accepted in time. You can ask again.`],
+    }[what];
+    await send(askedOf(h), { title, body, url: ticketUrl(h.code) });
+    if(what === 'ended') await send(await decidersOf(h), { title: h.reason === 'boat' ? 'A private hire was not answered' : 'The customer did not answer your price', body: `${h.name}. ${trip} The request has ended.`, url: hireUrl(h) });
+  });
+  const hireAnswer = (h, yes) => tell(async () => send(await decidersOf(h), { title: yes ? `${h.name} accepted your price` : h.status === 'asked' ? `${h.name} took the hire request back` : `${h.name} did not accept your price`, body: `${priceOf(h) ? `${priceOf(h)}. ` : ''}${askLine(h)}, ${h.boat_name}.${yes ? ' The boat is kept for 24 hours until it is paid.' : ''}`, url: hireUrl(h) }));
+  const hireDate = (h, to) => tell(async () => send(await decidersOf(h), { title: `${h.agent ? h.agent_name : h.name} asks for a new date`, body: `${way(stopsOf(h.data))}, ${h.boat_name}. New date: ${dayWord(to.day)}, ${to.leaves}. Open the trip to change it.`, url: `/fleet/#go/${h.boat_id}/${h.id}` }));
+  // The customer cancelled: the crew has no trip.
+  const hireOff = t => tell(async () => send((await onTrip(t.organization_id, [t]))[0].map(p => personOf(p.id)), { title: `${t.boat_name}: trip cancelled`, body: `${line(t)}. Private hire.`, url: tripUrl(t) }));
 
   /* ---------------- A trip is new, cancelled or leaves at another time ---------------- */
   const crewWho = async t => (await onTrip(t.organization_id, [t]))[0].map(p => personOf(p.id));
   const newTrip = (t, session) => tell(async () => send(await crewWho(t), { url: tripUrl(t), title: `New trip: ${way(t.run.stops)}`, body: `${when(t)}, ${t.boat_name}.`, ref: `new:${t.id}` }, await whoOf(session)));
   // The bookings are read before the trip is cancelled, as they end with it.
-  const bookedOn = t => sql`SELECT code, mobile, public, agent, on_account, collect, from_stop, to_stop, (paid_at IS NOT NULL OR (agent IS NULL AND slip IS NOT NULL)) AS paid, (slip IS NULL AND guest_slip IS NULL AND guest_paid_at IS NULL) AS unsent FROM speed_bookings WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
+  const bookedOn = t => sql`SELECT code, mobile, public, agent, on_account, collect, from_stop, to_stop, hire, (paid_at IS NOT NULL OR got_at IS NOT NULL OR (agent IS NULL AND slip IS NOT NULL)) AS paid, (slip IS NULL AND guest_slip IS NULL AND guest_paid_at IS NULL) AS unsent FROM speed_bookings WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
   const changed = (t, bookings, session, leaves, missed, reason) => tell(async () => {
     // "Bad weather" goes into a sentence: "cancelled due to bad weather".
     const due = reason ? ` due to ${/^[A-Z][a-z]/.test(reason) ? reason[0].toLowerCase() + reason.slice(1) : reason}` : '';
-    const gone = (b, yours) => `${yours} to ${t.run.stops[b.to_stop]} from ${t.run.stops[b.from_stop]} on ${dayWord(t.day)} at ${t.leaves} is cancelled${due}.`;
+    const gone = (b, yours) => `${yours} to ${b.hire ? b.hire.to : t.run.stops[b.to_stop]} from ${t.run.stops[b.from_stop]} on ${dayWord(t.day)} at ${t.leaves} is cancelled${due}.`;
     const { unpaidCancel, unpaidMoved } = ticketRules(t.ticket_rules);
     for(const b of bookings){
-      const notPaid = leaves ? ` Your booking goes along.${b.unsent ? ` If it doesn\u2019t suit you, open it to ${unpaidMoved ? 'choose another trip or cancel' : 'cancel'}.` : ''}` : ` You have nothing to pay${b.agent && !b.unsent ? ' to the boat' : ''}.${unpaidCancel && !b.agent ? ' Do you want to go on another trip? Open it to choose.' : ''}`;
+      const notPaid = leaves ? ` Your booking goes along.${b.unsent ? ` If it doesn\u2019t suit you, open it to ${unpaidMoved && !b.hire ? 'choose another trip or cancel' : 'cancel'}.` : ''}` : ` You have nothing to pay${b.agent && !b.unsent ? ' to the boat' : ''}.${unpaidCancel && !b.agent && !b.hire ? ' Do you want to go on another trip? Open it to choose.' : ''}`;
       const trip = `${way(t.run.stops, b.from_stop, b.to_stop)}, ${dayWord(t.day)}, ${t.boat_name}`;
       const title = leaves ? 'Your trip leaves at another time' : `Your ${b.paid ? 'paid ' : ''}trip is cancelled`;
-      const back = b.on_account ? ' It is taken off your account.' : b.agent ? ' What you paid is on your account now.' : ' Do you want to reschedule or take a refund? Open it to choose.';
+      const back = b.on_account ? ' It is taken off your account.' : b.agent ? ' What you paid is on your account now.' : b.hire ? ' Do you want a new date or a refund? Open it to choose.' : ' Do you want to reschedule or take a refund? Open it to choose.';
       if(b.agent && b.mobile !== b.agent && (b.paid || b.collect)) await send([`customer:${b.mobile}`], { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.` : `${gone(b, 'Your trip')} Ask the agent who booked it for you.` });
-      await send(readersOf(b), { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.${b.paid ? ' Your ticket goes along. If it doesn\u2019t suit you, open it to choose another trip or request a refund.' : notPaid}` : `${gone(b, b.paid ? 'Your paid trip' : 'Your trip')}${b.paid ? back : notPaid}` });
+      await send(readersOf(b), { url: ticketUrl(b.code), title, body: leaves ? `${trip}. The boat now starts at ${leaves}, not ${t.leaves}.${b.paid ? ' Your ticket goes along. If it doesn\u2019t suit you, open it to ' + (b.hire ? 'cancel with a full refund.' : 'choose another trip or request a refund.') : notPaid}` : `${gone(b, b.paid ? 'Your paid trip' : 'Your trip')}${b.paid ? back : notPaid}` });
     }
     await send([...await leadsOf(t.organization_id, t.boat_id), ...await crewWho(t)], {
       url: tripUrl(t), title: leaves ? `${t.boat_name}: trip now leaves at ${leaves}` : `${t.boat_name}: trip cancelled`,
@@ -222,6 +258,6 @@ module.exports = function createTripNotices({ sql, notify, onTrip }){
     await send([`customer:${mobile}`], { title, body, url: `/fleet/#agent/company/${organizationId}` });
   });
 
-  return { whoOf, boardAsked, boardLater, boardStarted, guest, guestSlip, agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, unpaid, booking, fromCustomer, newTrip, bookedOn, changed, again, happened, countsAsLeft, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
+  return { hireAsked, hire, hireAnswer, hireDate, hireOff, whoOf, boardAsked, boardLater, boardStarted, guest, guestSlip, agentSlip, agentMoney, agentAdded, dayWord, cargoSent, boarded, moved, unpaid, booking, fromCustomer, newTrip, bookedOn, changed, again, happened, countsAsLeft, crewChanged, assigned, salesAnswer, leaveAsked, leaveDecided, cargo };
 };
 module.exports.dayWord = dayWord;

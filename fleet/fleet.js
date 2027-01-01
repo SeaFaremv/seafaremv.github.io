@@ -342,6 +342,7 @@ function oneBoatSettings(panel){
       ${speed ? line('places', 'pin', 'Where the boat leaves from', 'The jetty or harbour at each island') : ''}
       ${line(speed ? 'times' : 'weeks', 'route', 'Trip settings', 'Add or remove daily and weekly trips')}
       ${speed ? line('parcelset', 'cargo', 'Parcels', 'Turn small parcels on or off') : ''}
+      ${speed ? line('hireset', 'speed', 'Private hire', 'What the whole boat costs, and the deposit') : ''}
       ${line('number', 'phone', 'Mobile number', state.settings.tripDefaults?.boatContacts || 'Same as the company')}
       ${line('details', speed ? 'speed' : 'fleet', 'Boat details', speed ? 'Registration, length and passengers' : 'Registration and length')}
       ${line('service', 'gear', 'Engines and service', 'Number of engines and when a service is due')}
@@ -359,7 +360,7 @@ function oneBoatSettings(panel){
   panel.querySelectorAll('[data-one]').forEach(x => x.addEventListener('click', async () => {
     const go = x.dataset.one;
     if(go === 'weeks'){ openPlan('weeks'); return; }
-    if(['seats', 'reserved', 'places', 'times', 'parcelset'].includes(go)){ openBookingSetting(go, CURRENT_BOAT_ID); return; }
+    if(['seats', 'reserved', 'places', 'times', 'parcelset', 'hireset'].includes(go)){ openBookingSetting(go, CURRENT_BOAT_ID); return; }
     if(!['details', 'service', 'papers'].includes(go)){ panel.scrollTop = 0; navigateToSettingsSubtab(go); return; }
     if(!(await loadFleetBoat()) && !fleetBoat()){ alert(t('Could not load. Check your connection and try again.')); return; }
     Object.assign(fleet, go === 'papers' ? { view: go, form: null } : { view: 'boat', form: { kind: go, fromMore: true } });
@@ -444,7 +445,7 @@ function tripsAndCrew(b){
     return some.map(p => p.name + (p.job === 'captain' ? ' (C)' : '') + away(p)).join(', ');
   };
   const trip = x => `<button type="button" class="fl-trip" data-fl-gotrip="${escapeHtml(`${b.id}|${b.kind}|${x.id}`)}"><div><b>${escapeHtml(sfWay(x.stops))}</b><small>${escapeHtml([x.day ? [fmtDMY(x.day), x.leaves].filter(Boolean).join(' ') : x.leaves,
-      x.seats ? tf('{a} of {b} seats', { a: x.sold, b: x.seats }) : '', x.parcels ? countOf(x.parcels, '1 parcel', '{n} parcels') : '', x.otherCrew && !x.crew && staffOn('crew') ? t('other crew') : ''].filter(Boolean).join(', '))}</small>${staffOn('crew') ? `<small class="fl-sails">${escapeHtml(sails(x))}</small>` : ''}${x.crew ? gapLine(x.crew) : ''}</div>${x.sea ? fleetPill('in_transit', t('At sea')) : ''}${uiIcon('chev', 'chev')}</button>`;
+      x.hire ? t('Private hire') : x.seats ? tf('{a} of {b} seats', { a: x.sold, b: x.seats }) : '', x.parcels ? countOf(x.parcels, '1 parcel', '{n} parcels') : '', x.otherCrew && !x.crew && staffOn('crew') ? t('other crew') : ''].filter(Boolean).join(', '))}</small>${staffOn('crew') ? `<small class="fl-sails">${escapeHtml(sails(x))}</small>` : ''}${x.crew ? gapLine(x.crew) : ''}</div>${x.sea ? fleetPill('in_transit', t('At sea')) : ''}${uiIcon('chev', 'chev')}</button>`;
   const person = p => `<div><span>${escapeHtml(t(JOB_NAMES[p.job]))}</span><b>${escapeHtml(p.name)}${p.lent ? `<small>${escapeHtml(tf('On {boat}, {days}', { boat: p.lent.boatName, days: p.lent.from === p.lent.to ? fmtDMY(p.lent.from) : `${fmtDMY(p.lent.from)} ${t('to')} ${fmtDMY(p.lent.to)}` }))}</small>` : ''}${p.away.map(a => `<small>${escapeHtml(`${t(DAY_NAMES[a.status])}, ${fmtDMY(a.day)}`)}</small>`).join('')}</b></div>`;
   return `<div class="fl-part"><h4>${t('Trips')}</h4>${b.trips.map(trip).join('') || `<p class="fl-hint">${t('No trip planned')}</p>`}</div>
     ${!staffOn() ? '' : `<div class="fl-part"><h4>${t('Staff')}</h4><div class="fl-stats">${b.crew.map(person).join('')}</div>${gapLine(b.crew)}

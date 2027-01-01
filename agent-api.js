@@ -14,7 +14,7 @@ const { answer, no, goodId, photoOf, LEADS, createNames } = require('./api-tools
 const { mobileKeys } = require('./access');
 const { maldivesDay, text, number } = require('./fleet-rules');
 const { sameStop } = require('./booking-rules');
-const { cleanAgent, reaches, priced, cleanBank, openTickets, TYPES, round } = require('./agent-rules');
+const { cleanAgent, reaches, priced, cleanBank, openTickets, TYPES, round } = require('./agent-rules'), { dueNow } = require('./hire-rules');
 
 module.exports = function createAgents({ sql, auth, encryptField, decryptField, booking, staff, switches, notices }){
   const { requireBoat, limit, customerOf } = auth, nameOf = createNames(sql);
@@ -95,11 +95,11 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
   const sumOf = (rows, organizationId, mobile) => { const s = rows.find(r => r.organization_id === organizationId && r.mobile === mobile) || NONE; return Object.fromEntries(Object.keys(NONE).map(k => [k, round(s[k])])); };
   const bookingsOf = (mobile, organizationId) => sql`
     SELECT b.code, b.name, b.from_stop, b.to_stop, b.total::float8 AS total, b.total_usd::float8 AS total_usd, b.commission::float8 AS commission, b.commission_usd::float8 AS commission_usd, b.refund::float8 AS refund, b.refund_usd::float8 AS refund_usd,
-      b.status, b.paid_at, b.on_account, b.slip IS NOT NULL AS has_slip, b.collect, b.guest_slip IS NOT NULL AS guest_slip, b.guest_paid_at, b.trip_id, b.id, t.day, t.leaves, t.run->'stops' AS stops, n.name AS boat_name, (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
+      b.status, b.paid_at, b.on_account, b.slip IS NOT NULL AS has_slip, b.collect, b.hire, b.deposit::float8 AS deposit, b.deposit_usd::float8 AS deposit_usd, b.got_at, b.guest_slip IS NOT NULL AS guest_slip, b.guest_paid_at, b.trip_id, b.id, t.day, t.leaves, t.run->'stops' AS stops, n.name AS boat_name, (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
     FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats n ON n.id = t.boat_id
     WHERE b.agent = ${mobile} AND (${organizationId}::text IS NULL OR t.organization_id = ${organizationId}) ORDER BY t.day < ${today()}, CASE WHEN t.day >= ${today()} THEN t.day END, t.day DESC, t.leaves LIMIT 200`;
   const showBooking = b => ({
-    id: b.id, tripId: b.trip_id, code: b.code, name: b.name, from: b.stops[b.from_stop], to: b.stops[b.to_stop], day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, status: b.status, paid: !!b.paid_at, onAccount: b.on_account, hasSlip: b.has_slip, collect: b.collect, guestSlip: b.guest_slip, guestPaid: !!b.guest_paid_at,
+    id: b.id, tripId: b.trip_id, code: b.code, name: b.name, from: b.stops[b.from_stop], to: b.hire ? b.hire.to : b.stops[b.to_stop], ...(b.hire && { hire: { back: b.hire.back, guests: b.hire.guests, got: !!b.got_at, now: (x => x.mvr + x.usd)(dueNow(b)), usd: b.hire.usd } }), day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, status: b.status, paid: !!b.paid_at, onAccount: b.on_account, hasSlip: b.has_slip, collect: b.collect, guestSlip: b.guest_slip, guestPaid: !!b.guest_paid_at,
     due: round(b.total - b.commission - b.refund), dueUsd: round(b.total_usd - b.commission_usd - b.refund_usd), commission: b.commission, commissionUsd: b.commission_usd,
   });
   const paymentsOf = (organizationId, mobile) => sql`SELECT id, amount::float8 AS amount, amount_usd::float8 AS "amountUsd", method, status, slip IS NOT NULL AS "hasSlip", made_by AS by, created_at AS at FROM agent_payments WHERE organization_id = ${organizationId} AND mobile = ${mobile} ORDER BY created_at DESC LIMIT 100`;
@@ -159,13 +159,14 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
       if(req.agent) next(); else no(res, 403, 'Write the name of your business first.');
     });
     const own = [signedIn, isAgent], often = limit('agent', 600, 10);
+    const { hires } = booking.forAgents;
     app.get(`${at}/me`, often, signedIn, answer(async (req, res) => {
       const [[me], links, all, set] = await Promise.all([
         sql`SELECT * FROM agents WHERE mobile = ${req.mobile}`,
         sql`SELECT l.*, o.boat_name AS company, o.contact_number FROM agent_links l JOIN organizations o ON o.id = l.organization_id WHERE l.mobile = ${req.mobile} AND o.status = 'active' ORDER BY company`,
         sums(null, req.mobile), switches.all(),
       ]);
-      res.json({ ok:true, mobile: req.mobile, today: today(), open: set.agentTickets, agent: me ? { name: me.name, business: me.business, type: me.type, bank: bankFor(me) } : null,
+      res.json({ ok:true, mobile: req.mobile, today: today(), open: set.agentTickets, hire: set.agentTickets && await hires.any({ agent: req.mobile }), agent: me ? { name: me.name, business: me.business, type: me.type, bank: bankFor(me) } : null,
         companies: links.map(l => ({ id: l.organization_id, company: l.company, contact: l.contact_number, ...showLink(l), ...sumOf(all, l.organization_id, l.mobile), maxSeats: l.seats })).filter(c => c.status !== 'gone' || c.owed || c.owedUsd) });
     }));
     app.put(`${at}/me`, limit('agent-me', 30, 60), signedIn, answer(async (req, res) => {
@@ -187,14 +188,14 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
         SELECT t.*, l.reach, l.islands, l.locals, b.name AS boat_name, b.seats, b.reserved AS boat_reserved, EXISTS (SELECT 1 FROM speed_seats x WHERE x.trip_id = t.id) AS sold
         FROM agent_links l JOIN organizations o ON o.id = l.organization_id JOIN speed_trips t ON t.organization_id = o.id JOIN boats b ON b.id = t.boat_id
         WHERE l.mobile = ${mobile} AND l.status = 'active' AND o.status = 'active' AND b.status = 'active' AND b.seats IS NOT NULL AND (l.boats IS NULL OR l.boats @> to_jsonb(t.boat_id))
-          AND t.status = 'open' AND t.step = 0 AND t.day >= ${today()} AND (${date}::text IS NULL OR t.day = ${date}) ORDER BY t.day, t.leaves LIMIT 3000`;
+          AND t.hire IS NULL AND t.status = 'open' AND t.step = 0 AND t.day >= ${today()} AND (${date}::text IS NULL OR t.day = ${date}) ORDER BY t.day, t.leaves LIMIT 3000`;
       return rows.filter(t => reaches(t, t.run.stops) && priced(t, t.run.fares));
     };
     // The trip and the terms, or null after answering. `v`: { from, to }.
     async function sellable(req, res, v){
       const t = await booking.forAgents.tripRow(req.params.tripId);
       const [l] = t ? await sql`SELECT * FROM agent_links WHERE organization_id = ${t.organization_id} AND mobile = ${req.mobile} AND status = 'active'` : [];
-      if(l && (!l.boats || l.boats.includes(t.boat_id)) && t.org_status === 'active' && t.boat_status === 'active' && reaches(l, t.run.stops, Number(v.from), Number(v.to)) && priced(l, t.run.fares, Number(v.from), Number(v.to))) return { t, link: { ...showLink(l), hasBank: !!(req.agent.bank_number || req.agent.bank_usd), organizationId: t.organization_id, business: req.agent.business } };
+      if(l && !t.hire && (!l.boats || l.boats.includes(t.boat_id)) && t.org_status === 'active' && t.boat_status === 'active' && reaches(l, t.run.stops, Number(v.from), Number(v.to)) && priced(l, t.run.fares, Number(v.from), Number(v.to))) return { t, link: { ...showLink(l), hasBank: !!(req.agent.bank_number || req.agent.bank_usd), organizationId: t.organization_id, business: req.agent.business } };
       no(res, 404, 'This trip is no longer here.');
       return null;
     }
@@ -213,9 +214,14 @@ module.exports = function createAgents({ sql, auth, encryptField, decryptField, 
       const body = { ...req.body, mobile: (req.body && req.body.mobile) || req.mobile }; // a guest without a number
       await booking.forAgents.sellRequest(res, x.t, body, false, { by: req.agent.business, agent: x.link });
     }));
+    /* A whole boat: the price is the boat's, never the agent's */
+    const asAgent = req => ({ mobile: req.mobile, business: req.agent.business });
+    app.get(`${at}/hire`, often, ...own, answer(async (req, res) => (await switches.all()).agentTickets ? hires.about(res, { agent: req.mobile }) : res.json({ ok:true, open: false, stops: [], today: today() })));
+    app.get(`${at}/hire/boats`, often, ...own, answer((req, res) => hires.findBoats(req, res, req.mobile)));
+    app.post(`${at}/hire`, limit('agent-book', 200, 60), ...own, answer((req, res) => hires.request(req, res, asAgent(req))));
     app.get(`${at}/bookings`, often, ...own, answer(async (req, res) => {
       await booking.forAgents.releaseAll();
-      res.json({ ok:true, today: today(), bookings: (await bookingsOf(req.mobile, null)).map(showBooking) });
+      res.json({ ok:true, today: today(), bookings: (await bookingsOf(req.mobile, null)).map(showBooking), hires: (await hires.waitingOf(req.mobile)).filter(h => h.agent) });
     }));
     // What a guest sent to the agent's own account: only the agent looks at it.
     app.get(`${at}/bookings/:code/slip`, often, ...own, answer(async (req, res) => {

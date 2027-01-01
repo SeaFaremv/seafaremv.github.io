@@ -15,7 +15,7 @@ const { maldivesDay } = require('./fleet-rules');
 const CODE_MINUTES = 10, CODE_TRIES = 5, WAIT_SECONDS = 60, CODES_AN_HOUR = 5;
 const STRANGERS_AN_HOUR = 100; // codes to numbers no boat has booked for
 
-module.exports = function createCustomers({ sql, auth, switches, staff, staffSignIn, hashSecret, verifySecret }){
+module.exports = function createCustomers({ sql, auth, hiresOf, switches, staff, staffSignIn, hashSecret, verifySecret }){
   async function ensureSchema(){
     await sql`
       CREATE TABLE IF NOT EXISTS customers (
@@ -149,12 +149,12 @@ module.exports = function createCustomers({ sql, auth, switches, staff, staffSig
       if(!mobile) return res.status(401).json({ ok:false, signedOut:true, error: 'Sign in again.' });
       const today = maldivesDay(Date.now());
       const rows = await sql`
-        SELECT b.code, b.agent, b.from_stop, b.to_stop, b.total, b.total_usd, b.status, b.paid_at, b.agent IS NULL AND b.status = 'cancelled' AND b.ended = 'trip' AND CASE WHEN b.paid_at IS NULL AND b.slip IS NULL THEN t.day >= ${today} AND COALESCE((SELECT o.ticket_rules->>'unpaidCancel' FROM organizations o WHERE o.id = t.organization_id), 'true') = 'true' ELSE b.refund + b.refund_usd > 0 AND b.refunded_at IS NULL AND b.refund_to IS NULL END AS choose, b.collect, CASE WHEN b.collect THEN b.guest_slip IS NOT NULL OR b.guest_paid_at IS NOT NULL ELSE b.slip IS NOT NULL END AS has_slip, t.day, t.leaves, t.run, n.name AS boat_name,
+        SELECT b.code, b.hire, b.got_at, b.agent, b.from_stop, b.to_stop, b.total, b.total_usd, b.status, b.paid_at, b.agent IS NULL AND b.status = 'cancelled' AND b.ended = 'trip' AND CASE WHEN b.paid_at IS NULL AND b.slip IS NULL THEN t.day >= ${today} AND COALESCE((SELECT o.ticket_rules->>'unpaidCancel' FROM organizations o WHERE o.id = t.organization_id), 'true') = 'true' ELSE b.refund + b.refund_usd > 0 AND b.refunded_at IS NULL AND b.refund_to IS NULL END AS choose, b.collect, CASE WHEN b.collect THEN b.guest_slip IS NOT NULL OR b.guest_paid_at IS NOT NULL ELSE b.slip IS NOT NULL END AS has_slip, t.day, t.leaves, t.run, n.name AS boat_name,
           (SELECT count(*)::int FROM speed_passengers p WHERE p.booking_id = b.id) AS seats
         FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id JOIN boats n ON n.id = t.boat_id
         WHERE b.mobile = ${mobile} AND (b.agent IS NULL OR (b.agent <> ${mobile} AND (b.paid_at IS NOT NULL OR b.collect))) AND NOT (b.status = 'held' AND b.keep_until IS NOT NULL AND b.keep_until < now())
         ORDER BY t.day < ${today}, CASE WHEN t.day >= ${today} THEN t.day END, t.day DESC, t.leaves LIMIT 50`;
-      res.json({ ok:true, today, tickets: rows.map(b => ({ code: b.code, from: b.run.stops[b.from_stop], to: b.run.stops[b.to_stop], day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, ...(!b.agent && { total: Number(b.total), totalUsd: Number(b.total_usd) }), status: b.status, paid: !!b.paid_at, hasSlip: b.has_slip, choose: b.choose })) });
+      res.json({ ok:true, today, hires: (await hiresOf(mobile)).filter(h => !h.agent), tickets: rows.map(b => ({ code: b.code, from: b.run.stops[b.from_stop], to: b.hire ? b.hire.to : b.run.stops[b.to_stop], hire: b.hire ? { back: b.hire.back, guests: b.hire.guests, got: !!b.got_at } : undefined, day: b.day, leaves: b.leaves, boatName: b.boat_name, seats: b.seats, ...(!b.agent && { total: Number(b.total), totalUsd: Number(b.total_usd) }), status: b.status, paid: !!b.paid_at, hasSlip: b.has_slip, choose: b.choose })) });
     }));
   }
   // Somebody signs up a boat with their customer number: the same PIN shows it

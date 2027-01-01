@@ -177,7 +177,7 @@ module.exports = function createNotify({ sql, auth, everyone, encryptField, decr
     app.post('/api/public/speed/tickets/:code/push', auth.limit('ticket-push', 60, 60), answer(async (req, res) => {
       const device = goodDevice(req.body && req.body.subscription), code = String(req.params.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
       if(!device) return no(res, 400, 'This phone can\u2019t get notifications.');
-      if(!(await sql`SELECT 1 FROM speed_bookings WHERE code = ${code} AND public`).length) return no(res, 404, 'We can\u2019t find that ticket. Check the code.');
+      if(!(await sql`SELECT 1 FROM speed_bookings WHERE code = ${code} AND public UNION ALL SELECT 1 FROM speed_hires WHERE code = ${code} AND public`).length) return no(res, 404, 'We can\u2019t find that ticket. Check the code.');
       await keepDevice(`ticket:${code}`, null, device);
       res.json({ ok:true });
     }));

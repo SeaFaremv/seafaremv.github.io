@@ -4,7 +4,7 @@ const owedPath = () => speedPath('/owed');
 const owedOne = id => ((booking.get(owedPath()) || {}).bookings || []).find(b => b.id === id);
 // Asked less than an hour ago: not again yet.
 const justAsked = b => !!b.remindedAt && Date.now() - new Date(b.remindedAt) < 3600000;
-const owedTrip = b => `${sfWay([b.trip.stops[b.from], b.trip.stops[b.to]])}, ${dayName(b.trip.day)}, ${b.trip.leaves}`;
+const owedTrip = b => `${bookedWay(b.trip, b)}, ${dayName(b.trip.day)}, ${b.trip.leaves}`;
 const sailed = b => b.people.some(p => p.boardedAt);
 const owedPill = b => b.hasSlip ? fleetPill('pending', t('Slip sent')) : justAsked(b) ? fleetPill('in_transit', t('Reminded')) : fleetPill('bad', t('Not paid'));
 const owedSum = list => bothWord(list.reduce((n, b) => n + b.total, 0), list.reduce((n, b) => n + b.totalUsd, 0));

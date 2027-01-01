@@ -51,7 +51,7 @@ async function openBooking(boatId, view, arg){
 const NEXT = () => ({ label: t('Scan the next ticket'), value: 'next' });
 async function scannedTicket(code){
   const r = await sfSend('POST', speedPath('/scan'), { code }), b = r.booking, x = r.trip;
-  const trip = x ? `${sfWay(b ? [x.stops[b.from], x.stops[b.to]] : x.stops)}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}` : '';
+  const trip = x ? `${(b ? bookedWay(x, b) : sfWay(x.stops))}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}` : '';
   const who = b ? `${b.name}, ${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}\n${trip}` : trip;
   const ask = async (title, more, choices = [], close) => {
     const pick = await askChoice(title, more, choices, null, close || t('Close'));

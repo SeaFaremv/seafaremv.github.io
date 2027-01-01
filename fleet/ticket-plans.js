@@ -123,11 +123,11 @@ const planDo = {
   moneyback: async (code, b) => {
     const data = planNow(), { ticket: x, may, back } = data, gone = x.status === 'cancelled', mvr = gone ? x.refund : may.refund, usd = gone ? x.refundUsd : may.refundUsd, to = (back && back.to) || {}, n = bothWord(mvr, usd);
     if(data.agent){
-      if(await passenger.ask('Cancel this ticket?', tf('{n} goes to your account with the boat. The seats go back on sale.', { n }), 'Yes, cancel the ticket', 'No, keep the ticket')) passenger.act('POST', openPath(`/tickets/${code}/refund`), { pct: may.pct }, { button: b, say: 'Ticket cancelled' });
+      if(await passenger.ask('Cancel this ticket?', `${tf('{n} goes to your account with the boat.', { n })} ${t(data.hire ? 'The boat is free again.' : 'The seats go back on sale.')}`, 'Yes, cancel the ticket', 'No, keep the ticket')) passenger.act('POST', openPath(`/tickets/${code}/refund`), { pct: may.pct }, { button: b, say: 'Ticket cancelled' });
       return;
     }
     passenger.openForm({
-      title: 'Request a refund', sub: gone ? tf('You get {n}.', { n }) : `${tf('You get {n}.', { n })}${may.pct < 100 ? ` ${tf('That is {n}% of what you paid.', { n: may.pct })}` : ''}${!may.fault && data.rules && (mvr && data.rules.charge || usd && data.rules.chargeUsd) ? ` ${t('The refund charge is taken off already.')}` : ''} ${t('Your ticket is cancelled at once and the seats go back on sale.')}`, save: gone ? 'Send my account' : 'Cancel my ticket and send my account',
+      title: 'Request a refund', sub: gone ? tf('You get {n}.', { n }) : `${tf('You get {n}.', { n })}${may.pct < 100 ? ` ${data.hire ? t('The boat keeps the deposit.') : tf('That is {n}% of what you paid.', { n: may.pct })}` : ''}${!may.fault && !data.hire && data.rules && (mvr && data.rules.charge || usd && data.rules.chargeUsd) ? ` ${t('The refund charge is taken off already.')}` : ''} ${t(data.hire ? 'The hire is cancelled at once.' : 'Your ticket is cancelled at once and the seats go back on sale.')}`, save: gone ? 'Send my account' : data.hire ? 'Cancel the hire and send my account' : 'Cancel my ticket and send my account',
       fields: [{ id: 'name', label: 'Name on the account', type: 'text', value: to.name || customerNow()?.name || '' }, mvr ? { id: 'number', label: 'Account number', type: 'text', max: 40, value: to.number || '' } : null, usd ? { id: 'usd', label: 'USD account number', type: 'text', max: 40, value: to.usd || '' } : null,
         { id: 'told', type: 'html', html: `<p class="fl-hint">${t('Look at the number twice. The boat sends the money there.')}</p>` }],
       check: v => !v.name ? 'Enter the name on the account.' : (mvr && !/\d{5}/.test(v.number.replace(/\s/g, ''))) || (usd && !/\d{5}/.test(v.usd.replace(/\s/g, ''))) ? 'Check the account number.' : '',
@@ -174,13 +174,13 @@ function refundCard(b, data){
   const unchecked = !b.paidAt && b.hasSlip ? `<div class="fl-stop"><b>${t('The payment was never checked')}</b>${t('The customer sent a slip, but nobody approved it. Look at it before you give money back.')}</div>` : '';
   if(to) return `${unchecked}${sfGroup(t('Send the money to'))}${sfList([copy('Account name', to.name), to.number ? copy('Account number', to.number) : '', to.usd ? copy('USD account number', to.usd) : '', b.refund ? copy('Amount, MVR', String(b.refund)) : '', b.refundUsd ? copy('Amount, USD', String(b.refundUsd)) : ''].filter(Boolean))}${b.abroad ? `<div class="fl-stop"><b>${t('Call the customer before you pay')}</b>${t('Their number is from abroad, so we couldn\u2019t check who wrote this account.')}</div>` : ''}`;
   drawTicketPicture(b, data);
-  return unchecked + (b.ended === 'trip' ? sendLinkCard('The customer chooses', 'Another trip for free, or a refund. They do it on their ticket. Send them the link:') : sendLinkCard('No account yet', 'The customer writes the bank account on their ticket. Send them the link:'));
+  return unchecked + (b.hire && b.ended === 'trip' ? sendLinkCard('The customer chooses', 'A new date, or a refund. They ask for it on their page. Send them the link:') : b.ended === 'trip' ? sendLinkCard('The customer chooses', 'Another trip for free, or a refund. They do it on their ticket. Send them the link:') : sendLinkCard('No account yet', 'The customer writes the bank account on their ticket. Send them the link:'));
 }
 const sendLinkCard = (title, words) => `<div class="fl-card send-card"><b class="week-name">${t(title)}</b><p class="sub" style="margin:2px 0 12px;">${t(words)}</p>
     <div class="fl-pair" style="margin-bottom:10px;"><button type="button" class="btn btn-app" ${arDo('whatsapp')}>${appIcon('whatsapp')}WhatsApp</button><button type="button" class="btn btn-app" ${arDo('viber')}>${appIcon('viber')}Viber</button></div><div class="fl-pair" style="margin:0;">${sfBtn(t('Save as image'), arDo('picture'))}${sfBtn(t('Another way'), arDo('share'))}</div></div>`;
 // The message with the link of a cancelled ticket.
-const cancelledWords = (b, x) => [`${t(b.ended === 'trip' ? 'The boat cancelled your trip' : 'Your ticket is cancelled')}: ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}, ${x.boatName}`,
-  `${b.canChoose ? t('You have nothing to pay. Choose another trip at the same price:') : b.ended === 'trip' ? tf('Choose another trip for free, or get {n} back:', { n: bothWord(b.refund, b.refundUsd) }) : tf('Write the account for your {n}:', { n: bothWord(b.refund, b.refundUsd) })} ${pageLink('t/' + b.code)}`].join('\n');
+const cancelledWords = (b, x) => [`${t(b.ended === 'trip' ? 'The boat cancelled your trip' : 'Your ticket is cancelled')}: ${bookedWords(x, b)}, ${dayName(x.day)}, ${x.boatName}`,
+  `${b.canChoose ? t('You have nothing to pay. Choose another trip at the same price:') : b.ended === 'trip' ? tf(b.hire ? 'Ask for a new date, or get {n} back:' : 'Choose another trip for free, or get {n} back:', { n: bothWord(b.refund, b.refundUsd) }) : tf('Write the account for your {n}:', { n: bothWord(b.refund, b.refundUsd) })} ${pageLink('t/' + b.code)}`].join('\n');
 const changeDo = {
   copy: v => copyText(v),
   sailed: async (id, b) => {

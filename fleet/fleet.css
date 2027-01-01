@@ -687,3 +687,10 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 @keyframes boarding-dot{ 50%{ opacity:.25; } }
 @media (prefers-reduced-motion:reduce){ #boarding-bar > i{ animation:none; } }
 @media print{ #boarding-bar{ display:none; } }
+/* Private hire */
+.hire-cost{ flex:none;max-width:46%;text-align:end;font-size:calc(17px * var(--en-scale));color:var(--brand); }
+.hire-cost.none{ font-size:calc(13px * var(--en-scale));font-weight:400;color:var(--ink-soft); }
+.hire-price{ margin-top:4px; }
+.hire-tap{ margin-top:14px; }
+.fl-pair + .btn{ margin-top:10px; }
+.hire-line{ margin-top:12px; }

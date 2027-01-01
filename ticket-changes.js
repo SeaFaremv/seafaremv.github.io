@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { answer, no, photoOf, LEADS } = require('./api-tools');
 const { maldivesDay } = require('./fleet-rules');
 const rules = require('./booking-rules');
-const agentRules = require('./agent-rules');
+const agentRules = require('./agent-rules'), hireRules = require('./hire-rules');
 
 const HOUR = 3600000, DECIDE = 24 * HOUR, REMIND = [8 * HOUR, 20 * HOUR];
 const GONE = 'We can\u2019t find that ticket. Check the code.', SIGN_IN = 'Sign in with the mobile number this ticket was booked with.', NOT_NOW = 'This can\u2019t be changed any more. Call the boat.';
@@ -56,7 +56,9 @@ module.exports = function createTicketChanges(o){
     const booked = await notices.bookedOn(t);
     const [ended] = await sql.transaction([
       sql`UPDATE speed_trips SET status = 'cancelled', missed = ${!!missed}::boolean, cancel_reason = ${reason} WHERE id = ${t.id} AND status = 'open' AND day = ${t.day} AND leaves = ${t.leaves} RETURNING id`,
-      sql`UPDATE speed_bookings SET status = 'cancelled', ended = 'trip', keep_until = NULL, moved_from = NULL, refund = CASE WHEN paid_at IS NULL AND (slip IS NULL OR agent IS NOT NULL) THEN 0 ELSE total - commission END, refund_usd = CASE WHEN paid_at IS NULL AND (slip IS NULL OR agent IS NOT NULL) THEN 0 ELSE total_usd - commission_usd END, refunded_at = CASE WHEN agent IS NOT NULL THEN now() END
+      sql`UPDATE speed_bookings SET status = 'cancelled', ended = 'trip', keep_until = NULL, moved_from = NULL, 
+            refund = CASE WHEN paid_at IS NOT NULL OR (slip IS NOT NULL AND agent IS NULL AND (got_at IS NOT NULL OR deposit + deposit_usd = 0)) THEN total - commission WHEN got_at IS NOT NULL OR (slip IS NOT NULL AND agent IS NULL) THEN deposit ELSE 0 END,
+            refund_usd = CASE WHEN paid_at IS NOT NULL OR (slip IS NOT NULL AND agent IS NULL AND (got_at IS NOT NULL OR deposit + deposit_usd = 0)) THEN total_usd - commission_usd WHEN got_at IS NOT NULL OR (slip IS NOT NULL AND agent IS NULL) THEN deposit_usd ELSE 0 END, refunded_at = CASE WHEN agent IS NOT NULL THEN now() END
           WHERE trip_id = ${t.id} AND status <> 'cancelled' AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled')`,
       // Changes to or from this trip that were not paid yet end too. What was paid stays for the boat to look at.
       sql`WITH gone AS (DELETE FROM speed_changes c WHERE c.slip IS NULL AND (c.trip_id = ${t.id} OR EXISTS (SELECT 1 FROM speed_bookings b WHERE b.id = c.booking_id AND b.trip_id = ${t.id})) AND EXISTS (SELECT 1 FROM speed_trips WHERE id = ${t.id} AND status = 'cancelled') RETURNING booking_id, trip_id)
@@ -128,9 +130,10 @@ module.exports = function createTicketChanges(o){
   // The boat gave the trip another time: tickets go along, and whoever paid may
   // choose. Back at its first time nothing has changed. Those who were counted
   // on board of a trip that did not go board again.
-  async function tripMoved(t, day, leaves){
+  // `wanted`: the customer asked for it.
+  async function tripMoved(t, day, leaves, wanted){
     const was = `${t.day} ${t.leaves}`, now = `${day} ${leaves}`;
-    await sql`UPDATE speed_bookings SET moved_from = CASE WHEN moved_from = ${now} THEN NULL ELSE COALESCE(moved_from, ${was}) END WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
+    if(!wanted) await sql`UPDATE speed_bookings SET moved_from = CASE WHEN moved_from = ${now} THEN NULL ELSE COALESCE(moved_from, ${was}) END WHERE trip_id = ${t.id} AND status <> 'cancelled'`;
     // Seats kept until they are paid: there is time again to pay or to choose.
     const keep = rules.holdUntil({ day, leaves }, t.hold_hours, Date.now());
     await sql`UPDATE speed_bookings SET keep_until = GREATEST(keep_until, ${keep}::timestamptz) WHERE trip_id = ${t.id} AND status = 'held' AND keep_until > now()`;
@@ -141,8 +144,9 @@ module.exports = function createTicketChanges(o){
   const paidIn = b => !!b.paid_at || (!b.agent && !!b.slip && b.status === 'cancelled');
   const money = b => ({ mvr: agentRules.round(b.total - b.commission), usd: agentRules.round(b.total_usd - b.commission_usd) });
   // The refund charge is per person who paid, and never for what the boat did.
-  function mayOf(b, t, people, now){
+  function mayOf(b, t, people, now = Date.now()){
     const boarded = people.some(p => p.boarded_at || p.boardedAt);
+    if(b.hire) return hireMay(b, t, boarded, now);
     if(!paidIn(b)){
       // Money on its way, to the boat or from a guest to the agent, is looked at first.
       const open = !b.slip && !b.guest_slip && !b.guest_paid_at && (b.status !== 'cancelled' || (b.ended === 'trip' && !b.agent));
@@ -153,6 +157,19 @@ module.exports = function createTicketChanges(o){
     const all = money(b), r = rules.ticketRules(b.rules || t.ticket_rules), payers = usd => people.filter(p => p.usd === usd && Number(p.fare) > 0).length;
     const part = (n, charge, usd) => Math.max(0, agentRules.round(n * may.pct / 100 - (may.fault ? 0 : charge * payers(usd))));
     return { ...may, refund: b.status === 'cancelled' ? Number(b.refund) : part(all.mvr, r.charge, false), refundUsd: b.status === 'cancelled' ? Number(b.refund_usd) : part(all.usd, r.chargeUsd, true) };
+  }
+  // A private hire: all of it back until some hours before it leaves, after that
+  // all but the deposit. What the boat cancels or moves goes back in full.
+  function hireMay(b, t, boarded, now){
+    const none = { change: false, pct: 0, fault: null, refund: 0, refundUsd: 0, hire: true };
+    if(b.status === 'cancelled'){
+      const waits = !b.agent && !b.refunded_at && Number(b.refund) + Number(b.refund_usd) > 0;
+      return { ...none, pct: waits ? 100 : 0, fault: waits && b.ended === 'trip' ? 'trip' : null, refund: waits ? Number(b.refund) : 0, refundUsd: waits ? Number(b.refund_usd) : 0 };
+    }
+    if(!b.paid_at && !b.got_at) return { ...none, unpaid: true, cancel: !b.slip };
+    if(boarded || b.slip || t.status !== 'open' || now >= rules.leavesAt(t)) return none;
+    const back = hireRules.backNow(b, t, b.hire.deposit, b.hire.free, now), all = hireRules.paidSoFar(b), full = b.moved_from || back.early;
+    return { ...none, cancel: true, pct: full ? 100 : 0, fault: b.moved_from ? 'moved' : null, refund: full ? all.mvr : back.mvr, refundUsd: full ? all.usd : back.usd };
   }
   // Is this phone theirs? A number of the Maldives signs in with a code. One
   // from abroad gets no text message, so there the link is all there is, and
@@ -186,7 +203,7 @@ module.exports = function createTicketChanges(o){
     const byId = new Map(rows.map(b => [b.id, b]));
     return shown.map(b => {
       const row = byId.get(b.id), c = waiting.find(x => x.booking_id === b.id);
-      const may = b.status !== 'cancelled' && row.paid_at ? mayOf(row, t, b.people) : null, free = !row.paid_at && !row.slip && mayOf(row, t, b.people).change;
+      const may = b.status !== 'cancelled' && (row.paid_at || row.got_at) ? mayOf(row, t, b.people) : null, free = !row.paid_at && !row.slip && mayOf(row, t, b.people).change;
       return { ...b, ...(may && { rulePct: may.pct, ruleBack: { mvr: may.refund, usd: may.refundUsd }, fault: may.fault || undefined }), ...(free && { canChoose: true }), ...(c && { change: showChange(c, to[c.trip_id]) }), ...(sells && b.refundAsked && { refundTo: account(row), abroad: !local(row) }) };
     });
   }
@@ -216,7 +233,7 @@ module.exports = function createTicketChanges(o){
     const rows = await sql`
       SELECT t.*, x.name AS boat_name, x.seats, x.reserved AS boat_reserved, o.hold_hours, EXISTS (SELECT 1 FROM speed_seats y WHERE y.trip_id = t.id) AS sold
       FROM speed_trips t JOIN boats x ON x.id = t.boat_id JOIN organizations o ON o.id = t.organization_id
-      WHERE t.organization_id = ${old.organization_id} AND t.status = 'open' AND t.step = 0 AND t.day >= ${maldivesDay(now)} AND t.day <= ${until} AND (${only || null}::text IS NULL OR t.id = ${only || null})
+      WHERE t.organization_id = ${old.organization_id} AND t.hire IS NULL AND t.status = 'open' AND t.step = 0 AND t.day >= ${maldivesDay(now)} AND t.day <= ${until} AND (${only || null}::text IS NULL OR t.id = ${only || null})
         AND x.status = 'active' AND o.status = 'active' AND NOT (${b.status !== 'cancelled'}::boolean AND t.id = ${b.trip_id}) ORDER BY t.day, t.leaves LIMIT 1000`;
     return rows.map(t => { const part = partOf(t, old, b); return { t, part, more: part && moreFor(t, part, people, b, fault) }; })
       .filter(x => x.more && rules.selling(stepOf(x.t), x.part.from, true, now, closes));

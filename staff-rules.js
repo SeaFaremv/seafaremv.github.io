@@ -8,10 +8,11 @@ const { mobileKeys } = require('./access');
 // and the captain puts passengers on board and marks when the trip leaves and
 // arrives. Cargo a customer sends is accepted by the captain too.
 // A captain who boards passengers may also be let start boarding before its
-// time ('early'), as the owner and the managers do.
-const ALLOW = ['sell', 'board', 'early', 'sail', 'cargo', 'accept', 'pay', 'fuel'];
+// time ('early'), as the owner and the managers do. Prices and answers for
+// private hires ('hire') are theirs too, unless the owner lets somebody do it.
+const ALLOW = ['sell', 'board', 'early', 'sail', 'cargo', 'accept', 'pay', 'fuel', 'hire'];
 function allowed(job, chosen){
-  const captain = job === 'captain', usual = { sell: captain || job === 'office', board: captain, early: false, sail: captain, accept: captain };
+  const captain = job === 'captain', usual = { sell: captain || job === 'office', board: captain, early: false, sail: captain, accept: captain, hire: false };
   const all = Object.fromEntries(ALLOW.map(k => [k, k in usual ? usual[k] : true]));
   for(const k of ALLOW) if(chosen && typeof chosen[k] === 'boolean') all[k] = chosen[k];
   if(!captain || !all.board) all.early = false;

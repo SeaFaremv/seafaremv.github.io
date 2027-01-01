@@ -37,7 +37,7 @@ const allowOf = (session, boatId) => staff.allowOf(session, boatId);
 const switches = require('./app-switches')({ sql, requireAdmin });
 const notify = require('./notify-api')({ sql, auth, everyone: (...x) => staff.everyone(...x), encryptField, decryptField });
 const elsewhere = require('./crew-elsewhere')({ sql });
-const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
+const notices = require('./trip-notices')({ sql, notify, onTrip: (...x) => staff.onTrip(...x), mayDo: (...x) => staff.mayAccept(...x) });
 const staffGaps = require('./staff-gaps')({ sql, notify, onTrip: (...x) => staff.onTrip(...x) });
 const tripCrew = require('./trip-crew')({ sql, elsewhere, onTrip: (...x) => staff.onTrip(...x), standInFor: (...x) => staff.standInFor(...x), notices });
 const cargo = require('./cargo-api')({ sql, auth, allowOf, onTrip: (...x) => staff.onTrip(...x), mayAccept: (...x) => staff.mayAccept(...x), tripCrew, notices, saveDoc: (...x) => saveDoc(...x) });
@@ -55,7 +55,7 @@ const usedElsewhere = async (mobile, organizationId) => !!(await findActiveNumbe
   || (await sql`SELECT 1 FROM blocked_numbers WHERE status = 'blocked' AND mobile = ${mobile} AND organization_id IS DISTINCT FROM ${organizationId} LIMIT 1`).length > 0;
 const boatNumbers = require('./boat-number-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret, usedElsewhere });
 const company = require('./company-api')({ sql, auth, encryptField, decryptField, account: org => ownerAccount(org) });
-const customers = require('./customer-api')({ sql, auth, switches, staff, staffSignIn, hashSecret, verifySecret });
+const customers = require('./customer-api')({ sql, auth, hiresOf: m => booking.hiresOf(m), switches, staff, staffSignIn, hashSecret, verifySecret });
 const agents = require('./agent-api')({ sql, auth, encryptField, decryptField, booking, staff, switches, notices });
 const { createNeeds, NOT_ALLOWED, answer, no } = require('./api-tools');
 const authenticators = require('./authenticator-api')({ sql, auth, customers, encryptField, decryptField });

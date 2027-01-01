@@ -833,7 +833,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     });
     await t.test('the owner turns things on and off for one person', async () => {
       const who = (await get(`/api/staff/${S1.boatId}`, S1.token)).people.find(x => x.name === 'Bee'), path = `/api/staff/${S1.boatId}/people/${who.id}`;
-      assert.deepEqual(who.allow, { sell: false, board: false, early: false, sail: false, cargo: true, accept: false, pay: true, fuel: true });
+      assert.deepEqual(who.allow, { sell: false, board: false, early: false, sail: false, cargo: true, accept: false, pay: true, fuel: true, hire: false });
       const allow = (body, token = S1.token) => call('PUT', path + '/allow', { token, body });
       for(const token of [S1.manager, S1.staff, bee]) assert.equal((await allow({ sell: true }, token)).status, 403);
       // A manager decides who boards and who accepts customers' cargo.

@@ -137,7 +137,7 @@ function agentList(data){
     <div class="fl-stack">${sfBtn(t('Scan their QR code'), arDo('scan'), 'btn-primary btn-lg')}${sfBtn(t('Add with a mobile number'), arDo('add'))}</div>`;
 }
 const agentBookingPill = b => b.status === 'cancelled' ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t(b.onAccount ? 'On account' : 'Paid')) : fleetPill('pending', t(b.hasSlip ? 'Slip sent' : b.guestPaid ? 'Guest paid' : b.guestSlip ? 'Check the slip' : 'Not paid'));
-const agentBookingLine = (b, attr) => sfLine(b.name, `${sfWay([b.from, b.to])}, ${dayName(b.day)}, ${b.leaves}, ${countOf(b.seats, '1 seat', '{n} seats')}`, agentBookingPill(b), attr);
+const agentBookingLine = (b, attr) => sfLine(b.name, `${listedWay(b)}, ${dayName(b.day)}, ${b.leaves}, ${b.hire ? hireWhole(b.seats) : countOf(b.seats, '1 seat', '{n} seats')}`, agentBookingPill(b), attr);
 // A payment as `out` sees it: did it leave this side? `p.amount` below zero: the company paid the agent.
 const paidOut = p => p.amount < 0 || p.amountUsd < 0, paidSum = p => bothWord(Math.abs(p.amount), Math.abs(p.amountUsd));
 const paymentPill = p => p.status === 'wait' ? fleetPill('pending', t('Being checked')) : p.status === 'no' ? fleetPill('bad', t('Not accepted')) : '';
@@ -151,7 +151,7 @@ function paymentPage(data, id, { back, mobile, slip }){
     ${company ? `<div class="fl-stack">${p.status === 'wait' ? sfBtn(t('Approve the payment'), arDo('check', `${mobile}|${id}|yes`), 'btn-primary btn-lg') + sfBtn(t('The slip is not right'), arDo('check', `${mobile}|${id}`)) : sfBtn(t('Delete this payment'), arDo('unpay', `${mobile}|${id}`), 'btn-danger')}</div>` : ''}`;
 }
 // The tickets that are not paid for yet, with how many guests are on each.
-const openTicketLines = (list, attr) => list.length ? sfGroup(tf('Not paid yet: {n}', { n: ticketsFor(countOpen(list)) })) + sfList(list.slice(0, 100).map(b => sfLine(b.name, `${sfWay([b.from, b.to])}, ${dayName(b.day)}, ${b.boatName}, ${countOf(b.seats, '1 guest', '{n} guests')}`, `<span class="end">${esc(bothWord(b.open, b.openUsd))}</span>`, attr && attr(b)))) : '';
+const openTicketLines = (list, attr) => list.length ? sfGroup(tf('Not paid yet: {n}', { n: ticketsFor(countOpen(list)) })) + sfList(list.slice(0, 100).map(b => sfLine(b.name, `${listedWay(b)}, ${dayName(b.day)}, ${b.boatName}, ${countOf(b.seats, '1 guest', '{n} guests')}`, `<span class="end">${esc(bothWord(b.open, b.openUsd))}</span>`, attr && attr(b)))) : '';
 const ticketsWord = a => a.reach === 'all' ? t('All tickets') : tf(a.reach === 'tickets' ? 'To or from {n}' : 'Trips that stop at {n}', { n: a.islands.join(', ') });
 const guestsWord = a => t(a.locals === false ? 'Tourists only' : 'Tourists and locals');
 const boatsWord = names => names.length ? names.join(', ') : t('Full speedboat fleet');
@@ -222,7 +222,7 @@ const AGENT_GATE = {
   hint: 'New here? We send a code to this number.', links: [], other: () => {},
   enter: async data => { keepCustomer({ token: data.token, name: data.name, mobile: data.mobile }); passenger.stale(); passenger.go('agent'); },
 };
-const AGENT_VIEWS = { '': 'agent', bookings: 'agentbookings', company: 'agentcompany', book: '' };
+const AGENT_VIEWS = { '': 'agent', bookings: 'agentbookings', company: 'agentcompany', book: '', hire: 'hire' };
 const agentSource = (view, arg) => ({ agent: '/api/agent/me', agentbookings: '/api/agent/bookings', agentcompany: `/api/agent/companies/${String(arg).split('|')[0]}`, agentpay: `/api/agent/companies/${String(arg).split('|')[0]}`, agentpayment: `/api/agent/companies/${String(arg).split('|')[0]}` })[view];
 const businessFields = a => [
   { id: 'type', label: 'Who are you?', type: 'select', value: a.type || 'guesthouse', options: AGENT_TYPES.map(([v, w]) => [v, t(w)]) },
@@ -242,14 +242,14 @@ function agentHome(data){
   const code = `<div class="ticket-code agent-code">${qrPicture(AGENT_QR + data.mobile)}<b>${esc(data.mobile)}</b><small>${t('The owner or manager scans this, or adds your mobile number.')}</small></div>`;
   return `${back}<div class="fl-top" style="margin-bottom:12px;"><div><h2>${esc(a.business)}</h2><small>${esc([a.name, data.mobile].filter(Boolean).join(', '))}</small></div><button type="button" class="btn-link" ${arDo('agentname')}>${t('Change')}</button></div>
     ${data.open || !some ? '' : `<div class="fl-stop"><b>${t('Booking by agents is not open right now')}</b>${t('Your bookings and tickets still work.')}</div>`}
-    ${some ? `<div class="fl-stack" style="margin-bottom:14px;">${data.open ? sfBtn(t('Book seats for a guest'), arDo('open', 'agent/book'), 'btn-primary btn-lg') : ''}${sfBtn(unpaid ? `${t('My bookings')} (${tf('{n} not paid', { n: unpaid })})` : t('My bookings'), arDo('open', 'agent/bookings'))}</div>`
+    ${some ? `<div class="fl-stack" style="margin-bottom:14px;">${data.open ? sfBtn(t('Book seats for a guest'), arDo('open', 'agent/book'), 'btn-primary btn-lg') : ''}${data.open && data.hire ? sfBtn(t('Hire a whole boat'), arDo('open', 'agent/hire')) : ''}${sfBtn(unpaid ? `${t('My bookings')} (${tf('{n} not paid', { n: unpaid })})` : t('My bookings'), arDo('open', 'agent/bookings'))}</div>`
       : data.companies.length ? '' : `<div class="fl-card"><b class="week-name">${t('No boat has added you yet')}</b><p class="sub" style="margin:4px 0 0;">${t('Show this QR code to the owner or manager of the boat. When they have added you, you can book seats here.')}</p></div>`}
     ${data.companies.length ? sfGroup(t('Boats you sell for')) + sfList(data.companies.map(line)) : ''}
     ${data.companies.length ? `<details class="sf-details"><summary>${t('My QR code')}</summary>${code}</details>` : `<div class="fl-card">${code}</div>`}<div class="fl-stack">${out}</div>`;
 }
 function agentBookings(data){
   const next = data.bookings.filter(b => b.day >= data.today && b.status !== 'cancelled'), old = data.bookings.filter(b => !next.includes(b)), line = b => agentBookingLine(b, arDo('open', `t/${b.code}`));
-  return `${sfBack(arDo('open', 'agent'), t('Back'))}<h2>${t('My bookings')}</h2>${sfList(next.map(line)) || sfEmpty(t('No bookings yet.'))}${old.length ? sfGroup(t('Earlier and cancelled')) + sfList(old.map(line)) : ''}
+  return `${sfBack(arDo('open', 'agent'), t('Back'))}<h2>${t('My bookings')}</h2>${hireWaiting(data)}${sfList(next.map(line)) || sfEmpty(t('No bookings yet.'))}${old.length ? sfGroup(t('Earlier and cancelled')) + sfList(old.map(line)) : ''}
     ${sfBtn(t('Book seats for a guest'), `${arDo('open', 'agent/book')} style="width:100%;margin-top:14px;"`)}`;
 }
 function agentCompany(data){
@@ -333,7 +333,7 @@ function agentSend(data, card){
 function guestWords(){
   const data = passenger.get(passenger.paths()[0]), b = data.ticket, x = data.trip;
   const pays = data.agent.collect && !data.agent.guestPaid && !b.paid;
-  return [`${t(pays ? 'Your booking' : 'Your ticket')}: ${countOf(b.people.length, '1 seat', '{n} seats')}, ${x.stops[b.from]} - ${x.stops[b.to]}, ${dayName(x.day)}`, `${t('Boat')}: ${x.boatName}`, `${t('Leaves from')}: ${leavesFrom(x.stops[b.from], data.place)}${b.from ? '' : `, ${x.leaves}`}`,
+  return [`${t(pays ? 'Your booking' : 'Your ticket')}: ${data.hire ? hireWhole(b.people.length) : countOf(b.people.length, '1 seat', '{n} seats')}, ${bookedWords(x, b)}, ${dayName(x.day)}`, `${t('Boat')}: ${x.boatName}`, `${t('Leaves from')}: ${leavesFrom(x.stops[b.from], data.place)}${b.from ? '' : `, ${x.leaves}`}`,
     pays ? `${tf('To pay: {n}.', { n: bothWord(data.agent.price, data.agent.priceUsd) })} ${t('Open this link to pay:')} ${pageLink('t/' + b.code)}` : `${t('Open your ticket:')} ${pageLink('t/' + b.code)}`, data.tracking ? `${t('Track the boat:')} ${data.tracking}` : '', data.agent.name].filter(Boolean).join('\n');
 }
 const agentDoes = {

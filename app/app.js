@@ -6962,6 +6962,7 @@ function settingsParts(){
       owner && moreRow('tag','Routes and prices','data-set="routes"'),
       moreRow('route','Times','data-set="times"'),
       moreRow('pin','Where the boat leaves from','data-set="places"'),
+      moreRow('speed','Private hire','data-set="hireset"'),
       owner && moreRow('qr','Booking by passengers','data-set="sales"'),
     ] : []],
     ['cargo', 'Supply boat', 'cargo', speed && !both ? [] : [

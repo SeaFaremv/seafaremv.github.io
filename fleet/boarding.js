@@ -93,7 +93,7 @@ function boardingScreen(data, id){
   if(x.status !== 'open' && onBoard.trips.some(y => y.id === id)){ onBoard.trips = onBoard.trips.filter(y => y.id !== id); setTimeout(boardingOver); }
   onBoard.trips = onBoard.trips.map(y => y.id === id ? { ...y, sold, boarded: aboard } : y); // the line on the other pages says the same
   const boats = onBoard.trips, chosen = boats.some(y => y.id === id);
-  const seats = b => `${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}${x.stops.length > 2 ? `, ${tf('to {place}', { place: x.stops[b.to] })}` : ''}`;
+  const seats = b => b.hire ? hireWhole(b.people.length) : `${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}${x.stops.length > 2 ? `, ${tf('to {place}', { place: x.stops[b.to] })}` : ''}`;
   const waiting = here.filter(b => b.people.some(p => !p.boardedAt)), done = here.filter(b => b.people.every(p => p.boardedAt));
   const row = b => {
     const left = b.people.filter(p => !p.boardedAt).length, may = can.board && mayBoard(b, x);

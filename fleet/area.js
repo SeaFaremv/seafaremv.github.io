@@ -196,7 +196,12 @@ async function sfSend(method, path, body, slow){
   const send = more => withRetries(signal => api(path, { method, signal, body: { ...body, ...more } }), { retries: 1, timeoutMs: slow ? 60000 : 20000 });
   try{ return await send(); }
   catch(e){
-    const sea = e.data && e.data.atSea;
+    const sea = e.data && e.data.atSea, empty = e.data && e.data.trips;
+    // A private hire where the boat has a trip that nobody booked.
+    if(empty && e.status === 409 && !(body && body.force)){
+      if(!(await askChoice(t('The boat has a trip at that time'), `${empty.map(x => `${sfWay(x.stops)}, ${dayName(x.day)}, ${x.leaves}`).join('\n')}\n\n${t(empty.length > 1 ? 'Nobody has booked them yet. They are cancelled for this hire.' : 'Nobody has booked it yet. It is cancelled for this hire.')}`, [{ label: t('Yes, go on'), value: true, main: true }]))) throw Object.assign(e, { kept: true });
+      return sfSend(method, path, { ...body, force: true }, slow);
+    }
     if(!sea) throw e;
     if(!(await askAtSea(sea))) throw Object.assign(e, { kept: true });
     return send({ sure: true });

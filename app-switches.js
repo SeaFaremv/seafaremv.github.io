@@ -7,8 +7,8 @@ const FRESH = 30000; // another server looks again after this long
 // `on`: how it is until somebody changes it. `doors`: the addresses it closes.
 const SWITCHES = {
   customerTickets: { on: false, words: 'Customers can book tickets', closed: 'Ticket booking is not open right now.', doors: [
-    ['GET', /^\/api\/public\/speed\/trips(\/[^/]+)?\/?$/i], ['POST', /^\/api\/public\/speed\/trips\/[^/]+\/bookings\/?$/i]] },
-  agentTickets: { on: true, words: 'Agents can book tickets', closed: 'Booking by agents is not open right now.', doors: [['GET', /^\/api\/agent\/trips(\/[^/]+)?\/?$/i], ['POST', /^\/api\/agent\/trips\/[^/]+\/bookings\/?$/i]] },
+    ['GET', /^\/api\/public\/speed\/trips(\/[^/]+)?\/?$/i], ['POST', /^\/api\/public\/speed\/trips\/[^/]+\/bookings\/?$/i], ['GET', /^\/api\/public\/hire\/boats\/?$/i], ['POST', /^\/api\/public\/hire\/?$/i]] },
+  agentTickets: { on: true, words: 'Agents can book tickets', closed: 'Booking by agents is not open right now.', doors: [['GET', /^\/api\/agent\/trips(\/[^/]+)?\/?$/i], ['POST', /^\/api\/agent\/trips\/[^/]+\/bookings\/?$/i], ['GET', /^\/api\/agent\/hire\/boats\/?$/i], ['POST', /^\/api\/agent\/hire\/?$/i]] },
   boatTickets: { on: true, words: 'Boats can sell tickets', closed: 'Ticket sales are switched off by seePlan right now.', doors: [['POST', /^\/api\/speed\/[^/]+\/trips\/[^/]+\/bookings\/?$/i]] },
   slips: { on: true, words: 'Customers can send payment slips', closed: 'Slips can\u2019t be sent right now. Call the boat.', doors: [['POST', /^\/api\/public\/speed\/tickets\/[^/]+\/slip\/?$/i]] },
   cancels: { on: true, words: 'Customers can cancel unpaid bookings', closed: 'Bookings can\u2019t be cancelled here right now. Call the boat.', doors: [['POST', /^\/api\/public\/speed\/tickets\/[^/]+\/cancel\/?$/i]] },
