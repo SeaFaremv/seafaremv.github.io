@@ -304,9 +304,11 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     // Whoever sold it looks after its payment, also when they work on another boat now.
     return b && (await myTrip(req, b.trip_id) || (b.sold_by && b.sold_by === await notices.whoOf(req.session))) ? b : null;
   }
-  // Money that was given back, the latest first. An agent's is on their account instead.
-  const refundedOf = (org, boatId, most) => sql`SELECT b.id, b.code, b.name, b.refund::float8 AS refund, b.refund_usd::float8 AS "refundUsd", b.trip_id, b.refunded_at AS at, b.refunded_at > now() - interval '7 days' AS fresh, (count(*) OVER ())::int AS n FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id
-    WHERE t.organization_id = ${org} AND (${boatId}::text IS NULL OR t.boat_id = ${boatId}) AND b.status = 'cancelled' AND b.agent IS NULL AND b.refund + b.refund_usd > 0 AND b.refunded_at IS NOT NULL ORDER BY b.refunded_at DESC, b.id LIMIT ${most}`;
+  // Money that was given back, the latest first: of the trips of one day, or of all
+  // of them. `n` is how many there are on every day. An agent's is on their account instead.
+  const refundedOf = (org, boatId, day) => sql`SELECT b.id, b.code, b.name, b.refund::float8 AS refund, b.refund_usd::float8 AS "refundUsd", b.trip_id, b.refunded_at AS at, b.n FROM (
+    SELECT b.*, t.day, (count(*) OVER ())::int AS n FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND (${boatId}::text IS NULL OR t.boat_id = ${boatId}) AND b.status = 'cancelled' AND b.agent IS NULL AND b.refund + b.refund_usd > 0 AND b.refunded_at IS NOT NULL) b
+    WHERE ${day}::text IS NULL OR b.day = ${day} ORDER BY b.refunded_at DESC, b.id LIMIT 300`;
   // Trips that have ended with passengers who still have to pay: all of them for
   // the owner, those of the boat for a manager, and for everybody what they sold.
   async function owedTo(req){
@@ -594,7 +596,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         routes: routes.map(r => ({ id: r.id, ...r.data })),
         schedules: schedules.map(x => ({ id: x.id, boatId: x.boat_id, routeId: x.route_id, back: x.back, days: x.days, leaves: x.leaves, from: x.from_day, to: x.to_day })),
         trips: (await withNumbers(trips)).map((x, i) => ({ ...x, otherCrew: crewChanged(trips[i]) })),
-        mine: later.map(t => ({ id: t.id, day: t.day, leaves: t.leaves, stops: t.run.stops, boatName: t.boat_name })), slips: can.sell ? slips : [], refunds: isLead(s) ? back : [], refunded: isLead(s) ? (list => ({ n: list.length ? list[0].n : 0, last: list.filter(b => b.fresh) }))(await refundedOf(org, isOwner(s) ? null : boatId, 3)) : undefined, owed: can.sell ? (list => ({ n: list.length, total: agentRules.round(list.reduce((n, b) => n + b.total, 0)), totalUsd: agentRules.round(list.reduce((n, b) => n + b.totalUsd, 0)) }))(await owedTo(req)) : undefined,
+        mine: later.map(t => ({ id: t.id, day: t.day, leaves: t.leaves, stops: t.run.stops, boatName: t.boat_name })), slips: can.sell ? slips : [], refunds: isLead(s) ? back : [], refunded: isLead(s) ? (list => ({ n: list.length ? list[0].n : 0, last: list }))(await refundedOf(org, isOwner(s) ? null : boatId, show)) : undefined, owed: can.sell ? (list => ({ n: list.length, total: agentRules.round(list.reduce((n, b) => n + b.total, 0)), totalUsd: agentRules.round(list.reduce((n, b) => n + b.totalUsd, 0)) }))(await owedTo(req)) : undefined,
       });
     }));
 
@@ -892,7 +894,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       res.json({ ok:true });
     }));
     /* The trip has ended and the money is not there yet */
-    app.get(`${base}/refunded`, requireBoat(...LEADS), answer(async (req, res) => res.json({ ok:true, bookings: await refundedOf(orgOf(req.session), isOwner(req.session) ? null : req.boatId, 300) })));
+    app.get(`${base}/refunded`, requireBoat(...LEADS), answer(async (req, res) => res.json({ ok:true, bookings: await refundedOf(orgOf(req.session), isOwner(req.session) ? null : req.boatId, null) })));
     app.get(`${base}/owed`, ...sellers, answer(async (req, res) => res.json({ ok:true, bookings: await owedTo(req) })));
     app.post(`${base}/bookings/:bookingId/remind`, ...sellers, answer(async (req, res) => {
       const b = (await owedTo(req)).find(x => x.id === req.params.bookingId);

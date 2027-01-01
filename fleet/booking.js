@@ -223,12 +223,12 @@ function bookingHome(data){
     ${[...data.slips, ...(data.changes || [])].length ? sfGroup(t('Payments to check')) + sfList([...data.slips, ...(data.changes || [])].map(b => sfLine(b.name, [bothWord(b.total, b.totalUsd), b.agentName, spaced(b.code)].filter(Boolean).join(', '), fleetPill('pending', t('Check')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
     ${owedLine(data)}
     ${data.refunds.length ? sfGroup(t('Money to give back')) + sfList(data.refunds.map(b => sfLine(b.name, `${bothWord(b.refund, b.refundUsd)}, ${spaced(b.code)}`, b.choosing && b.asked === false ? fleetPill('pending', t('Customer chooses')) : fleetPill('bad', t('To give')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
-    ${refundedLines(data.refunded)}
     ${sfStepper(data.day === data.today ? t('Today') : data.day === dayPlus(data.today, 1) ? t('Tomorrow') : esc(dayName(data.day)), arDo('day', dayPlus(data.day, -1)), arDo('day', dayPlus(data.day, 1)), { day: data.day, act: 'pickday' })}
     ${legBar(data.trips)}
     ${data.skipped ? `<p class="fl-hint day-skipped">${t({ cancelled: 'Today\u2019s trips are cancelled. This is the next trip.', over: 'No more trips today. This is the next trip.', none: 'No trips today. This is the next trip.' }[data.skipped] || '')} <button type="button" class="btn-link" ${arDo('day', data.today)}>${t('Show today')}</button></p>` : ''}
     ${some.filter(x => !tripIsOver(x)).map(card).join('')}${over.length ? (over.length < some.length ? sfGroup(t('Earlier and cancelled')) : '') + over.map(card).join('') : ''}${some.length ? '' : sfEmpty(!data.trips.length || !(leg.from || leg.to) ? t('No trips on this day.') : leg.from && leg.to ? tf('No trip goes from {a} to {b} on this day.', { a: leg.from, b: leg.to }) : tf(leg.from ? 'No trip goes from {a} on this day.' : 'No trip goes to {a} on this day.', { a: leg.from || leg.to }))}
     ${data.trips.length && !data.trips.some(legOf) ? sfBtn(t('Show all trips'), `${arDo('legall')} style="width:100%;margin-bottom:14px;"`) : ''}
+    ${refundedLines(data.refunded)}
     ${(data.mine || []).length ? sfGroup(t('Your other trips')) + `<div class="trip-scroll">${sfList(data.mine.map(x => sfLine(sfWay(x.stops), `${dayName(x.day)}, ${x.leaves}, ${x.boatName}`, '', arGo('trip', x.id))))}</div>` : ''}
     ${foot ? `<div class="sf-foot page-foot"><div class="fl-pair">${foot}</div></div>` : ''}`;
 }

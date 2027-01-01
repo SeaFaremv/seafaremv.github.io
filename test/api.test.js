@@ -1368,10 +1368,12 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await send('POST', `/bookings/${slip.id}/refunded`);
       assert.equal((await send('GET', '')).refunds.length, 0);
       // Given back: under its own heading, for the owner and the managers.
-      const given = (await send('GET', '')).refunded;
-      assert.deepEqual([given.last.length, given.last[0].id, given.last[0].refund], [3, slip.id, 60]); // the latest first
+      // On the day of the trip it was for, and on no other day.
+      const dayOf = new Map((await q('SELECT b.id, t.day FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id')).map(x => [x.id, x.day])), mine = dayOf.get(slip.id);
+      const given = (await send('GET', `?day=${mine}`)).refunded, elsewhere = (await send('GET', `?day=${day(200)}`)).refunded;
+      assert.deepEqual([given.last[0].id, given.last[0].refund, given.last.every(x => dayOf.get(x.id) === mine), elsewhere.last], [slip.id, 60, true, []]);
       const all = (await send('GET', '/refunded')).bookings;
-      assert.deepEqual([all.length, all[0].id, all.every(x => x.refund + x.refundUsd > 0)], [given.n, slip.id, true]);
+      assert.deepEqual([all.length, all[0].id, all.every(x => x.refund + x.refundUsd > 0), all.filter(x => dayOf.get(x.id) === mine).length], [given.n, slip.id, true, given.last.length]);
       assert.equal((await send('GET', '', undefined, S1.staff)).refunded, undefined);
       assert.equal((await call('GET', `/api/speed/${S1.boatId}/refunded`, { token: S1.staff })).status, 403);
       for(let i = 0; i < 3; i++) assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([1 + i], { mobile: '9990000' }))).status, 200);
