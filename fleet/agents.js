@@ -218,8 +218,8 @@ function agentScreen(data, mobile){
 
 /* ---------------- The agent's own pages ---------------- */
 const AGENT_GATE = {
-  step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, at: '/api/customer', more: () => ({}),
-  hint: 'New here? We send a code to this number and you create your account.', links: [], other: () => {},
+  step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, split: true, at: '/api/customer', more: () => ({}),
+  hint: 'New here? We send a code to this number.', links: [], other: () => {},
   enter: async data => { keepCustomer({ token: data.token, name: data.name, mobile: data.mobile }); passenger.stale(); passenger.go('agent'); },
 };
 const AGENT_VIEWS = { '': 'agent', bookings: 'agentbookings', company: 'agentcompany', book: '' };

@@ -487,7 +487,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(at + 'start', { mobile: '7806633' })).next, 'code');
       await ready(F.mobile);
       assert.equal((await post(at + 'start', { ...who, newCode: true })).next, 'code');
-      assert.ok((await post(at + 'code', { ...who, code: last(), pin: '715246' })).token);
+      // A customer may choose an easy PIN. Staff may not (see below).
+      assert.equal((await post(at + 'code', { ...who, code: last(), pin: '12345' })).status, 400);
+      assert.ok((await post(at + 'code', { ...who, code: last(), pin: '123456' })).token);
+      assert.ok((await post(at + 'pin', { ...who, pin: '123456' })).token);
       assert.equal((await post(at + 'pin', { ...who, pin: '482913' })).status, 401);
     });
     await t.test('staff who registered with a code need no other one, until the PIN changes', async () => {
@@ -514,7 +517,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await ready(mobile);
       const r = await post(at + 'pin', { mobile, pin: '5555' });
       assert.deepEqual([r.next, r.token], ['confirm', undefined]);
-      assert.equal((await post(at + 'pin', { mobile, pin: '482913' })).name, 'Sana');
+      assert.equal((await post(at + 'pin', { mobile, pin: '482913' })).name, ''); // nobody asked, and no ticket yet
       assert.equal((await post(at + 'pin', { mobile, pin: '5555', code: last() })).name, 'Mona');
       assert.ok((await post(at + 'pin', { mobile, pin: '5555' })).token);
       assert.ok((await post(at + 'pin', { mobile, pin: '482913' })).token); // the PIN they chose goes on working
@@ -1232,9 +1235,12 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await post(at + 'start', { mobile })).early, true);
       const sms = texts().pop().code, wrong = sms === '111112' ? '111113' : '111112';
       assert.equal((await post(at + 'code', { mobile, code: wrong, pin: '482913', name: 'Sana' })).status, 400);
-      assert.equal((await post(at + 'code', { mobile, code: sms, pin: '482913' })).status, 400); // no name
-      const me = await post(at + 'code', { mobile, code: sms, pin: '482913', name: 'Sana' });
-      assert.deepEqual([me.status, me.name], [200, 'Sana']);
+      // The code has a page of its own first. Looking at it doesn't use it up.
+      assert.equal((await post(at + 'check', { mobile, code: wrong })).status, 400);
+      for(let i = 0; i < 2; i++){ const r = await post(at + 'check', { mobile, code: sms }); assert.deepEqual([r.status, r.next, r.isNew, r.token], [200, 'newpin', true, undefined]); }
+      // No name is asked: it is the one on their ticket.
+      const me = await post(at + 'code', { mobile, code: sms, pin: '482913' }), [onTicket] = await q('SELECT name FROM speed_bookings WHERE code = $1', [code]);
+      assert.deepEqual([me.status, me.name], [200, onTicket.name]);
       assert.equal((await post(at + 'code', { mobile, code: sms, pin: '482913', name: 'Sana' })).status, 400); // once
       assert.equal(JSON.stringify(await q('SELECT * FROM customers')).includes('482913'), false);
       // Nothing of the boat opens with it.
@@ -3022,7 +3028,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await book('agent-b-000', [1])).status, 404);
 
     // The owner or a manager adds them; staff can't, nor another company.
-    assert.deepEqual((await get(`${list}/who/${A}`, boat.token)).agent, { name: 'Sam', business: 'Sunny Guesthouse', type: 'guesthouse' });
+    assert.deepEqual((await get(`${list}/who/${A}`, boat.token)).agent, { name: 'Sunny Guesthouse', business: 'Sunny Guesthouse', type: 'guesthouse' });
     assert.equal((await get(`${list}/who/7654399`, boat.token)).agent, null);
     const terms = (body, token = boat.token, m = A) => call('PUT', `${list}/${m}`, { token, body });
     assert.equal((await terms({}, boat.staff)).status, 403);

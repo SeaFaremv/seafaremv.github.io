@@ -148,7 +148,7 @@ module.exports = function createAdmin({ sql, auth, notify, booking, switches, en
         sql`SELECT c.name, c.mobile, c.created_at, (SELECT count(*) FROM speed_bookings b WHERE b.mobile = c.mobile AND b.status <> 'cancelled')::int AS tickets FROM customers c
             WHERE ${q} = '' OR c.name ILIKE ${like} OR c.mobile ILIKE ${number || like} ORDER BY c.created_at DESC LIMIT ${MOST}`,
       ]);
-      res.json({ ok:true, owners, staff: staff.map(staffWord), customers: customers.map(c => ({ name: c.name, mobile: c.mobile, since: c.created_at, tickets: c.tickets })) });
+      res.json({ ok:true, owners, staff: staff.map(staffWord), customers: customers.map(c => ({ name: c.name || c.mobile, mobile: c.mobile, since: c.created_at, tickets: c.tickets })) });
     }));
 
     // One company: what its page shows beside the list's own line.

@@ -1,7 +1,7 @@
 // The staff sign-in page: mobile number, then a code by text message the first
 // time (with a PIN they choose), or their PIN after that. #staff/<boat> is the
 // link the owner sends; #staff alone works too. Customers sign in the same way
-// (CUSTOMER_GATE); a new one also writes their name.
+// (CUSTOMER_GATE), but with the code and the new PIN on a page each (`split`).
 const STAFF_MOBILE = 'cfl_staff_mobile';
 const phoneGate = {
   step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, at: '/api/staff-signin', more: () => ({ boatId: CURRENT_BOAT_ID || undefined }),
@@ -13,17 +13,19 @@ const phoneGate = {
 
 function renderPhoneGate(body, gate){
   const g = gate || phoneGate, el = id => document.getElementById('phonegate-' + id);
-  const show = step => { g.step = step; renderPhoneGate(body, g); };
+  const show = step => { g.step = step; if(step === 'mobile' || step === 'pin') g.forgot = false; renderPhoneGate(body, g); };
   const box = (type, id, label, more) => `<label for="phonegate-${id}">${t(label)}</label><input type="${type}" id="phonegate-${id}" ${more}>`;
   const numbers = 'inputmode="numeric" maxlength="6"';
+  const newPin = box('password', 'pin', g.forgot ? 'Choose a new PIN of 6 numbers' : 'Choose a PIN of 6 numbers', `${numbers} autocomplete="new-password"`), later = 'Next time you sign in with your number and this PIN.';
   const page = {
-    mobile: [box('tel', 'mobile', 'Your mobile number', `autocomplete="tel" value="${esc(g.mobile)}" placeholder="${t('e.g. 771 2345')}"`), 'Next', g.hint],
-    code: [`<p class="fl-hint" style="margin-top:0;">${esc(tf('We sent a code to {n}.', { n: g.mobile }))}</p>${g.isNew || g.boat ? `<p class="fl-hint">${t(g.isNew ? 'This number is new here. Create your account.' : 'Your sign-in for the boat stays the same.')}</p>` : ''}${box('text', 'code', 'Code from the message', `${numbers} autocomplete="one-time-code"`)}${g.isNew ? box('text', 'name', 'Your name', 'maxlength="80" autocomplete="name"') : ''}${box('password', 'pin', 'Choose a PIN of 6 numbers', `${numbers} autocomplete="new-password"`)}`, g.isNew ? 'Create an account' : 'Sign In', 'Next time you sign in with your number and this PIN.'],
+    mobile: [box('tel', 'mobile', 'Your mobile number', `autocomplete="tel" value="${esc(g.mobile)}" placeholder="${t('e.g. 771 2345')}"`), g.split ? 'Sign In' : 'Next', g.hint],
+    code: [`<p class="fl-hint" style="margin-top:0;">${esc(tf(g.forgot ? 'We sent a code to {n} to set a new PIN.' : 'We sent a code to {n}.', { n: g.mobile }))}</p>${box('text', 'code', 'Code from the message', `${numbers} autocomplete="one-time-code"`)}${g.split ? '' : newPin}`, g.split ? 'Next' : 'Sign In', g.split ? '' : later],
+    newpin: [`<p class="fl-hint" style="margin-top:0;">${esc(tf('{n} is confirmed.', { n: g.mobile }))}${g.boat ? ` ${t('Your sign-in for the boat stays the same.')}` : ''}</p>${newPin}`, g.isNew ? 'Create an account' : g.forgot ? 'Save and sign in' : 'Sign In', later],
     // An owner's password may hold letters.
     pin: [`<p class="fl-hint" style="margin-top:0;">${esc(g.mobile)}</p>${g.boat ? box('password', 'pin', 'Your PIN or password', 'autocomplete="current-password"') : box('password', 'pin', 'Your PIN', `${numbers} autocomplete="current-password"`)}`, 'Sign In', g.boat ? 'You already use seePlan with this number. Use the same PIN or password.' : ''],
     confirm: [`<p class="fl-hint" style="margin-top:0;">${esc(tf('We sent a code to {n}.', { n: g.mobile }))}</p>${box('text', 'code', 'Code from the message', `${numbers} autocomplete="one-time-code"`)}`, 'Sign In', 'We ask for this only once, to be sure this is your number.'],
   }[g.step];
-  const links = { mobile: g.links, code: [['again', 'Send a new code'], ['back', 'Use another number']], pin: [['again', 'Forgot your PIN? Get a code'], ['back', 'Use another number']], confirm: [['again', 'Send a new code'], ['back', 'Use another number']] }[g.step];
+  const links = { mobile: g.links, code: [['again', 'Send a new code'], ['back', 'Use another number']], newpin: [['back', 'Use another number']], pin: [['again', g.split ? 'Forgot PIN?' : 'Forgot your PIN? Get a code'], ['back', 'Use another number']], confirm: [['again', 'Send a new code'], ['back', 'Use another number']] }[g.step];
   body.innerHTML = `<form class="gate-form-box" id="phonegate" novalidate>${page[0]}
     <div class="pin-error" id="phonegate-error" role="alert">${g.step === 'mobile' ? escapeHtml(t(state.notice)) : ''}</div>
     <button type="submit" class="btn btn-primary btn-lg" id="phonegate-go" style="width:100%;">${t(page[1])}</button>
@@ -32,7 +34,7 @@ function renderPhoneGate(body, gate){
   body.querySelector('input').focus();
   // A minute between two codes: the button counts down.
   clearInterval(g.timer);
-  if(g.step === 'code' || g.step === 'confirm'){
+  if(['code', 'confirm'].includes(g.step)){
     const tick = () => {
       const left = Math.ceil((g.until - Date.now()) / 1000), b = el('again');
       if(!b || left <= 0) clearInterval(g.timer);
@@ -59,11 +61,11 @@ function renderPhoneGate(body, gate){
     const again = await askChoice(t('No job yet'), t('Please wait until the management assigns you a job.') + (data.hasPin ? `\n${t('Then sign in with the same PIN. You don\u2019t need a new code.')}` : ''), [{ label: t('Check again'), value: true, main: true }], '', t('Close'));
     if(again && body.isConnected) start({ look: true });
   };
-  const enter = async data => { clearInterval(g.timer); data = { ...data, mobile: g.mobile }; Object.assign(g, { step: 'mobile', mobile: '', pin: '' }); await g.enter(data); };
+  const enter = async data => { clearInterval(g.timer); data = { ...data, mobile: g.mobile }; Object.assign(g, { step: 'mobile', mobile: '', pin: '', code: '' }); await g.enter(data); };
   const start = async more => { const r = await send('start', more); if(r) next(r, more); };
   const next = (r, more) => {
     if(r.next === 'mobile'){ el('go').disabled = false; showToast(t('You have a boat now. Tap Next.')); return; }
-    g.until = Date.now() + (r.waitSeconds || 0) * 1000;
+    if(r.next !== 'newpin') g.until = Date.now() + (r.waitSeconds || 0) * 1000;
     g.isNew = !!r.isNew; g.boat = !!r.boat;
     show(r.next);
     if(r.early) el('error').textContent = t('We just sent you a code. Wait for it before asking for a new one.');
@@ -78,10 +80,15 @@ function renderPhoneGate(body, gate){
       return start();
     }
     if(g.step === 'pin') g.pin = el('pin').value;
-    const r = g.step === 'confirm' ? await send('pin', { pin: g.pin, code: el('code').value.trim() || '-' }) : await send(g.step, { pin: el('pin').value, ...(g.step === 'code' && { code: el('code').value.trim(), ...(g.isNew && { name: el('name').value.trim() }) }) });
+    if(g.step === 'code') g.code = el('code').value.trim();
+    if(g.step === 'code' && g.split){ const r = await send('check', { code: g.code || '-' }); if(r) next(r); return; }
+    const r = g.step === 'confirm' ? await send('pin', { pin: g.pin, code: el('code').value.trim() || '-' }) : await send(g.step === 'newpin' ? 'code' : g.step, { pin: el('pin').value, ...(g.step !== 'pin' && { code: g.code }) });
     if(r) await (r.next ? next(r) : enter(r));
   });
+  // Six numbers are the whole code: on to the PIN, also when the phone fills it in.
+  if(g.split && g.step === 'code') el('code').addEventListener('input', () => { if(/^\d{6}$/.test(el('code').value.trim())) el('go').click(); });
   el('again')?.addEventListener('click', async () => {
+    if(g.step === 'pin') g.forgot = true;
     if(g.step !== 'confirm') return start({ newCode: true });
     const r = await send('pin', { pin: g.pin });
     if(r) next(r, true);

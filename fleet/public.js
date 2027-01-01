@@ -20,8 +20,8 @@ function keepCustomer(c){
 const paying = { code: '', photo: '', busy: false, wrong: '' }; // the booking whose account details are open, and the slip picked for it
 const noSlip = () => Object.assign(paying, { run: null, photo: '', busy: false, wrong: '' });
 const CUSTOMER_GATE = {
-  step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, at: '/api/customer', more: () => ({}),
-  hint: 'New here? We send a code to this number and you create your account.', links: [], other: () => {},
+  step: 'mobile', mobile: '', until: 0, timer: null, isNew: false, split: true, at: '/api/customer', more: () => ({}),
+  hint: 'New here? We send a code to this number.', links: [], other: () => {},
   enter: async data => { keepCustomer({ token: data.token, name: data.name, mobile: data.mobile }); passenger.stale(); const code = passenger.arg; if(code){ paying.code = code; passenger.go('ticket', code); } else passenger.go('mine'); },
 };
 // Called when the server no longer knows this customer's session.
