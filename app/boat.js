@@ -5,7 +5,7 @@
 const startBoat = (() => {
   const el = document.getElementById('startup-loading'), canvas = el?.querySelector('canvas'), view = canvas?.getContext('2d');
   if(!view) return { open: x => x.remove() };
-  const still = matchMedia('(prefers-reduced-motion:reduce)').matches, OPEN = 1250;
+  const still = matchMedia('(prefers-reduced-motion:reduce)').matches, OPEN = 1250, NAME = 1400;
   const dark = document.documentElement.getAttribute('data-theme') === 'dark';
   const SEA = dark ? ['#0d4a50', '#072b31'] : ['#1fa59d', '#0b6f6d'];
   let c = view, W, H, L, picture, water, deep, ripples, lace, wakeMask, wakePart, wakeBack, last = 0, from = 0, foam = [], owed = 0;
@@ -197,6 +197,7 @@ const startBoat = (() => {
     picture.style.transform = `translate3d(${x - L * .15}px, ${y - L * .25}px, 0) rotate(${Math.sin(now / 610) * .018}rad)`;
   }
   let going = true;
+  const began = performance.now();
   const loop = now => { if(!going) return; draw(now); requestAnimationFrame(loop); };
   textures(); size(); const fit = new ResizeObserver(() => { if(el.clientWidth && (el.clientWidth !== W || el.clientHeight !== H)){ size(); draw(last); } });
   fit.observe(el);
@@ -208,8 +209,11 @@ const startBoat = (() => {
   return { open(screen){
     const done = () => { going = false; fit.disconnect(); screen.remove(); };
     if(still || document.hidden) return done();
-    screen.classList.add('open');
-    from = performance.now();
-    setTimeout(done, OPEN);
+    // An app that is ready at once still lets the name come up first.
+    setTimeout(() => {
+      screen.classList.add('open');
+      from = performance.now();
+      setTimeout(done, OPEN);
+    }, Math.max(0, NAME - (performance.now() - began)));
   } };
 })();

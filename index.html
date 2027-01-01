@@ -6,7 +6,7 @@
 <title>seePlan</title>
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob: https://seafare.onrender.com; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<script src="/app/start.js?v=102"></script>
+<script src="/app/start.js?v=103"></script>
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
@@ -264,7 +264,21 @@
   .start{ position:fixed;inset:0;z-index:1500;overflow:hidden;background:linear-gradient(#1fa59d,#0b6f6d); }
   html[data-theme="dark"] .start{ background:linear-gradient(#0d4a50,#072b31); }
   .start canvas{ display:block;width:100%;height:100%;opacity:0; }
-  .start > p{ position:absolute;left:0;right:0;top:calc(50% + var(--boat,170px) * .68);margin:0;text-align:center;font-size:calc(15px * var(--en-scale));font-weight:500;color:#fff;transition:opacity .2s; }
+  .start > p{ position:absolute;left:0;right:0;top:calc(50% + var(--boat,170px) * .58);margin:0;text-align:center;color:#fff;transition:opacity .2s; }
+  /* The name comes up out of the water letter by letter, then rocks on the waves. */
+  .start b{ display:block;font-size:calc(44px * var(--en-scale));line-height:1.25;font-weight:600;letter-spacing:-.01em;text-shadow:0 2px 14px rgba(0,50,56,.45); }
+  .start b i{ display:inline-block;font-style:normal;animation:name-up .65s cubic-bezier(.2,1.35,.4,1) both,name-rock 2.8s ease-in-out 1.3s infinite; }
+  .start span{ display:block;margin-top:2px;font-size:calc(15px * var(--en-scale));font-weight:500;text-shadow:0 1px 8px rgba(0,50,56,.5);animation:name-by .5s ease-out .75s both; }
+  .start i:nth-child(2){ animation-delay:0.07s,1.42s; }
+  .start i:nth-child(3){ animation-delay:0.14s,1.54s; }
+  .start i:nth-child(4){ animation-delay:0.21s,1.66s; }
+  .start i:nth-child(5){ animation-delay:0.28s,1.78s; }
+  .start i:nth-child(6){ animation-delay:0.35s,1.90s; }
+  .start i:nth-child(7){ animation-delay:0.42s,2.02s; }
+  @keyframes name-up{ from{ opacity:0;transform:translateY(34px) rotate(10deg) scale(.7);filter:blur(5px); } to{ opacity:1;transform:none;filter:none; } }
+  @keyframes name-rock{ 0%,100%{ translate:0 0; } 50%{ translate:0 -5px; } }
+  @keyframes name-by{ from{ opacity:0;transform:translateY(8px); } to{ opacity:1;transform:none; } }
+  @media (prefers-reduced-motion:reduce){ .start b i,.start span{ animation:none; } }
   html .start.open{ background:none;pointer-events:none; }
   .start.open > p{ opacity:0; }
   @keyframes invoice-pop-in{
@@ -1764,41 +1778,41 @@ html[data-theme="dark"] .panel,html[data-theme="dark"] .stat-card{ background-im
   <aside id="side"><nav class="tabs" id="tabs" style="display:none;"></nav><nav id="side-more" hidden></nav></aside>
   <main class="panel" id="panel" style="display:none;"></main>
   <div id="gate-area"></div>
-  <div id="startup-loading" class="start"><canvas aria-hidden="true"></canvas><p>Connecting&hellip;</p></div>
-  <script src="/app/boat.js?v=102"></script>
+  <div id="startup-loading" class="start"><canvas aria-hidden="true"></canvas><p role="img" aria-label="seePlan by viyafaari.app"><b><i>s</i><i>e</i><i>e</i><i>P</i><i>l</i><i>a</i><i>n</i></b><span>by viyafaari.app</span></p></div>
+  <script src="/app/boat.js?v=103"></script>
 </div>
 
-<link rel="stylesheet" href="/fleet/fleet.css?v=102">
-<link rel="stylesheet" href="/fleet/glass.css?v=102">
-<link rel="stylesheet" href="/fleet/site.css?v=102">
-<script src="/fleet/fleet.js?v=102"></script>
-<script src="/fleet/area.js?v=102"></script>
-<script src="/fleet/staff.js?v=102"></script>
-<script src="/fleet/staff-parts.js?v=102"></script>
-<script src="/fleet/crew.js?v=102"></script>
-<script src="/fleet/setup.js?v=102"></script>
-<script src="/fleet/tips.js?v=102"></script>
-<script src="/fleet/gear.js?v=102"></script>
-<script src="/fleet/signin.js?v=102"></script>
-<script src="/fleet/authenticator.js?v=102"></script>
-<script src="/fleet/number.js?v=102"></script>
-<script src="/fleet/company.js?v=102"></script>
-<script src="/fleet/booking.js?v=102"></script>
-<script src="/fleet/money.js?v=102"></script>
-<script src="/fleet/places.js?v=102"></script>
-<script src="/fleet/cargo-plan.js?v=102"></script>
-<script src="/fleet/agents.js?v=102"></script>
-<script src="/fleet/public.js?v=102"></script>
-<script src="/fleet/notices.js?v=102"></script>
-<script src="/fleet/install.js?v=102"></script>
-<script src="/fleet/scan.js?v=102"></script>
-<script src="/fleet/boarding.js?v=102"></script>
-<script src="/fleet/owed.js?v=102"></script>
-<script src="/fleet/ticket-plans.js?v=102"></script>
-<script src="/fleet/admin.js?v=102"></script>
+<link rel="stylesheet" href="/fleet/fleet.css?v=103">
+<link rel="stylesheet" href="/fleet/glass.css?v=103">
+<link rel="stylesheet" href="/fleet/site.css?v=103">
+<script src="/fleet/fleet.js?v=103"></script>
+<script src="/fleet/area.js?v=103"></script>
+<script src="/fleet/staff.js?v=103"></script>
+<script src="/fleet/staff-parts.js?v=103"></script>
+<script src="/fleet/crew.js?v=103"></script>
+<script src="/fleet/setup.js?v=103"></script>
+<script src="/fleet/tips.js?v=103"></script>
+<script src="/fleet/gear.js?v=103"></script>
+<script src="/fleet/signin.js?v=103"></script>
+<script src="/fleet/authenticator.js?v=103"></script>
+<script src="/fleet/number.js?v=103"></script>
+<script src="/fleet/company.js?v=103"></script>
+<script src="/fleet/booking.js?v=103"></script>
+<script src="/fleet/money.js?v=103"></script>
+<script src="/fleet/places.js?v=103"></script>
+<script src="/fleet/cargo-plan.js?v=103"></script>
+<script src="/fleet/agents.js?v=103"></script>
+<script src="/fleet/public.js?v=103"></script>
+<script src="/fleet/notices.js?v=103"></script>
+<script src="/fleet/install.js?v=103"></script>
+<script src="/fleet/scan.js?v=103"></script>
+<script src="/fleet/boarding.js?v=103"></script>
+<script src="/fleet/owed.js?v=103"></script>
+<script src="/fleet/ticket-plans.js?v=103"></script>
+<script src="/fleet/admin.js?v=103"></script>
 
-<script src="/app/app.js?v=102"></script>
-<script src="/fleet/site.js?v=102"></script>
-<script src="/fleet/motion.js?v=102"></script>
+<script src="/app/app.js?v=103"></script>
+<script src="/fleet/site.js?v=103"></script>
+<script src="/fleet/motion.js?v=103"></script>
 </body>
 </html>
