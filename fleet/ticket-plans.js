@@ -149,6 +149,19 @@ function changeCard(b){
     ${sfSums([[t('Pays the difference'), bothWord(c.extra, c.extraUsd), 'sum']])}${c.off ? `<p class="fl-hint" style="margin:0 0 10px;">${t('That trip does not go any more. Give the difference back to the customer, then tap \u201cNot right\u201d.')}</p>` : c.hasSlip ? '' : `<p class="fl-hint" style="margin:0 0 10px;">${esc(tf('No slip yet. The seats are kept until {time}.', { time: fleetWhen(c.keepUntil) }))}</p>`}
     ${c.hasSlip ? `<div id="change-box">${sfBtn(t('See the payment slip'), `${arDo('changeslip', b.id)} style="width:100%;margin-bottom:10px;"`)}</div>` : ''}<div class="fl-pair" style="margin:0;">${c.off ? '' : sfBtn(t('Approve'), arDo('changeyes', b.id), 'btn-primary')}${sfBtn(t(c.hasSlip ? 'Not right' : 'Stop the change'), arDo('changeno', b.id))}</div></div>`;
 }
+// Money that was given back: on the Speedboat booking page what is less than a
+// week old, and everything on a page of its own.
+const refundedList = list => sfList(list.map(b => sfLine(b.name, `${bothWord(b.refund, b.refundUsd)}, ${fleetWhen(b.at)}`, fleetPill('delivered', t('Refunded')), arGo('ticket', `${b.trip_id}|${b.id}`))));
+function refundedLines(r){
+  if(!r || !r.n) return '';
+  const more = r.n > r.last.length;
+  return sfGroup(t('Refunded')) + refundedList(r.last) + (more ? sfList([sfLine(t('All refunded tickets'), countOf(r.n, '1 ticket', '{n} tickets'), '', arGo('refunded'))]) : '');
+}
+function refundedScreen(data){
+  const list = data.bookings, sum = k => list.reduce((n, b) => n + b[k], 0);
+  return `${sfBack(arGo(''), t('Speedboat booking'))}<h2>${t('Refunded')}</h2>
+    ${list.length ? sfSums([[t('Given back'), bothWord(sum('refund'), sum('refundUsd'))]]) + refundedList(list) : sfEmpty(t('No money was given back yet.'))}`;
+}
 // Money that has to go back: where to, or that the customer still chooses.
 function refundCard(b, data){
   if(b.status === 'cancelled' && b.canChoose){

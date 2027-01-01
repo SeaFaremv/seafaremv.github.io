@@ -42,10 +42,11 @@ const booking = createArea({
     if(view === 'moveseats') return [tripPath(arg), tripPath(move.booking.tripId)];
     if(view === 'reserved' && arg) return `/api/speed/${arg.split('|')[0]}/reserved`;
     if(['owed', 'owes'].includes(view)) return owedPath();
+    if(view === 'refunded') return speedPath('/refunded');
     if(view === 'find') return speedPath(`/find?q=${encodeURIComponent(foundText)}`);
     return speedPath(view ? '' : day);
   },
-  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, board: (...a) => boardingScreen(...a), list: passengerList, parcel: parcelScreen, find: findScreen, owed: data => owedScreen(data), owes: (data, id) => owesScreen(data, id), move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, reserved: reservedScreen, parcelset: parcelSettings, sales: salesScreen },
+  screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, board: (...a) => boardingScreen(...a), list: passengerList, parcel: parcelScreen, find: findScreen, refunded: data => refundedScreen(data), owed: data => owedScreen(data), owes: (data, id) => owesScreen(data, id), move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, reserved: reservedScreen, parcelset: parcelSettings, sales: salesScreen },
   on: {
     // The boats that are boarding (boarding.js, which is loaded later).
     ...Object.fromEntries(['boardhome', 'boardboat', 'boardscan'].map(k => [k, (...a) => boardingDo[k](...a)])),
@@ -222,6 +223,7 @@ function bookingHome(data){
     ${[...data.slips, ...(data.changes || [])].length ? sfGroup(t('Payments to check')) + sfList([...data.slips, ...(data.changes || [])].map(b => sfLine(b.name, [bothWord(b.total, b.totalUsd), b.agentName, spaced(b.code)].filter(Boolean).join(', '), fleetPill('pending', t('Check')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
     ${owedLine(data)}
     ${data.refunds.length ? sfGroup(t('Money to give back')) + sfList(data.refunds.map(b => sfLine(b.name, `${bothWord(b.refund, b.refundUsd)}, ${spaced(b.code)}`, b.choosing && b.asked === false ? fleetPill('pending', t('Customer chooses')) : fleetPill('bad', t('To give')), arGo('ticket', `${b.trip_id}|${b.id}`)))) : ''}
+    ${refundedLines(data.refunded)}
     ${sfStepper(data.day === data.today ? t('Today') : data.day === dayPlus(data.today, 1) ? t('Tomorrow') : esc(dayName(data.day)), arDo('day', dayPlus(data.day, -1)), arDo('day', dayPlus(data.day, 1)), { day: data.day, act: 'pickday' })}
     ${legBar(data.trips)}
     ${data.skipped ? `<p class="fl-hint day-skipped">${t({ cancelled: 'Today\u2019s trips are cancelled. This is the next trip.', over: 'No more trips today. This is the next trip.', none: 'No trips today. This is the next trip.' }[data.skipped] || '')} <button type="button" class="btn-link" ${arDo('day', data.today)}>${t('Show today')}</button></p>` : ''}
@@ -237,8 +239,10 @@ function findScreen(data){
 }
 
 /* ---------------- One trip ---------------- */
+// An agent's money is on their account: nothing is given back by hand.
+const toGiveBack = b => b.status === 'cancelled' && b.refund + b.refundUsd > 0 && !b.refundedAt, isRefunded = b => b.status === 'cancelled' && b.refund + b.refundUsd > 0 && !!b.refundedAt && !b.agent;
 function ticketPill(b){
-  if(b.status === 'cancelled') return fleetPill('bad', b.refund + b.refundUsd && !b.refundedAt ? t('Money to give back') : t('Cancelled'));
+  if(b.status === 'cancelled') return isRefunded(b) ? fleetPill('delivered', t('Refunded')) : fleetPill('bad', toGiveBack(b) ? t('Money to give back') : t('Cancelled'));
   if(b.people.every(p => p.boardedAt)) return b.paidAt ? fleetPill('in_transit', t('On board')) : fleetPill('pending', t('On board, not paid'));
   return b.paidAt ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : fleetPill('pending', t('Not paid'));
 }
@@ -448,7 +452,7 @@ function tripScreen(data, id){
       lead && waits && x.held ? sfLine(t('Reserved seats'), t('Seats nobody can book on this trip'), '', arDo('reserved', `${x.boatId}|${id}`)) : '',
       lead && x.status === 'open' ? sfLine(t('Change the departure'), t('Day and time it leaves'), '', arDo('time', id)) : '', lead && x.status === 'open' ? sfLine(t('Cancel this trip'), '', '', arDo('canceltrip', id)) : '',
     ].filter(Boolean))}
-    ${gone.length ? sfGroup(t('Cancelled bookings')) + sfList(gone.map(line)) : ''}</div></div>`;
+    ${[['Money to give back', toGiveBack], ['Refunded', isRefunded], ['Cancelled bookings', b => !toGiveBack(b) && !isRefunded(b)]].map(([title, is]) => gone.some(is) ? sfGroup(t(title)) + sfList(gone.filter(is).map(line)) : '').join('')}</div></div>`;
 }
 function startSale(id){ if(sale.tripId !== id) Object.assign(sale, { tripId: id, from: 0, to: 0, seats: [] }); }
 // Which stops can still be boarded at.

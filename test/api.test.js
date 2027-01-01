@@ -1361,6 +1361,13 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.deepEqual((await send('GET', '')).refunds.map(x => x.refund), [60]);
       await send('POST', `/bookings/${slip.id}/refunded`);
       assert.equal((await send('GET', '')).refunds.length, 0);
+      // Given back: under its own heading, for the owner and the managers.
+      const given = (await send('GET', '')).refunded;
+      assert.deepEqual([given.last.length, given.last[0].id, given.last[0].refund], [3, slip.id, 60]); // the latest first
+      const all = (await send('GET', '/refunded')).bookings;
+      assert.deepEqual([all.length, all[0].id, all.every(x => x.refund + x.refundUsd > 0)], [given.n, slip.id, true]);
+      assert.equal((await send('GET', '', undefined, S1.staff)).refunded, undefined);
+      assert.equal((await call('GET', `/api/speed/${S1.boatId}/refunded`, { token: S1.staff })).status, 403);
       for(let i = 0; i < 3; i++) assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([1 + i], { mobile: '9990000' }))).status, 200);
       assert.equal((await post(`${pub}/trips/${T3.id}/bookings`, booking([5], { mobile: '9990000' }))).status, 429);
     });
@@ -1409,11 +1416,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal((await send('POST', '/trips/trip-now-xx/next', { step: 0 }, bee)).stopped, 'Leak');
       await post(`/api/fleet/${S1.boatId}/entries/fault-speed-1/close`, {}, S1.token);
       // Not before its departure time, whoever it is. The owner or a manager can change the day and time.
-      const tomorrow = new Date(Date.parse(today) + 864e5).toISOString().slice(0, 10), time = (body, token = S1.manager) => send('PUT', '/trips/trip-now-xx/time', body, token);
+      const nextWeek = new Date(Date.parse(today) + 9 * 864e5).toISOString().slice(0, 10), time = (body, token = S1.manager) => send('PUT', '/trips/trip-now-xx/time', body, token);
       assert.equal((await time({ day: '2020-01-01', leaves: '10:00' })).status, 400);
-      assert.equal((await time({ day: tomorrow, leaves: '00:01' }, bee)).status, 403);
-      assert.equal((await time({ day: tomorrow, leaves: '00:01' })).status, 200);
-      assert.deepEqual([(await open('trip-now-xx')).trip.day, (await open('trip-now-xx')).trip.leaves], [tomorrow, '00:01']);
+      assert.equal((await time({ day: nextWeek, leaves: '00:01' }, bee)).status, 403);
+      assert.equal((await time({ day: nextWeek, leaves: '00:01' })).status, 200);
+      assert.deepEqual([(await open('trip-now-xx')).trip.day, (await open('trip-now-xx')).trip.leaves], [nextWeek, '00:01']);
       for(const token of [S1.token, S1.manager, bee]){ const r = await send('POST', '/trips/trip-now-xx/next', { step: 0 }, token); assert.deepEqual([r.status, /^The boat can leave on .* at 00:01\./.test(r.error)], [400, true]); }
       // An hour after its time a trip is closed. This one has tickets, so it isn't cancelled: it needs a new time.
       const ago = n => { const x = new Date(Date.now() + 5 * 3600000 - n * 60000).toISOString(); return { day: x.slice(0, 10), leaves: x.slice(11, 16) }; }, setAt = x => q("UPDATE speed_trips SET day = $1, leaves = $2 WHERE id = 'trip-now-xx'", [x.day, x.leaves]);
@@ -1425,6 +1432,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await setAt(ago(59)); assert.equal((await open('trip-now-xx')).trip.late, false);
       const twice = await Promise.all([1, 2].map(() => send('POST', '/trips/trip-now-xx/next', { step: 0 }, bee)));
       assert.deepEqual(twice.map(r => r.status).sort(), [200, 409]);
+      await q("UPDATE speed_trips SET day = $1 WHERE id = 'trip-now-xx'", [today]); // just after midnight 59 minutes ago was yesterday
       assert.equal((await get('/api/fleet', S1.token)).boats[0].status, 'sea');
       // Once it has left nothing is sold or added any more, also not from the next stop.
       const parcel = { id: 'parcel-late-1', what: 'Box', price: 10, from: 0, to: 1, sender: 'A', senderMobile: '7771111', receiver: 'B', receiverMobile: '7772222' };
