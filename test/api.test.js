@@ -2556,6 +2556,40 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await get('/api/org/me', B.token)).boats.length, 0);
     assert.equal((await post('/api/boats/first-free', { boatName: 'Again', contactNumber: '7' }, B.token)).status, 200);
   });
+  await t.test('an owner deletes the company: name and PIN typed, nothing left open', async () => {
+    const X = await signUp({ ownerType: 'speedboat', companyName: 'Ali\u2019s  Boats & Co' }), other = await signUp({ ownerType: 'speedboat' }), at = `/api/speed/${X.boatId}`; await crew(X);
+    const del = (body, token = X.token) => call('DELETE', '/api/org', { token, body }), name = "ali's boats & co", leaving = async () => (await get('/api/org/leaving', X.token));
+    const soon = new Date(Date.now() + 53 * 36e5).toISOString(), own = async (m, path, body) => { const r = await call(m, at + path, { token: X.token, body }); assert.equal(r.status, 200, r.error); return r; };
+    for(const token of [undefined, X.manager, X.staff]) assert.ok([401, 403].includes((await del({ name, passkey: X.passkey }, token || '')).status));
+    assert.ok([401, 403].includes((await get('/api/org/leaving', X.staff)).status));
+    for(const bad of [{}, { name: '', passkey: X.passkey }, { name: 'Ali', passkey: X.passkey }, { name, passkey: 'wrong' }, { name }, { name: [name], passkey: X.passkey }, { name, passkey: { a: 1 } }]) assert.equal((await del(bad)).status, 400);
+    await own('PUT', '/seats', { port: { rows: 3, cols: 2 }, star: { rows: 3, cols: 2 }, off: [], passengers: 12 });
+    await own('PUT', '/routes/gone-route', { stops: ['Male', 'Maafushi'], fares: { '0-1': { local: 100, usd: 20 } }, childPct: 100, parcel: 0 });
+    await own('POST', '/trips', { id: 'gone-trip', boatId: X.boatId, routeId: 'gone-route', day: soon.slice(0, 10), leaves: soon.slice(11, 16) });
+    await own('POST', '/trips/gone-trip/bookings', { id: 'gone-booking', from: 0, to: 1, name: 'Ann', mobile: '7001133', method: 'cash', people: [{ seat: '1', name: 'Ann' }] });
+    // A paid booking on a trip to come, then the money to give back, then a boat at sea.
+    let r = await del({ name, passkey: X.passkey });
+    assert.deepEqual([r.status, r.first.length], [409, 1]); assert.match(r.first[0], /^1 booking /);
+    await q("UPDATE speed_bookings SET status = 'cancelled', refund = 100 WHERE id = 'gone-booking'");
+    assert.match((await leaving()).first.join(), /^1 customer still waits/);
+    await q("UPDATE speed_bookings SET refunded_at = now() WHERE id = 'gone-booking'");
+    await q("UPDATE speed_trips SET status = 'sea' WHERE id = 'gone-trip'");
+    assert.match((await leaving()).first.join(), /^1 boat is at sea/);
+    await q("UPDATE speed_trips SET status = 'done' WHERE id = 'gone-trip'");
+    await q(`INSERT INTO app_data (boat_id, key, value) VALUES ($1, 'trips', '[{"id":"t1","departed":true}]'::jsonb) ON CONFLICT (boat_id, key) DO UPDATE SET value = EXCLUDED.value`, [X.boatId]);
+    assert.equal((await del({ name, passkey: X.passkey })).status, 409);
+    await q(`UPDATE app_data SET value = '[{"id":"t1","departed":true,"finished":true}]'::jsonb WHERE boat_id = $1 AND key = 'trips'`, [X.boatId]);
+    r = await leaving(); assert.deepEqual([r.boats, r.first], [1, []]); assert.ok(r.staff >= 2);
+    await q("INSERT INTO notices (who, title, body, url) VALUES ($1, 'x', 'x', 'x')", ['owner:' + X.organizationId]);
+    assert.equal((await del({ name, passkey: X.passkey })).status, 200);
+    for(const token of [X.token, X.manager, X.staff]) assert.equal((await get(X.data + 'trips', token)).status, 401);
+    const left = async (sqlText, v) => +(Object.values((await q(sqlText, [v]))[0])[0]);
+    for(const [text, v] of [['SELECT count(*) FROM organizations WHERE id = $1', X.organizationId], ['SELECT count(*) FROM boats WHERE id = $1', X.boatId], ['SELECT count(*) FROM app_data WHERE boat_id = $1', X.boatId], ['SELECT count(*) FROM staff_people WHERE organization_id = $1', X.organizationId], ['SELECT count(*) FROM speed_bookings WHERE id = $1', 'gone-booking'], ['SELECT count(*) FROM notices WHERE who = $1', 'owner:' + X.organizationId], ['SELECT count(*) FROM blocked_numbers WHERE mobile = $1', X.mobile]]) assert.equal(await left(text, v), 0, text);
+    assert.equal(await left("SELECT count(*) FROM deleted_accounts WHERE mobile = $1 AND reason = 'deleted_by_owner'", X.mobile), 1);
+    assert.equal((await get('/api/org/me', other.token)).boats.length, 1);
+    // The same number and name can sign up again.
+    assert.equal((await newCompany({ boatName: 'Again', companyName: 'Ali\u2019s Boats & Co', ownerName: 'Owner', mobile: X.mobile, passkey: X.passkey, ownerType: 'speedboat' })).status, 200);
+  });
   await t.test('safety headers, own pages only, and plain answers to nonsense', async () => {
     const ask = (p, o = {}) => fetch(base + p, { ...o, headers: { 'cf-connecting-ip': 'test', ...(o.headers || {}) } });
     const own = await ask('/api/version', { headers: { origin: 'https://seeplan.viyafaari.app' } }), other = await ask('/api/version', { headers: { origin: 'https://evil.example' } });

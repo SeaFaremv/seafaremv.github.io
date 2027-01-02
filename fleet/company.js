@@ -45,7 +45,9 @@ function drawCompany(body){
     <div class="sf-list co-list">${lines.map(l => `<button type="button" class="sf-row" data-co="${l.id}" ${l.go ? '' : `aria-expanded="${l === open}"`}>
         <span class="grow">${l.icon ? appIcon(l.icon) : ''}${t(l.label)}${l.small ? `<small>${t(l.small)}</small>` : ''}</span><span class="end">${l === open ? '' : escapeHtml(l.shows) || t('Add')}</span>${uiIcon('chev', 'chev')}</button>
         ${l === open ? `<div class="co-open">${inside(l)}</div>` : ''}`).join('')}
-      ${PRO_ON && isOrgPro() && org.proExpiresAt ? `<div class="sf-row" style="cursor:default;"><span class="grow">${t('Pro until')}</span><span class="end">${escapeHtml(fmtDMY(String(org.proExpiresAt).slice(0, 10)))}</span></div>` : ''}</div>`;
+      ${PRO_ON && isOrgPro() && org.proExpiresAt ? `<div class="sf-row" style="cursor:default;"><span class="grow">${t('Pro until')}</span><span class="end">${escapeHtml(fmtDMY(String(org.proExpiresAt).slice(0, 10)))}</span></div>` : ''}</div>
+    ${fromSetup ? '' : `<button type="button" class="btn btn-danger" id="company-gone" style="width:100%;margin-top:22px;">${t('Delete the company')}</button>`}`;
+  document.getElementById('company-gone')?.addEventListener('click', openDeleteCompany);
   const show = id => { companyPage.open = id; drawCompany(body); };
   body.querySelectorAll('[data-co]').forEach(b => b.addEventListener('click', () => {
     const id = b.dataset.co;
@@ -78,4 +80,59 @@ function drawCompany(body){
       await saved();
     }catch(err){ console.error('company details failed', err); error.textContent = t('Could not save. Check your connection and try again.'); button.disabled = false; }
   });
+}
+
+// Deleting the company: its name typed, and the PIN of the owner. What has to be
+// settled first is shown instead, until it is.
+async function openDeleteCompany(){
+  const name = state.orgData.companyName, button = document.getElementById('company-gone');
+  button.disabled = true;
+  let info;
+  try{ const res = await api('/api/org/leaving'); info = await res.json(); if(!res.ok || !info.ok) throw new Error(info.error || res.status); }
+  catch(e){ console.error('delete company failed', e); showToast(t('Could not load. Check your connection and try again.')); return; }
+  finally{ button.disabled = false; }
+  const shade = document.createElement('div'), el = id => shade.querySelector('#' + id);
+  shade.id = 'company-gone-shade';
+  const same = v => v.trim().replace(/\s+/g, ' ').replace(/[\u2018\u2019\u02bc`\u00b4]/g, "'").replace(/[\u201c\u201d]/g, '"').toLowerCase(); // as the server compares it
+  const close = () => { shade.remove(); document.removeEventListener('keydown', onKey); button.isConnected && button.focus(); };
+  const onKey = e => { if(e.key === 'Escape') close(); };
+  const draw = first => {
+    const goes = [countOf(info.boats, '1 boat', '{n} boats'), countOf(info.staff, '1 staff', '{n} staff')].join(', ');
+    shade.innerHTML = `<div class="panel" role="dialog" aria-modal="true" aria-labelledby="gone-title">
+      <h3 id="gone-title">${t('Delete the company?')}</h3>
+      ${first.length ? `<p class="sub">${t('Do this first:')}</p><ul>${first.map(x => `<li>${escapeHtml(t(x))}</li>`).join('')}</ul>
+        <button type="button" class="btn btn-ghost" id="gone-no" style="width:100%;">${t('Close')}</button>`
+      : `<p class="sub">${escapeHtml(tf('{goes}, and all trips, tickets, cargo and money records are deleted for good. Nobody can bring them back.', { goes }))}</p>
+        <form id="gone-form" novalidate><label for="gone-name">${t('Type the company name')}</label><p class="gone-name">${escapeHtml(name)}</p>
+        <input type="text" id="gone-name" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="100">
+        <label for="gone-pin">${t('Your PIN or password')}</label><input type="password" id="gone-pin" autocomplete="current-password">
+        <div class="pin-error" id="gone-error" role="alert"></div>
+        <div class="gone-two"><button type="button" class="btn btn-ghost" id="gone-no">${t('Keep it')}</button><button type="submit" class="btn btn-danger" id="gone-yes" disabled>${t('Delete')}</button></div></form>`}</div>`;
+    el('gone-no').addEventListener('click', close);
+    if(first.length){ el('gone-no').focus(); return; }
+    const ready = () => { el('gone-yes').disabled = same(el('gone-name').value) !== same(name) || !el('gone-pin').value; };
+    for(const id of ['gone-name', 'gone-pin']) el(id).addEventListener('input', ready);
+    el('gone-name').focus();
+    el('gone-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      if(el('gone-yes').disabled) return;
+      el('gone-yes').disabled = true; el('gone-yes').textContent = t('Deleting\u2026'); el('gone-error').textContent = '';
+      const fail = words => { el('gone-error').textContent = words; el('gone-yes').textContent = t('Delete'); ready(); };
+      try{
+        const res = await api('/api/org', { method: 'DELETE', body: { name: el('gone-name').value, passkey: el('gone-pin').value } }), data = await res.json().catch(() => ({}));
+        if(data.first){ draw(data.first); return; }
+        if(!res.ok || !data.ok){ fail(data.waitSeconds ? signInError(data) : t(data.error || 'Could not delete it. Try again.')); return; }
+        close();
+        stopGpsTracking();
+        state.gateRole = 'owner';
+        logoutInternal();
+        showToast(tf('{name} was deleted.', { name }));
+      }catch(err){ console.error('delete company failed', err); fail(t('Could not delete it. Check your connection and try again.')); }
+    });
+  };
+  draw(info.first);
+  shade.addEventListener('click', e => { if(e.target === shade) close(); });
+  document.addEventListener('keydown', onKey);
+  document.body.appendChild(shade);
+  (el('gone-name') || el('gone-no')).focus();
 }

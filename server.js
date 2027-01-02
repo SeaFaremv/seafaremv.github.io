@@ -54,7 +54,7 @@ const staffSignIn = require('./staff-signin-api')({ sql, auth, staff, logins, ha
 const usedElsewhere = async (mobile, organizationId) => !!(await findActiveNumberConflict([mobile], organizationId))
   || (await sql`SELECT 1 FROM blocked_numbers WHERE status = 'blocked' AND mobile = ${mobile} AND organization_id IS DISTINCT FROM ${organizationId} LIMIT 1`).length > 0;
 const boatNumbers = require('./boat-number-api')({ sql, auth, staff, staffSignIn, hashSecret, verifySecret, usedElsewhere });
-const company = require('./company-api')({ sql, auth, encryptField, decryptField, account: org => ownerAccount(org) });
+const company = require('./company-api')({ sql, auth, encryptField, decryptField, account: org => ownerAccount(org), verifySecret: (...a) => verifySecret(...a), notifyAdmin: (...a) => notifyAdmin(...a) });
 const customers = require('./customer-api')({ sql, auth, hiresOf: m => booking.hiresOf(m), switches, staff, staffSignIn, hashSecret, verifySecret });
 const agents = require('./agent-api')({ sql, auth, encryptField, decryptField, booking, staff, switches, notices });
 const { createNeeds, NOT_ALLOWED, answer, no } = require('./api-tools');
@@ -2038,7 +2038,7 @@ async function sendAdminPush(type, message){
   if(!notify.ready()) return;
   try{
     const subs = await sql`SELECT endpoint, subscription FROM admin_push_subscriptions`;
-    const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: 'Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', sales_request: 'Ticket Sales To Allow', boat_deleted: 'Boat Deleted', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: 'Paid via Swipe', pro_paid_via_redotpay: 'Paid via Crypto (RedotPay)' };
+    const typeLabels = { new_signup: 'New Signup', new_boat: 'New Boat', pending_request: 'Pending Request', resignup_after_deletion: 'Re-signup After Deletion', pro_request: 'Pro Upgrade Requested', sales_request: 'Ticket Sales To Allow', boat_deleted: 'Boat Deleted', company_deleted: 'Company Deleted', speedboat_interest: 'Speedboat Interest', pro_paid_via_swipe: 'Paid via Swipe', pro_paid_via_redotpay: 'Paid via Crypto (RedotPay)' };
     await Promise.all(subs.map(s => notify.push(s.subscription, { title: `seePlan Super Admin \u2014 ${typeLabels[type] || type}`, body: message, url: '/admin/', tag: 'seafare-admin-push' }, () => sql`DELETE FROM admin_push_subscriptions WHERE endpoint = ${s.endpoint}`)));
   }catch(e){ console.error('sendAdminPush failed', e); }
 }

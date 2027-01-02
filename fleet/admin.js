@@ -9,7 +9,7 @@ const ADMIN_TABS = [['', 'home', 'Home'], ['companies', 'fleet', 'Companies'], [
 // The tab a page belongs to.
 const ADMIN_UNDER = { company: 'companies', boat: 'companies', usage: '', notes: '', people: 'more', blocked: 'more', log: 'more', settings: 'more', rules: 'more', requests: 'more', proRequests: 'more', payments: 'more' };
 const ADMIN_NOTES = {
-  new_signup: 'New company', resignup_after_deletion: 'Signed up again after being deleted', new_boat: 'New boat', boat_deleted: 'Boat deleted', sales_request: 'Wants to sell tickets', pending_request: 'Asks for a boat',
+  new_signup: 'New company', resignup_after_deletion: 'Signed up again after being deleted', new_boat: 'New boat', boat_deleted: 'Boat deleted', company_deleted: 'Company deleted by its owner', sales_request: 'Wants to sell tickets', pending_request: 'Asks for a boat',
   speedboat_interest: 'Speedboat interest', pro_request: 'Asks for Pro', pro_paid_via_swipe: 'Paid with Swipe', pro_paid_via_redotpay: 'Paid with crypto',
 };
 const adminNoteTitle = n => ADMIN_NOTES[n.type] || 'Something new';
@@ -244,7 +244,7 @@ function adNotes(d){
     <div class="fl-stack">${sfBtn(on ? 'Turn off on this phone' : 'Turn on for this phone', arDo('phone'), on ? '' : 'btn-primary')}${n ? sfBtn(`Mark ${n === 1 ? 'it' : `all ${n}`} as read`, arDo('readAll')) : ''}</div>
     ${d.notifications.length ? `<div class="fl-list">${d.notifications.map(x => `<button type="button" class="fl-line notice ${x.read ? '' : 'new'}" ${arDo('note', x.id)}><div><b>${esc(adminNoteTitle(x))}</b><small>${esc(x.message)}</small><small>${esc(adWhen(x.created_at))}</small></div>${uiIcon('chev', 'chev')}</button>`).join('')}</div>` : sfEmpty('No notifications yet.')}`;
 }
-const AD_WHY = { suspended: 'Suspended', deleted_by_admin: 'Deleted by you', auto_deleted_inactive_suspension: 'Deleted after 15 days suspended' };
+const AD_WHY = { suspended: 'Suspended', deleted_by_admin: 'Deleted by you', deleted_by_owner: 'Deleted by the owner', auto_deleted_inactive_suspension: 'Deleted after 15 days suspended' };
 const adBlocked = d => `${adBack('more', 'More')}<h2>Blocked numbers</h2><p class="sub">Numbers of suspended and deleted companies. Nobody can sign up a company with them.</p>
   ${d.groups.map(g => sfGroup(`${g.boatName}, ${g.ownerName}`) + (g.dueAmount ? `<p class="fl-hint">Owes ${esc(g.dueCurrency || 'MVR')} ${esc(g.dueAmount)}</p>` : '')
     + `<div class="fl-list">${g.numbers.map(n => `<div class="fl-line"><div><b>${esc(n.mobile)}</b><small>${esc(`${AD_WHY[n.reason] || n.reason}, ${adWhen(n.created_at)}`)}</small></div><button type="button" class="btn btn-ghost" ${arDo('unblock', n.id)}>Unblock</button></div>`).join('')}</div>`).join('') || sfEmpty('No blocked numbers.')}`;

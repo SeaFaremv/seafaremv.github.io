@@ -3,6 +3,7 @@
 // own bank account and links; one that has none, or still the company's, goes
 // along when the company's changes.
 const access = require('./access');
+const crypto = require('crypto');
 const { answer, no } = require('./api-tools');
 
 const TAKEN = 'That company name is already taken. Choose a different one.';
@@ -25,7 +26,11 @@ const LINKS = {
   viberLink: v => { const link = linkOf(v, ['viber.com']); return link === null ? { error: 'Write a Viber number or a Viber group link.' } : { link }; },
 };
 
-module.exports = function createCompany({ sql, auth, encryptField, decryptField, account }){
+// The name typed to delete a company: capitals, spaces and the kind of quote don't matter.
+const sameName = (a, b) => { const plain = v => clean(v).replace(/[\u2018\u2019\u02bc`\u00b4]/g, "'").replace(/[\u201c\u201d]/g, '"').toLowerCase(); return !!plain(a) && plain(a) === plain(b); };
+const some = (n, one, more) => n === 1 ? one : more.replace('{n}', n);
+
+module.exports = function createCompany({ sql, auth, encryptField, decryptField, account, verifySecret, notifyAdmin }){
   const ensureSchema = () => sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS whatsapp_link TEXT`;
   async function boatsOf(organizationId){
     const rows = await sql`SELECT b.id, d.value->>'bankAccountNumber' AS number, d.value->'tripDefaults' AS links FROM boats b LEFT JOIN app_data d ON d.boat_id = b.id AND d.key = 'settings' WHERE b.organization_id = ${organizationId}`;
@@ -37,7 +42,49 @@ module.exports = function createCompany({ sql, auth, encryptField, decryptField,
     ON CONFLICT (boat_id, key) DO UPDATE SET updated_at = clock_timestamp(), value = d.value || ${JSON.stringify(set)}::jsonb || jsonb_build_object('tripDefaults',
       CASE WHEN jsonb_typeof(d.value->'tripDefaults') = 'object' THEN d.value->'tripDefaults' ELSE '{}'::jsonb END || ${JSON.stringify(links)}::jsonb)`;
 
+  /* ---------------- Deleting the company ---------------- */
+  // What goes with it, and what has to be settled first: nobody should lose a
+  // seat or their money because the company is gone.
+  async function leaving(org){
+    const [n] = await sql`SELECT
+      (SELECT count(*) FROM boats WHERE organization_id = ${org})::int AS boats,
+      (SELECT count(*) FROM staff_people WHERE organization_id = ${org})::int AS staff,
+      (SELECT count(*) FROM speed_trips WHERE organization_id = ${org} AND status = 'sea')::int
+        + (SELECT count(*) FROM boats b JOIN app_data d ON d.boat_id = b.id AND d.key = 'trips', jsonb_array_elements(CASE WHEN jsonb_typeof(d.value) = 'array' THEN d.value ELSE '[]'::jsonb END) x
+           WHERE b.organization_id = ${org} AND x->>'departed' = 'true' AND COALESCE(x->>'finished', '') <> 'true')::int AS sea,
+      (SELECT count(*) FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND t.status = 'open' AND b.status <> 'cancelled' AND (b.paid_at IS NOT NULL OR b.got_at IS NOT NULL OR b.slip IS NOT NULL OR b.keep_until IS NULL OR b.keep_until > now()))::int AS bookings,
+      (SELECT count(*) FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${org} AND b.status = 'cancelled' AND b.refund + b.refund_usd > 0 AND b.refunded_at IS NULL)::int AS refunds`;
+    const first = [
+      n.sea && some(n.sea, '1 boat is at sea. Finish its trip first.', '{n} boats are at sea. Finish their trips first.'),
+      n.bookings && some(n.bookings, '1 booking is on a trip that has not left. Cancel the booking or the trip first.', '{n} bookings are on trips that have not left. Cancel those bookings or trips first.'),
+      n.refunds && some(n.refunds, '1 customer still waits for a refund.', '{n} customers still wait for a refund.'),
+    ].filter(Boolean);
+    return { boats: n.boats, staff: n.staff, first };
+  }
+
   function addRoutes(app){
+    app.get('/api/org/leaving', auth.requireOwner, answer(async (req, res) => res.json({ ok:true, ...await leaving(req.session.organizationId) })));
+    // The owner closes the company: everything under it goes. Their numbers stay
+    // free, so they can sign up again.
+    app.delete('/api/org', auth.limit('org-delete', 30, 60), auth.requireOwner, answer(async (req, res) => {
+      const { organizationId: org } = req.session, b = req.body || {}, [o] = await sql`SELECT boat_name, owner_name, mobile, passkey_hash FROM organizations WHERE id = ${org}`;
+      if(!sameName(b.name, o.boat_name)) return no(res, 400, 'That is not the name of your company.');
+      const right = await auth.startAttempt(req, res, `delete:${org}`);
+      if(!right) return;
+      if(!verifySecret(typeof b.passkey === 'string' ? b.passkey : '', o.passkey_hash)) return no(res, 400, 'Incorrect PIN or password.');
+      await right();
+      const { first } = await leaving(org);
+      if(first.length) return res.status(409).json({ ok:false, error: first.join(' '), first });
+      const who = [`owner:${org}`, ...(await sql`SELECT id FROM staff_people WHERE organization_id = ${org}`).map(p => `person:${p.id}`)];
+      await sql.transaction([
+        sql`DELETE FROM notices WHERE who = ANY(${who}::text[])`, sql`DELETE FROM notices_seen WHERE who = ANY(${who}::text[])`, sql`DELETE FROM push_devices WHERE who = ANY(${who}::text[])`,
+        sql`DELETE FROM app_data WHERE boat_id IN (SELECT id FROM boats WHERE organization_id = ${org})`,
+        sql`INSERT INTO deleted_accounts (id, mobile, boat_name, owner_name, reason) VALUES (${'del-' + crypto.randomUUID()}, ${o.mobile}, ${o.boat_name}, ${o.owner_name}, 'deleted_by_owner')`,
+        sql`DELETE FROM organizations WHERE id = ${org}`, // the rest goes with it
+      ]);
+      await notifyAdmin('company_deleted', `${o.boat_name} was deleted by its owner, ${o.owner_name} (${o.mobile}).`);
+      res.json({ ok:true });
+    }));
     app.put('/api/org/details', auth.limit('org-details', 120, 60), auth.requireOwner, answer(async (req, res) => {
       const { organizationId: org } = req.session, b = req.body || {}, has = k => typeof b[k] === 'string', work = [];
       if(has('companyName')){

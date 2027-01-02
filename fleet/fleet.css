@@ -248,6 +248,15 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .co-list [aria-expanded="true"]{ border-bottom:0; }
 .co-list .chev{ transition:transform .2s; }
 .co-list [aria-expanded="true"] .chev{ transform:rotate(90deg); }
+#company-gone-shade{ position:fixed;inset:0;z-index:2400;display:flex;padding:20px;overflow:auto;background:var(--scrim); }
+#company-gone-shade .panel{ width:100%;max-width:380px;margin:auto;border:1.5px solid var(--red); }
+#company-gone-shade h3{ margin:0 0 6px;color:var(--red); }
+#company-gone-shade ul{ margin:0 0 16px;padding-left:20px;line-height:1.5;font-size:max(13px,calc(14px * var(--en-scale))); }
+#company-gone-shade li + li{ margin-top:8px; }
+#gone-yes{ background:var(--red);border-color:var(--red);color:var(--card); }
+#gone-yes:disabled{ opacity:.45; }
+.gone-name{ margin:0 0 8px;font-weight:600;overflow-wrap:anywhere; }
+.gone-two{ display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px; }
 .co-open{ padding:4px 14px 16px;border-bottom:1px solid var(--line); }
 
 /* Book a speedboat: fits the phone, and the list of atolls and islands. */
