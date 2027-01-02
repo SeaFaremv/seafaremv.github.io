@@ -78,7 +78,7 @@ function setupLines(d){
   for(const b of d.boats) put('assign', b, 'captain', 'Captain', d.people.some(p => p.boatId === b.id && p.job === 'captain'), 'Who sails this boat', 'Staff', staffOn('crew') ? undefined : free);
   if(d.people.some(onDeck)) put('assign', null, 'boats', 'A boat for all crew', !d.people.some(p => onDeck(p) && !p.boatId), 'They sail all trips of that boat', 'Staff', staffOn('crew') ? undefined : free);
   }
-  if(speedboats.length) for(const [id, type, title, why] of [['guesthouses', 'guesthouse', 'Guesthouses', 'They book seats for their guests'], ['agencies', 'agency', 'Agents and ticket offices', 'They sell your tickets']]){
+  if(speedboats.length && hasPart('agents')) for(const [id, type, title, why] of [['guesthouses', 'guesthouse', 'Guesthouses', 'They book seats for their guests'], ['agencies', 'agency', 'Agents and ticket offices', 'They sell your tickets']]){
     const names = (d.agents || []).filter(a => a.type === type).map(a => a.name).join(', ');
     put('agents', null, id, title, names, names ? '' : why, '', { optional: true, ...(names && { set: true, why: names }) });
   }
@@ -141,6 +141,7 @@ function setupList(d){
     <div class="fl-card setup-bar"><div><b>${done === need.length ? t('Everything needed is filled in') : tf('{a} of {b} filled in', { a: done, b: need.length })}</b></div><div class="setup-track" aria-hidden="true"><i style="width:${Math.round(done / need.length * 100)}%"></i></div>${missing.length ? `<p class="setup-need">${t('Still needed')}</p>${missingList}` : ''}</div>
     ${steps.map((s, i) => `<section class="setup-step" data-step="${s}"><h3>${i + 1}. ${t(SETUP_STEPS[s])}</h3>${inside[s]()}</section>`).join('')}
     ${filled.length ? `<details class="setup-done"${setupFilled ? ' open' : ''}><summary ${arDo('filled')}><span class="fl-card"><b>${t('Filled in')} (${filled.length})</b>${uiIcon('chev', 'chev')}</span></summary><div>${there}</div></details>` : ''}
+    ${featuresOff().length ? `${sfGroup(t('When you need more'))}${sfList([sfLine(t('Features'), featuresOff().map(k => t(FEATURES[k][0])).join(', '), '', arDo('open', 'features|'))])}` : ''}
     ${sfBtn(t('Setup is done'), `${arDo('done')} style="width:100%;margin-top:18px;"`, 'btn-primary btn-lg')}`;
 }
 function drawSetup(){
@@ -170,7 +171,7 @@ async function openSetup(id, boatId, button){
   fromSetup = true;
   document.getElementById('panel').scrollTop = 0;
   if(['company', 'contact', 'bank'].includes(id)){ companyPage.want = id; navigateToSettingsSubtab('me'); return; }
-  if(['rates', 'trip'].includes(id)){ navigateToSettingsSubtab(id); return; }
+  if(['rates', 'trip', 'features'].includes(id)){ navigateToSettingsSubtab(id); return; }
   if(['routes', 'times'].includes(id)){ openBookingSetting(id); return; }
   if(id === 'seats'){ openBookingSetting('seats', boatId); return; }
   if(id === 'weeks'){ openPlan('weeks'); return; }

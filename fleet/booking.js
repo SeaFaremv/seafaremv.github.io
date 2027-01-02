@@ -32,6 +32,7 @@ function pickDay(day){ booking.day = day; booking.pickedOn = todayHere(); bookin
 const tripInFleet = () => state.entryMode === 'internal' && state.tab === 'fleet' && fleet.view === 'trip' && !fleet.form;
 const booking = createArea({
   tab: 'booking',
+  seen: (path, data) => withLater(path, data), keep: (path, data) => keepPage(path, data), // no-signal.js
   isOpen: () => (state.entryMode === 'internal' && state.tab === 'booking') || tripInFleet(),
   reset: () => { Object.assign(leg, { from: '', to: '' }); scanned = null; foundText = ''; seatEdit.boatId = ''; held.for = ''; sale.tripId = ''; booking.day = ''; myTripFirst(); },
   soft: path => !booking.view && path.includes('/trips/'),
@@ -78,8 +79,7 @@ const booking = createArea({
     next: async (id, b) => {
       const trip = booking.get(tripPath(id)).trip, step = nextStepWords(trip), left = booking.get(tripPath(id)).bookings.filter(x => x.status !== 'cancelled' && x.from * 2 === trip.step).flatMap(x => x.people).filter(p => !p.boardedAt).length;
       if(!(await booking.ask(step.ask, step.leaving && left ? countOf(left, '1 passenger is not on board yet.', '{n} passengers are not on board yet.') : '', step.yes))) return;
-      await booking.act('POST', `${tripPath(id)}/next`, { step: trip.step }, { button: b, no: e => alert(e.data && e.data.stopped ? `${t('This boat can\u2019t sail')}: ${e.data.stopped}\n${t('Clear the fault or finish the repair to use it again.')}` : t(e.status ? e.message : 'Could not save. Check your connection and try again.')) });
-      seaChanged();
+      if(await seaAct({ what: 'next', tripId: id, say: step.label, path: `${tripPath(id)}/next`, body: { step: trip.step } }, b)) seaChanged();
     },
     time: id => { const trip = booking.get(tripPath(id)).trip; booking.openForm({ title: 'Change the departure', sub: tripTitle(trip), fields: [{ id: 'day', label: 'Day', type: 'date', value: trip.day }, { id: 'leaves', label: 'Leaves at', type: 'time', value: trip.leaves, hint: booking.get(tripPath(id)).ticketRules?.unpaidMoved ? 'Tickets and bookings go along. Passengers who use the app get a notification. Whoever has paid can also choose another trip or a refund, and whoever has not paid another trip at the same price. Call the others.' : 'Tickets go along. Passengers who use the app get a notification, and whoever has paid can also choose another trip or a refund. Call the others.' }], check: v => !v.day ? 'Choose the day.' : v.leaves ? '' : 'Enter the time it leaves.', submit: v => sfSend('PUT', `${tripPath(id)}/time`, v) }); },
     canceltrip: async (id, b) => {
@@ -108,8 +108,10 @@ const booking = createArea({
     from: v => { sale.from = +v; if(sale.to <= sale.from) sale.to = sale.from + 1; sale.seats = []; booking.draw(); },
     to: v => { sale.to = +v; sale.seats = []; booking.draw(); },
     pick: n => { sale.seats = sale.seats.includes(n) ? sale.seats.filter(x => x !== n) : [...sale.seats, n]; booking.draw(); },
+    auto: () => { const free = sellFree(booking.get(tripPath(sale.tripId))); sale.seats = pickMore(booking.get(tripPath(sale.tripId)).trip.layout, free, sale.seats, 30) || sale.seats; booking.draw(); },
+    back: (_, b) => bookBack(b),
     names: id => booking.openForm(passengersForm(booking.get(tripPath(id)).trip, sale, {
-      method: true, submit: body => sfSend('POST', `${tripPath(id)}/bookings`, body), taken: () => { booking.closeForm(); },
+      method: true, known: true, again: sale.again, submit: body => sfSend('POST', `${tripPath(id)}/bookings`, body), taken: () => { booking.closeForm(); },
       done: async (answer, v) => { showToast(t(v.method ? 'Sold' : answer.added ? 'Added to the booking' : 'Booked')); booking.show('trip', id); booking.stale(); await booking.refresh(); const b = booking.get(tripPath(id)).bookings.find(x => x.code === answer.code); booking.go(b ? 'ticket' : 'trip', b ? `${id}|${b.id}` : id); },
     })),
     pay: async (arg, b) => {
@@ -128,7 +130,10 @@ const booking = createArea({
     whatsapp: () => sendInApp('whatsapp', openTicket().b.mobile, ticketWords()),
     viber: () => sendInApp('viber', openTicket().b.mobile, ticketWords()),
     refuse: async (id, b) => { if(await booking.ask('Ask for another slip?', t('This photo is removed. The customer sees that the slip was not accepted and can send a new one.'), 'Ask for another slip')) booking.act('POST', speedPath(`/bookings/${id}/refuse`), {}, { button: b, say: 'The customer can send a new slip' }); },
-    board: (arg, b) => { const [id, person, on] = arg.split('|'); booking.act('POST', speedPath(`/bookings/${id}/board`), { people: person ? [person] : undefined, on: on !== 'no', asks: true }, { button: b, say: on === 'no' ? 'Taken off the list' : 'On board' }).then(r => r && booking.view === 'scan' && rescan()); },
+    board: async (arg, btn) => {
+      const [id, person, on] = arg.split('|'), { bookings, trip } = booking.get(booking.paths()[0]);
+      if(await seaAct(boardItem(trip.id, bookings.find(x => x.id === id), person ? [person] : null, on !== 'no'), btn, on === 'no' ? 'Taken off the list' : 'On board') && booking.view === 'scan') rescan();
+    },
     cancel: async id => {
       const x = openTicket().b;
       if(x.paidAt || (x.hire && x.hire.got)){ booking.openForm(refundForm(x)); return; }
@@ -487,7 +492,7 @@ function tripScreen(data, id){
     ].filter(Boolean))}
     ${[['Money to give back', toGiveBack], ['Refunded', isRefunded], ['Cancelled bookings', b => !toGiveBack(b) && !isRefunded(b)]].map(([title, is]) => gone.some(is) ? sfGroup(t(title)) + sfList(gone.filter(is).map(line)) : '').join('')}</div></div>`;
 }
-function startSale(id){ if(sale.tripId !== id) Object.assign(sale, { tripId: id, from: 0, to: 0, seats: [] }); }
+function startSale(id){ if(sale.tripId !== id) Object.assign(sale, { tripId: id, from: 0, to: 0, seats: [] }); if(sale.again?.tripId !== id) sale.again = null; }
 // Which stops can still be boarded at.
 const stopsLeft = x => x.stops.map((s, i) => [i, s]).filter(([i]) => i < x.stops.length - 1 && x.step <= 2 * i);
 function stopPickers(x, now){
@@ -510,12 +515,19 @@ function sellScreen(data, id){
   const taken = new Set(data.taken.filter(s => s.leg >= sale.from && s.leg < sale.to).map(s => s.seat));
   const kept = x.held || [], anyKept = kept.some(n => !taken.has(n));
   sale.seats = sale.seats.filter(n => !taken.has(n) && !kept.includes(n));
-  const fare = x.fares[`${sale.from}-${sale.to}`];
+  const fare = x.fares[`${sale.from}-${sale.to}`], free = sellFree(data), left = Object.values(seatNumbers(x.layout)).filter(free).length;
+  // The trip back of a booking: as many seats as there, together. Once; after that they are changed by hand.
+  if(sale.again && !sale.again.picked){ sale.again.picked = true; sale.seats = bestSeats(x.layout, free, sale.again.n) || []; }
   return `${sfBack(arGo('trip', id), t('Back'))}<h2>${t('Sell tickets')}</h2><p class="sub">${esc(tripTitle(x))}</p><div class="cols"><div>${stopPickers(x, sale)}
     <p class="sub">${[fareWord(fare), ...littleFares(x, fare)].map(esc).join('<br>')}</p>
     ${x.oldSeats ? `<p class="fl-hint" style="margin:0 0 10px;">${t('This trip was sold with the old seats, so it keeps them.')}</p>` : ''}
-    </div><div><div class="fl-card">${pickMap(x.layout, taken, sale.seats, 'pick', kept)}${seatWords('Picked', anyKept)}</div>
+    </div><div><div class="fl-card">${pickMap(x.layout, taken, sale.seats, 'pick', kept)}${seatWords('Picked', anyKept)}</div>${pickForMe(sale.seats.length, left > sale.seats.length)}
     ${sfBtn(sale.seats.length ? countOf(sale.seats.length, 'Continue with 1 seat', 'Continue with {n} seats') : t('Tap the seats'), `${arDo('names', id)} ${sale.seats.length ? '' : 'disabled'}`, 'btn-primary btn-lg')}</div></div>`;
+}
+// Is this seat free from where to where they are selling?
+function sellFree(data){
+  const taken = new Set(data.taken.filter(s => s.leg >= sale.from && s.leg < sale.to).map(s => s.seat)), kept = data.trip.held || [];
+  return n => !taken.has(n) && !kept.includes(n);
 }
 // Who sits where. The same form for the counter and for passengers buying themselves.
 function passengersForm(trip, pick, o){
@@ -525,13 +537,13 @@ function passengersForm(trip, pick, o){
   const idNo = i => `<label for="sf-id-${i}">${t('ID card or passport number (optional)')}</label><input type="text" id="sf-id-${i}" maxlength="40" autocomplete="off">`;
   // The person booking fills in their own details. The other seats stay closed
   // and go under that name, unless somebody opens one to write who sits there.
-  const first = `<div class="sf-person"><label for="sf-name-0">${t('Full name')}</label><input type="text" id="sf-name-0" maxlength="80" autocomplete="name" value="${esc((o.me && o.me.name) || '')}">${kind(0)}${idNo(0)}</div>`;
+  const first = `<div class="sf-person"><label for="sf-name-0">${t('Full name')}</label><input type="text" id="sf-name-0" maxlength="80" autocomplete="name" value="${esc((o.again || o.me || {}).name || '')}">${kind(0)}${idNo(0)}</div>`;
   const other = (n, i) => `<details class="sf-seat"><summary><div><b>${esc(tf('Seat {n}', { n }))}</b><small id="sf-say-${i}"></small></div>${uiIcon('chev', 'chev')}</summary><label for="sf-name-${i}">${t('Full name (optional)')}</label><input type="text" id="sf-name-${i}" maxlength="80" autocomplete="off">${kind(i)}${idNo(i)}</details>`;
   const val = x => document.getElementById(`sf-${x}`).value.trim();
   return {
     title: seats.length > 1 ? 'Who is booking?' : 'Passenger', sub: `${sfWay([trip.stops[pick.from], trip.stops[pick.to]])}, ${dayName(trip.day)}, ${trip.leaves}. ${tf('Seat {n}', { n: seats.join(', ') })}`, save: 'Book these seats',
     fields: [
-      { id: 'mobile', label: o.guest ? 'Guest\u2019s mobile number (optional)' : 'Mobile number', type: 'tel', value: o.me && o.me.mobile }, { id: 'people', type: 'html', html: first },
+      { id: 'mobile', label: o.guest ? 'Guest\u2019s mobile number (optional)' : 'Mobile number', type: 'tel', value: o.again ? o.again.mobile : o.me && o.me.mobile }, { id: 'people', type: 'html', html: first },
       seats.length > 1 ? { id: 'others', type: 'html', html: `<b class="week-name">${t('Other seats')}</b><p class="fl-hint" style="margin:2px 0 10px;">${t('They are booked under the same name. Open a seat to add another passenger\u2019s details.')}</p>${seats.slice(1).map((n, i) => other(n, i + 1)).join('')}` } : null,
       o.method ? { id: 'method', label: 'Payment', type: 'select', value: '', options: [['', t('Not paid yet')], ['cash', t('Paid in cash')], ['transfer', t('Paid by bank transfer')]], hint: 'If it is not paid yet, you can send the customer a payment link next.', ...o.method } : null,
       o.after || o.note ? { id: 'told', type: 'html', html: `${o.after ? '<p class="fl-hint" id="sf-after" style="margin-top:0;color:var(--ink);"></p>' : ''}${o.note ? `<p class="fl-hint" id="sf-note" style="margin-top:0;">${esc(typeof o.note === 'function' ? '' : o.note)}</p>` : ''}` } : null,
@@ -556,10 +568,12 @@ function passengersForm(trip, pick, o){
         document.getElementById(`sf-name-${i}`).addEventListener('input', update);
       });
       update();
+      if(o.again) samePassengers(root, o.again.people, KINDS);
+      if(o.known) knownPassenger(root);
     },
     check: v => !val('name-0') ? 'Enter the name.' : o.guest && !v.mobile ? '' : v.mobile.replace(/\D/g, '').length < 7 ? 'Check the mobile number.' : '',
     submit: v => sendBooking(o, { id, from: pick.from, to: pick.to, mobile: v.mobile, name: val('name-0'), method: v.method || undefined, people: seats.map((seat, i) => ({ seat, name: val(`name-${i}`) || val('name-0'), idNo: val(`id-${i}`), visitor: val(`kind-${i}`).includes('v'), child: val(`kind-${i}`).includes('c'), infant: val(`kind-${i}`).includes('i') })) }),
-    done: (answer, v) => { pick.seats = []; o.done(answer, v); },
+    done: (answer, v) => { pick.seats = []; pick.again = null; o.done(answer, v); },
     failed: e => { if(e.data && e.data.taken){ alert(t(e.message)); pick.seats = []; o.taken(); } },
   };
 }
@@ -622,6 +636,7 @@ function ticketScreen(data, arg){
     ${b.hire ? hireMoney(b) : sfSums([[t('Total'), bothWord(b.total, b.totalUsd)], b.commission || b.commissionUsd ? [t('Commission of the agent'), bothWord(b.commission, b.commissionUsd)] : null, b.commission || b.commissionUsd ? [t('You get'), bothWord(b.due, b.dueUsd), 'sum'] : null, b.paidAt ? [t('Paid'), `${t(b.onAccount ? 'On the agent\u2019s account' : b.method === 'transfer' ? 'Bank transfer' : 'Cash')}, ${fleetWhen(b.paidAt)}`] : null, !live && b.refund + b.refundUsd ? [t(b.onAccount ? 'Taken off the account' : b.agent ? 'You owe the agent' : b.refundedAt ? 'Refunded' : 'Money to give back'), bothWord(b.refund, b.refundUsd)] : null, [t('Ticket code'), spaced(b.code)], [t(b.agent ? 'Agent' : 'Sold by'), b.isPublic ? t('Booked by the passenger') : b.by]])}
     ${b.paidAt || !live ? slip + (live && sells ? sendCard(b, data) : '') : ''}
     ${live ? `<div class="fl-stack">${sells ? '' : sfBtn(t('Send the ticket'), arDo('share'))}
+      ${sells && !b.hire && !b.agent && x.status !== 'done' ? sfBtn(t('Book the return trip'), arDo('back')) : ''}
       ${open && !boarded && sells && !b.hire ? sfBtn(t(x.status === 'open' ? 'Move to other seats or another trip' : 'Move to another trip'), arDo('move', id)) : ''}
       ${boarded && boards ? sfBtn(t('Not on board after all'), arDo('board', `${id}||no`)) : ''}
       ${!boarded && (b.paidAt || (b.hire && b.hire.got) ? lead : sells) ? sfBtn(t(b.hire ? 'The customer cancels' : 'Cancel the booking'), arDo('cancel', id), 'btn-danger') : ''}</div>` : ''}
@@ -991,29 +1006,59 @@ function monthsOn(day, months){
 function tripForm(){
   const data = booking.get(booking.paths()[0]), id = newEntryId(), lastOf = v => monthsOn(v.day, +v.repeat);
   const aheadOf = v => (data.boats.find(b => b.id === v.boatId) || {}).ahead || 30;
+  // The trip back on the same days, as one more tick.
+  const backId = newEntryId(), both = () => document.getElementById('trip-back')?.getAttribute('aria-checked') === 'true';
+  const routeIn = v => data.routes.find(r => r.id === wayOf(v).routeId), backWay = v => { const s = (routeIn(v) || { stops: [] }).stops; return wayOf(v).back ? s : [...s].reverse(); };
+  // When it is there, if the route has its minutes. '' also when that is on the next day.
+  const thereAt = v => {
+    const r = routeIn(v);
+    if(!r || !r.mins) return '';
+    const n = r.mins.reduce((a, b) => a + b, 0) + (r.mins.length - 1) * (r.stay || 0), [h, m] = v.leaves.split(':').map(Number);
+    return h * 60 + m + n < 1440 ? clockPlus(v.leaves, n) : '';
+  };
   return {
     title: 'Add a trip', fields: [...boatAndWay(data),
       { id: 'repeat', label: 'Regular trip?', type: 'select', value: '', options: [['', t('No, only one day')], ['1', t('Yes, for 1 month')], ['12', t('Yes, for 1 year')]] },
       { id: 'days', label: 'Days', type: 'days', value: [0, 1, 2, 3, 4, 5, 6] },
       { id: 'day', label: 'Day', type: 'date', value: data.day < data.today ? data.today : data.day }, { id: 'leaves', label: 'Leaves at', type: 'time' },
-      { id: 'until', type: 'html', html: '<p class="fl-hint" id="trip-until" role="status"></p>' }],
+      { id: 'until', type: 'html', html: '<p class="fl-hint" id="trip-until" role="status"></p>' },
+      { id: 'tick', type: 'html', html: `<button type="button" role="switch" aria-checked="false" class="fl-line sf-switch trip-back" id="trip-back"><div><b>${t('Add the trip back too')}</b><small id="trip-back-way"></small></div><i></i></button>` },
+      { id: 'backAt', label: 'Leaves back at', type: 'time' }],
     wire: (root, read) => {
       const q = x => root.querySelector(x), show = () => {
         const v = read(), again = !!v.repeat;
         for(const x of [q('[for="sf-days"]'), q('#sf-days'), q('#trip-until')]) x.style.display = again ? '' : 'none';
         q('[for="sf-day"]').textContent = t(again ? 'First day' : 'Day');
+        for(const x of [q('[for="sf-backAt"]'), q('#sf-backAt')]) x.style.display = both() ? '' : 'none';
+        q('#trip-back-way').textContent = sfWay(backWay(v));
         if(!again || !v.day) return;
         q('#trip-until').textContent = [v.days.length ? tf('{days}, until {date}.', { days: daysWords(v.days), date: fmtDMY(lastOf(v)) }) : t('Choose at least one day.'),
           lastOf(v) > dayPlus(data.today, aheadOf(v)) ? tf('You see the trips of the next {n} days. New ones are added every day.', { n: aheadOf(v) }) : ''].filter(Boolean).join(' ');
       };
+      q('#trip-back').addEventListener('click', e => {
+        const b = e.currentTarget, v = read(), at = b.getAttribute('aria-checked') !== 'true';
+        b.setAttribute('aria-checked', at);
+        if(at && v.leaves && !v.backAt) q('#sf-backAt').value = thereAt(v) || '';
+      });
       for(const on of ['change', 'input', 'click']) q('#sf-form').addEventListener(on, show);
       show();
     },
-    check: v => !v.day || !v.leaves ? 'Enter the day and the time.' : v.repeat && !v.days.length ? 'Choose at least one day.' : '',
-    submit: ({ repeat, days, day, ...v }) => repeat ? sfSend('PUT', speedPath(`/schedules/${id}`), { ...v, ...wayOf(v), days, from: day, to: monthsOn(day, +repeat) }) : sfSend('POST', speedPath('/trips'), { ...v, ...wayOf(v), day, id }),
-    done: (_, v) => {
-      if(!v.repeat){ showToast(t('Saved')); booking.go('trip', id); return; }
-      showToast(t('Regular trip added. Change it in the trip settings.'), 4000);
+    check: v => both() && v.day && v.leaves && (!v.backAt || v.backAt <= v.leaves || v.backAt < (thereAt(v) || '')) ? !v.backAt ? 'Enter the time it leaves back.' : thereAt(v) ? tf('The boat is there at {time}. Choose a later time for the trip back.', { time: thereAt(v) }) : 'The trip back must leave after the trip there.' : !v.day || !v.leaves ? 'Enter the day and the time.' : v.repeat && !v.days.length ? 'Choose at least one day.' : '',
+    submit: async ({ repeat, days, day, backAt, ...v }) => {
+      const add = (id, x) => repeat ? sfSend('PUT', speedPath(`/schedules/${id}`), { ...x, days, from: day, to: monthsOn(day, +repeat) }) : sfSend('POST', speedPath('/trips'), { ...x, day, id });
+      const there = { ...v, ...wayOf(v) }, answer = await add(id, there);
+      if(!both()) return answer;
+      // The first one is there by now: what is wrong with the second one is said on its own.
+      try{ await add(backId, { ...there, back: !there.back, leaves: backAt }); return { ...answer, both: true }; }
+      catch(e){
+        if(!e.kept) console.error('trip back not added', e);
+        await askChoice(t('The trip back was not added'), `${e.kept ? '' : `${t(e.status && e.status < 500 ? e.message : 'Could not save. Check your connection and try again.')}\n\n`}${t('The trip there is added. Add the trip back again with another time.')}`, [], null, t('OK'));
+        return answer;
+      }
+    },
+    done: (answer, v) => {
+      if(!v.repeat){ showToast(t(answer.both ? 'Both trips added' : 'Saved')); if(answer.both) pickDay(v.day); else booking.go('trip', id); return; }
+      showToast(t(answer.both ? 'Both regular trips added. Change them in the trip settings.' : 'Regular trip added. Change it in the trip settings.'), 4000);
       let first = v.day;
       while(!v.days.includes(new Date(first).getUTCDay())) first = dayPlus(first, 1);
       if(first <= dayPlus(data.today, aheadOf(v))) pickDay(first); else booking.go('');

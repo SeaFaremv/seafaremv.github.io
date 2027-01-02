@@ -61,9 +61,10 @@ function markSite(){
 }
 // More, on the website: all settings, by what they are about.
 function renderSettingsPage(panel){
-  panel.innerHTML = `<h2>${t('Settings')}</h2><div class="set-page">${settingsParts().map(p => `<section><h3>${uiIcon(p.icon)}${t(p.name)}</h3><div class="sf-list">${p.rows.join('')}</div></section>`).join('')}</div>`;
+  panel.innerHTML = `<h2>${t('Settings')}</h2>${settingsSearch()}<div class="set-page">${settingsParts().map(p => `<section><h3>${uiIcon(p.icon)}${t(p.name)}</h3><div class="sf-list">${p.rows.join('')}</div></section>`).join('')}</div>`;
   forgetGear();
   wireMoreRows(panel, () => leaveBoatSettings());
+  wireSettingsSearch(panel, panel.querySelector('.set-page'));
 }
 // Signing in, for the boat side: the form next to a picture.
 function markGate(){ document.body.classList.toggle('site-gate', ['org', 'internal'].includes(state.entryMode) && !siteOn() && !!document.querySelector('#gate-area input, #gate-area button')); }

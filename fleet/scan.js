@@ -31,6 +31,7 @@ async function scannedCode(what){
 async function scannedAgent(mobile){
   const speed = window.isSpeedboat?.() || window.ownsBoth?.();
   if(!isTripLead() || !speed) return askChoice(t('This is an agent\u2019s QR code'), t(speed ? 'Only the owner or a manager can add an agent.' : 'Agents sell seats on speedboats. You have no speedboat yet.'), [], null, t('OK'));
+  if(!(await agentsOn())) return;
   if(state.tab !== 'agents'){ agents.show(''); location.hash = 'agents'; }
   await findAgent(mobile);
 }
@@ -50,7 +51,7 @@ async function openBooking(boatId, view, arg){
 }
 const NEXT = () => ({ label: t('Scan the next ticket'), value: 'next' });
 async function scannedTicket(code){
-  const r = await sfSend('POST', speedPath('/scan'), { code }), b = r.booking, x = r.trip;
+  const r = await lookTicket(code), b = r.booking, x = r.trip;
   const trip = x ? `${(b ? bookedWay(x, b) : sfWay(x.stops))}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}` : '';
   const who = b ? `${b.name}, ${tf('Seat {n}', { n: b.people.map(p => p.seat).join(', ') })}\n${trip}` : trip;
   const ask = async (title, more, choices = [], close) => {
@@ -61,6 +62,7 @@ async function scannedTicket(code){
     return pick;
   };
   const open = main => ({ label: t('Open the ticket'), value: 'ticket', main });
+  if(r.state === 'nosignal') return ask(t('No signal'), t('This ticket is not in the passenger lists on this phone. Scan it again when there is a signal.'), [NEXT()]);
   if(r.state === 'unknown') return ask(t('No such ticket'), t('This code is not a ticket of your company.'), [NEXT()]);
   if(r.state === 'wrong') return ask(t('For another trip'), `${trip}\n\n${t('You are not on this trip, so you can\u2019t board its passengers.')}`, [NEXT()]);
   if(r.state === 'cancelled') return ask(t('This ticket is cancelled'), who, [open(), NEXT()]);
@@ -82,7 +84,8 @@ async function scannedTicket(code){
     [{ label: t(left.length === 1 ? 'Yes, board' : 'Board all'), value: 'all', main: true }, ...(left.length > 1 ? [{ label: t('Choose who boards'), value: 'some' }] : [])], null, t('No'));
   if(pick === 'some') return openBooking(x.boatId, 'ticket', `${x.id}|${b.id}`);
   if(pick !== 'all') return;
-  await sfSend('POST', speedPath(`/bookings/${b.id}/board`), { people: left.map(p => p.id), on: true, asks: true });
+  const sent = await seaSend(boardItem(x.id, b, left.map(p => p.id)));
+  if(sent.later) showToast(t(LATER_TOAST), 3500);
   booking.stale(); if(state.tab === 'booking') booking.draw();
   return ask(t('On board'), `${left.map(p => p.name).join(', ')}\n${trip}${owes ? `\n\n${owes}` : ''}`, [{ ...NEXT(), main: true }, ...(owes && r.can.sell ? [open()] : []), { label: t('Open the trip'), value: 'trip' }]);
 }

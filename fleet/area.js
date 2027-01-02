@@ -33,7 +33,9 @@ function createArea(o){
     root: o.root || (() => document.getElementById('panel')),
     isOpen: o.isOpen || (() => state.entryMode === 'internal' && state.tab === o.tab),
     paths(){ return [].concat(o.source(area.view, area.arg) || []); },
-    get(path){ return answers[path]; },
+    get(path){ return o.seen ? o.seen(path, answers[path]) : answers[path]; },
+    all(){ return Object.entries(answers); },
+    put(path, data){ if(!answers[path]) answers[path] = data; }, // from the phone, until the server answers
     drop(path){ delete answers[path]; delete asked[path]; }, // too old to show even for a moment
     forget(){ for(const k in answers) delete answers[k]; Object.assign(area, { view: '', arg: null, form: null, failed: '' }); o.reset?.(); },
     // Ask again the next time something is drawn.
@@ -56,7 +58,7 @@ function createArea(o){
         if(failed) return;
       } else {
         const top = root.scrollTop;
-        root.innerHTML = o.screens[area.view](answers[paths[0]], area.arg);
+        root.innerHTML = o.screens[area.view](area.get(paths[0]), area.arg);
         root.scrollTop = top;
         area.wire(root);
       }
@@ -78,7 +80,7 @@ function createArea(o){
           asked[path] = Date.now();
           try{
             const data = await withRetries(signal => api(path, { signal }), { retries: 1 });
-            if(JSON.stringify(data) !== JSON.stringify(answers[path])){ answers[path] = data; changed = true; }
+            if(JSON.stringify(data) !== JSON.stringify(answers[path])){ answers[path] = data; changed = true; o.keep?.(path, data); }
             area.failed = '';
           }catch(e){
             console.error('could not load', path, e);
@@ -196,7 +198,7 @@ function drawForm(area, root){
 // Somebody at sea is only given another trip or boat after a warning; `kept` on
 // the error says the person chose to leave it as it is.
 async function sfSend(method, path, body, slow){
-  const send = more => withRetries(signal => api(path, { method, signal, body: { ...body, ...more } }), { retries: 1, timeoutMs: slow ? 60000 : 20000 });
+  const send = more => withRetries(signal => api(path, { method, signal, body: { ...body, ...more } }), slow === 'sea' ? { retries: 0, timeoutMs: 9000 } : { retries: 1, timeoutMs: slow ? 60000 : 20000 });
   try{ return await send(); }
   catch(e){
     const sea = e.data && e.data.atSea, empty = e.data && e.data.trips;

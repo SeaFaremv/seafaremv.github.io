@@ -690,6 +690,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   await t.test('staff', async t => {
     const month = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 7); // the pages show this month
     const C = await crew(await signUp()), base = `/api/staff/${C.boatId}`;
+    assert.equal((await call('PUT', base + '/parts', { token: C.token, body: { pay: true } })).status, 200); // off for a new company
     const list = async (token = C.token, more = '') => get(base + more, token);
     const byName = async (name, token) => (await list(token)).people.find(p => p.name === name);
     await t.test('people with a sign-in are on the list by themselves, once', async () => {

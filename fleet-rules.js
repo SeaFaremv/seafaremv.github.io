@@ -170,7 +170,14 @@ function tripStatus(trips, today){
   return { status: !trip.departed ? trip.loadingAt ? 'loading' : trip.date === today ? 'planned' : 'free' : arrivedIsland ? 'delivering' : 'sea', trip: { origin, destinations, date, departureTime, arrivedIsland }, trips: [trip, ...open.filter(t => t !== trip).sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')))].slice(0, 3).map(show) };
 }
 
+// Parts of the app the owner can switch on when they need them. A new company
+// starts without; one from before this has nothing stored, and keeps all.
+const APP_PARTS = ['agents', 'hire', 'fuel'];
+const SIMPLE_START = Object.fromEntries(APP_PARTS.map(k => [k, false]));
+const appParts = stored => Object.fromEntries(APP_PARTS.map(k => [k, !stored || stored[k] !== false]));
+
 module.exports = {
+  APP_PARTS, SIMPLE_START, appParts,
   tripNews, text, number, day, daysBetween, PAPER_WARN_DAYS,
   KINDS, maldivesDay, cleanEntry, cleanDetails, checkHours, checkFuel, nextService, afterService, afterNewMeter,
   needsAttention, stoppedBy, departing, tripStatus,

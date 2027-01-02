@@ -198,7 +198,7 @@ const hireDo = {
 };
 // On the first page: the way to the requests.
 // Who may answer hires has them behind this line; the others see them with the trips.
-const hiresApart = data => !!data.hires && (data.hires.on || data.trips.some(x => x.hire));
+const hiresApart = data => !!data.hires && ((data.hires.on && hasPart('hire')) || data.hires.n || data.trips.some(x => x.hire));
 const hireToday = data => { const n = data.trips.filter(x => x.hire && !['cancelled', 'done'].includes(x.status)).length; return n ? countOf(n, '1 hire on this day', '{n} hires on this day') : ''; };
 const hireLine = data => hiresApart(data) ? `<div class="hire-line">${sfList([sfLine(t('Private hire'), [data.hires.n ? countOf(data.hires.n, '1 request waits for your answer', '{n} requests wait for your answer') : '', hireToday(data)].filter(Boolean).join('. ') || t('Requests and hires of the whole boat'), data.hires.n ? fleetPill('pending', t('Answer')) : '', arGo('hires'))])}</div>` : '';
 // On the trip: a new date the customer asks for.

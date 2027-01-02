@@ -25,7 +25,7 @@ const google = { ...require('@googleapis/sheets'), ...require('@googleapis/drive
 const { neon } = require('@neondatabase/serverless');
 
 const access = require('./access');
-const { staffParts } = require('./staff-rules');
+const { staffParts } = require('./staff-rules'), { appParts, SIMPLE_START } = require('./fleet-rules');
 const security = require('./security');
 
 const sql = neon(process.env.DATABASE_URL);
@@ -142,7 +142,7 @@ app.get('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
     let value = rows.length ? onlyTheirs(key, rows[0].value, sees) : null;
     if (key === 'settings') {
       const orgRows = await sql`
-        SELECT o.is_pro, o.pro_started_at, o.pro_expires_at, o.plan_limits_enabled, o.staff_rules, b.created_at AS boat_created_at FROM boats b
+        SELECT o.is_pro, o.pro_started_at, o.pro_expires_at, o.plan_limits_enabled, o.staff_rules, o.app_parts, b.created_at AS boat_created_at FROM boats b
         JOIN organizations o ON o.id = b.organization_id
         WHERE b.id = ${boatId}
       `;
@@ -153,6 +153,7 @@ app.get('/api/data/:boatId/:key', cargoPeople, needs(), async (req, res) => {
         value.proExpiresAt = orgRows[0].pro_expires_at;
         value.planLimitsEnabled = orgRows[0].plan_limits_enabled;
         value.staffParts = staffParts(orgRows[0].staff_rules); // what the owner has left on
+        value.appParts = appParts(orgRows[0].app_parts);
         // When this boat was created -- lets the client show its
         // first-day-only onboarding copy (see renderStaffManagement in
         // index.html) exactly once, on the actual calendar day the boat
@@ -2165,11 +2166,11 @@ app.post('/api/signup', limit('signup', 60, 60), async (req, res) => {
       INSERT INTO organizations (
         id, boat_name, owner_name, contact_number, gmail, mobile, passkey_hash,
         bank_account_name, bank_account_number, tracking_link, viber_link, whatsapp_link,
-        social_links, routes, plan_limits_enabled, owner_type, company_named
+        social_links, routes, plan_limits_enabled, owner_type, company_named, app_parts, staff_rules
       ) VALUES (
         ${orgId}, ${company}, ${b.ownerName}, ${effectiveContactNumber}, ${null}, ${b.mobile}, ${passkeyHash},
         ${b.bankAccountName ? encryptField(b.bankAccountName, orgId) : null}, ${b.bankAccountNumber ? encryptField(b.bankAccountNumber, orgId) : null}, ${b.trackingLink || null}, ${b.viberLink || null}, ${b.whatsappLink || null},
-        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, true, ${ownerType}, ${!!companyName(b.companyName)}
+        ${JSON.stringify(b.socialLinks || [])}::jsonb, ${JSON.stringify(b.routes || [])}::jsonb, true, ${ownerType}, ${!!companyName(b.companyName)}, ${JSON.stringify(SIMPLE_START)}::jsonb, '{"parts":{"pay":false}}'::jsonb
       )
     `;
 

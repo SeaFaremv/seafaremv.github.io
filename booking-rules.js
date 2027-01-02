@@ -278,7 +278,7 @@ function cleanParcel(raw, run){
 }
 
 module.exports = {
-  HOLD_HOURS, BOARD_MINS, boards, boardsAt, boardingOpen, mayBoardEarly, PUBLIC_MAX, COUNTER_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
+  goodMobile,  HOLD_HOURS, BOARD_MINS, boards, boardsAt, boardingOpen, mayBoardEarly, PUBLIC_MAX, COUNTER_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
   leavesAt, LATEST, overdue, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
   DAYS_AHEAD, TICKET_RULES, CHANGE_DAYS, ticketRules, cleanTicketRules, ticketMay, unpaidMay, TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

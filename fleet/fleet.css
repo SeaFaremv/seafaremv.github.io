@@ -761,3 +761,21 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 .my-step .btn-primary.btn-lg{ min-height:64px;font-size:calc(19px * var(--en-scale)); }
 .my-step .btn + .btn{ margin-top:10px; }
 .my-trip + .fl-list{ margin-top:14px; }
+
+/* ---------------- Search in Settings, and fewer taps ---------------- */
+.set-search{ position:relative;margin:0 0 14px; }
+.set-search svg{ position:absolute;inset-inline-start:14px;top:50%;width:20px;height:20px;transform:translateY(-50%);color:var(--ink-soft);pointer-events:none; }
+.set-search input[type=text]{ margin:0;padding-inline-start:44px; }
+.found .grow{ min-width:0; }
+.found small{ display:block;color:var(--ink-soft);font-weight:400;font-size:max(10.5px,calc(12.5px * var(--en-scale))); }
+.seat-auto{ width:100%;margin-bottom:10px; }
+.trip-back{ border:1px solid var(--line);border-radius:12px;margin:4px 0 14px; }
+.again-tap{ margin-bottom:14px; }
+/* Waiting for a signal: a quiet line in the header. */
+#later-bar{ display:flex;align-items:center;gap:10px;width:100%;margin:0;padding:6px 12px;border:1px dashed var(--brand);border-radius:14px;background:var(--card);color:var(--ink);font:inherit;text-align:start;cursor:pointer; }
+#later-bar svg{ flex:none;width:20px;height:20px;color:var(--brand); }
+#later-bar div{ flex:1;min-width:0; }
+#later-bar :is(b,small){ display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+#later-bar b{ font-weight:500; }
+#later-bar small{ color:var(--ink-soft);font-size:calc(12.5px * var(--en-scale)); }
+@media print{ #later-bar{ display:none; } }

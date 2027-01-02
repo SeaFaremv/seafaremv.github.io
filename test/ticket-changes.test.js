@@ -357,6 +357,8 @@ test('changing plans', { skip: !local && 'set TEST_DATABASE_URL to a local datab
   });
   await t.test('the owner switches off parts of Staff', async () => {
     const st = `/api/staff/${O.boatId}`, all = { all: true, crew: true, roster: true, days: true, leave: true, pay: true, papers: true };
+    assert.equal((await ok('GET', st + '/parts', O.token)).parts.pay, false); // a new company starts without salaries
+    await ok('PUT', st + '/parts', O.token, { pay: true });
     const parts = async token => (await ok('GET', `/api/data/${O.boatId}/settings`, token)).value.staffParts;
     assert.deepEqual([await parts(O.token), await parts(staff), (await ok('GET', st + '/parts', O.token)).parts], [all, all, all]);
     assert.deepEqual([(await call('PUT', st + '/parts', manager, { pay: false })).status, (await call('PUT', st + '/parts', O.token, {})).status, (await call('PUT', st + '/parts', O.token, { pay: 'no' })).status, (await call('PUT', st + '/parts', O.token, { other: false })).status], [403, 400, 400, 400]);

@@ -7,7 +7,7 @@ const PEOPLE_KEYS = { staff: 'staffUsers', manager: 'managerUsers' };
 // Staff get a short list of settings, chosen one by one: anything added to
 // the settings later stays hidden from them until it is added here.
 const STAFF_READS = [
-  'isPro', 'proStartedAt', 'proExpiresAt', 'planLimitsEnabled', 'boatCreatedAt', 'staffParts',
+  'isPro', 'proStartedAt', 'proExpiresAt', 'planLimitsEnabled', 'boatCreatedAt', 'staffParts', 'appParts',
   'language', 'darkTheme', 'tripDefaults', 'originLoadingLocations', 'islandCoords', 'routes',
   'bankAccountName', 'bankAccountNumber', // printed on unpaid invoices
 ];

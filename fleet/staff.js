@@ -124,7 +124,7 @@ function allowKeys(data, p){
   // For captains only, and not known to a server from before this.
   const early = speed && p.job === 'captain' && p.signIn !== 'manager' && p.allow.early !== undefined ? ['early'] : [];
   if(state.role !== 'owner') return [...(speed ? ['board'] : []), ...early, ...(p.allow.accept === undefined ? [] : more)];
-  return p.signIn === 'manager' ? (speed ? ['board'] : []) : [...(speed ? ['sell', 'board'] : []), ...(speed && p.allow.hire !== undefined ? ['hire'] : []), ...early, 'sail', 'cargo', ...more, 'pay', 'fuel'];
+  return p.signIn === 'manager' ? (speed ? ['board'] : []) : [...(speed ? ['sell', 'board'] : []), ...(speed && p.allow.hire !== undefined && hasPart('hire') ? ['hire'] : []), ...early, 'sail', 'cargo', ...more, 'pay', ...(hasPart('fuel') ? ['fuel'] : [])];
 }
 function allowCard(data, p){
   const title = sfGroup(tf('What {name} can use', { name: p.name }));

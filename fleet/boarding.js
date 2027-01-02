@@ -16,7 +16,7 @@ async function loadBoarding(){
   try{
     const r = await fleetGet(speedPath('/boarding'));
     if(who !== onBoard.who) return; // somebody else by now
-    const now = r.trips || [], started = now.filter(x => !onBoard.told.has(x.id));
+    const now = boardingLater(r.trips || [], laterList()), started = now.filter(x => !onBoard.told.has(x.id));
     onBoard.trips = now; onBoard.sea = r.sea || [];
     now.forEach(x => onBoard.told.add(x.id));
     if(started.length && now.length){

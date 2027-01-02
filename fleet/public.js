@@ -8,7 +8,7 @@ const openPath = more => `/api/public/speed${more}`;
 const trip4 = { boat: '', from: '', to: '', day: '', seats: [], pick: null, agent: false }; // what this passenger is choosing
 const TICKETS_KEY = 'seafare_my_tickets_v1';
 const myTickets = () => { try{ return JSON.parse(localStorage.getItem(TICKETS_KEY)) || []; }catch(e){ return []; } };
-function keepTicket(x){ try{ localStorage.setItem(TICKETS_KEY, JSON.stringify([x, ...myTickets().filter(y => y.code !== x.code)].slice(0, 20))); }catch(e){ /* a private window: the link still works */ } }
+function keepTicket(x){ if(x.way) keepWay(...x.way, x.day); delete x.way; try{ localStorage.setItem(TICKETS_KEY, JSON.stringify([x, ...myTickets().filter(y => y.code !== x.code)].slice(0, 20))); }catch(e){ /* a private window: the link still works */ } }
 
 // A signed-in customer, kept on this phone.
 const CUSTOMER_KEY = 'seafare_customer_v1';
@@ -82,6 +82,8 @@ const passenger = createArea({
     pick: n => { trip4.seats = trip4.seats.includes(n) ? trip4.seats.filter(x => x !== n) : [...trip4.seats, n]; if(trip4.seats.length > passenger.get(passenger.paths()[0]).trip.most) trip4.seats.shift(); passenger.draw(); },
     day: d => { trip4.day = d; passenger.go('trips'); },
     pickday: d => { if(d && d >= todayHere()){ trip4.day = d; passenger.go('trips'); } },
+    again: () => bookAgain(),
+    auto: () => { const x = passenger.get(passenger.paths()[0]).trip, taken = new Set(x.taken); trip4.seats = pickMore(x.layout, n => !taken.has(n), trip4.seats, x.most) || trip4.seats; passenger.draw(); },
     trip: arg => { trip4.seats = []; passenger.go('seats', arg); },
     names: () => {
       const x = passenger.get(passenger.paths()[0]).trip;
@@ -92,7 +94,7 @@ const passenger = createArea({
         note: x.holdHours === 1 ? t('We keep the seats for 1 hour. Pay by bank transfer and send a photo of the slip.') : tf('We keep the seats for {n} hours. Pay by bank transfer and send a photo of the slip.', { n: x.holdHours }),
         submit: body => sfSend('POST', openPath(`/trips/${x.id}/bookings`), { ...body, codes: myTickets().map(y => y.code) }), taken: () => { trip4.seats = []; passenger.closeForm(); },
         ...(x.terms && { me: null, ...agentBooks(x) }),
-        done: answer => { trip4.seats = []; if(!x.terms) keepTicket({ code: answer.code, title: `${sfWay([x.stops[x.from], x.stops[x.to]])}, ${x.day}`, day: x.day });
+        done: answer => { trip4.seats = []; if(!x.terms) keepTicket({ code: answer.code, title: `${sfWay([x.stops[x.from], x.stops[x.to]])}, ${x.day}`, day: x.day, way: [x.stops[x.from], x.stops[x.to]] });
           if(location.hash === `#t/${answer.code}`) dispatchEvent(new Event('hashchange')); // added to the ticket they came from
           else location.hash = `t/${answer.code}`; },
       }));
@@ -144,6 +146,8 @@ function customerSignIn(){
 function myTicketList(data){
   const pill = b => b.choose ? fleetPill('pending', t('Choose')) : b.status === 'cancelled' ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : b.hire && b.hire.got ? fleetPill('delivered', t('Deposit paid')) : fleetPill('pending', t('Not paid'));
   const line = b => sfLine(listedWay(b), `${dayName(b.day)}, ${b.leaves}, ${b.hire ? hireWhole(b.seats) : countOf(b.seats, '1 seat', '{n} seats')}, ${b.boatName}`, pill(b), arDo('open', `t/${b.code}`));
+  const last = data.tickets.filter(b => !b.hire && b.from && b.to).sort((a, b) => a.day < b.day ? 1 : -1)[0];
+  if(last) keepWay(last.from, last.to, last.day);
   const next = data.tickets.filter(b => b.choose || (b.day >= data.today && b.status !== 'cancelled')), old = data.tickets.filter(b => !next.includes(b)), me = customerNow() || {};
   return `${sfBack(arDo('open', ''), t('Back'))}<h2>${t('My tickets')}</h2><p>${esc([me.name, me.mobile].filter(Boolean).join(', '))}</p>
     ${hireWaiting(data)}${sfList(next.map(line)) || ((data.hires || []).length ? '' : sfEmpty(t('No trips booked with this number.')))}${old.length ? sfGroup(t('Earlier and cancelled')) + sfList(old.map(line)) : ''}
@@ -157,7 +161,7 @@ function searchScreen(data){
     ${data.closed ? `<div class="fl-stop"><b>${t('Booking by agents is not open right now')}</b></div>` : data.stops.length ? findForm(data) : sfEmpty(t('The boats that added you have no trips on sale right now.'))}`;
   const mine = myTickets().filter(x => x.day >= dayPlus(data.today, -2));
   return `<h2>${t('Book a speedboat')}</h2>${closed || `<p>${t('Pick your seats and pay by bank transfer.')}</p>
-    ${findForm(data)}${hireButton(data)}`}
+    ${againButton(data.stops)}${findForm(data)}${hireButton(data)}`}
     <form id="public-code"><label for="code-text">${t('Have a ticket code?')}</label><div class="sf-two"><input type="text" id="code-text" autocapitalize="characters" autocomplete="off" maxlength="14"><button type="submit" class="btn btn-ghost">${t('Open')}</button></div></form>
     ${mine.length ? sfGroup(t('My tickets')) + sfList(mine.map(x => sfLine(x.title.split(', ')[0], `${dayName(x.day)}, ${spaced(x.code)}`, '', arDo('open', `t/${x.code}`)))) : ''}
     <button type="button" class="btn btn-ghost" ${arDo('open', '')} id="book-back">${t('Back to the first page')}</button>`;
@@ -190,7 +194,7 @@ function publicSeats(data){
   const x = data.trip, taken = new Set(x.taken);
   trip4.seats = trip4.seats.filter(n => !taken.has(n));
   return `${sfBack(arGo('trips'), t('Back'))}<h2>${t('Pick your seats')}</h2><p>${esc(`${sfWay([x.stops[x.from], x.stops[x.to]])}, ${dayName(x.day)}, ${x.leaves}, ${x.boatName}`)}</p><p class="sub">${[fareWord(x.fare, x.who), ...littleFares(x, x.fare)].map(esc).join('<br>')}</p>
-    <div class="fl-card">${pickMap(x.layout, taken, trip4.seats, 'pick')}${seatWords('Yours')}</div>
+    <div class="fl-card">${pickMap(x.layout, taken, trip4.seats, 'pick')}${seatWords('Yours')}</div>${pickForMe(trip4.seats.length, trip4.seats.length < Math.min(x.most, Object.values(seatNumbers(x.layout)).filter(n => !taken.has(n)).length))}
     <p class="fl-hint" style="margin:0 0 12px;">${esc(tf('Up to {n} seats in one booking.', { n: x.most }))}</p>
     ${sfBtn(trip4.seats.length ? countOf(trip4.seats.length, 'Continue with 1 seat', 'Continue with {n} seats') : t('Tap the seats'), `${arDo('names')} ${trip4.seats.length ? '' : 'disabled'}`, 'btn-primary btn-lg')}
     <div style="margin-top:14px;">${ruleBox(x.rules)}</div>`;
@@ -206,7 +210,7 @@ function publicTicket(data, code){
   }
   if(data.hire && !data.ticket) return hireRequestPage(data);
   const b = data.ticket, hired = data.hire, live = b.status !== 'cancelled', off = x.status === 'cancelled', sea = x.status === 'sea';
-  if(live && !mine) keepTicket({ code: b.code, title: bookedWay(x, b), day: x.day });
+  if(live && !mine) keepTicket({ code: b.code, title: bookedWay(x, b), day: x.day, way: hired ? null : [x.stops[b.from], x.stops[b.to]] });
   const pill = !live ? fleetPill('bad', t('Cancelled')) : b.paid ? fleetPill('delivered', t('Paid')) : b.hasSlip ? fleetPill('pending', t('Slip sent')) : hired && hired.got ? fleetPill('delivered', t('Deposit paid')) : fleetPill('pending', t('Not paid'));
   const copyRow = (label, v) => `<button type="button" class="fl-line" ${arDo('copy', v)}><div><small>${t(label)}</small><b>${esc(v)}</b></div><span class="end">${t('Copy')}</span></button>`;
   // What to pay into which account. A currency without an account: call the boat.

@@ -365,7 +365,7 @@ function oneBoatSettings(panel){
       ${speed ? line('places', 'pin', 'Where the boat leaves from', 'The jetty or harbour at each island') : ''}
       ${line(speed ? 'times' : 'weeks', 'route', 'Trip settings', 'Add or remove daily and weekly trips')}
       ${speed ? line('parcelset', 'cargo', 'Parcels', 'Turn small parcels on or off') : ''}
-      ${speed ? line('hireset', 'speed', 'Private hire', 'What the whole boat costs, and the deposit') : ''}
+      ${speed && hasPart('hire') ? line('hireset', 'speed', 'Private hire', 'What the whole boat costs, and the deposit') : ''}
       ${line('number', 'phone', 'Mobile number', state.settings.tripDefaults?.boatContacts || 'Same as the company')}
       ${line('details', speed ? 'speed' : 'fleet', 'Boat details', speed ? 'Registration, length and passengers' : 'Registration and length')}
       ${line('service', 'gear', 'Engines and service', 'Number of engines and when a service is due')}
@@ -438,7 +438,7 @@ function listScreen(){
     const open = fleet.opened.has(b.id), more = `fl-more-${escapeHtml(b.id)}`;
     return `<div class="fl-card"><button type="button" class="fl-tap fl-head" data-fl-more="${escapeHtml(b.id)}" aria-expanded="${open}" aria-controls="${more}"><div class="fl-top"><span class="ic">${uiIcon(d.kind === 'speedboat' ? 'speed' : 'fleet')}</span><div><b>${escapeHtml(d.name)}</b>${say ? `<small>${escapeHtml(say)}</small>` : ''}</div>${fleetStatus(d)}${uiIcon('chev', 'chev')}</div></button>
       <div id="${more}"${open ? '' : ' hidden'}>${tripsAndCrew(d)}
-      <div class="fl-two"><div><span>${t('Last fuel')}</span><b>${d.lastFuel ? `${fleetNumber(d.lastFuel.litres)} L, ${fleetDate(d.lastFuel.at)}` : t('Not entered')}</b></div>
+      <div class="fl-two">${hasPart('fuel') ? `<div><span>${t('Last fuel')}</span><b>${d.lastFuel ? `${fleetNumber(d.lastFuel.litres)} L, ${fleetDate(d.lastFuel.at)}` : t('Not entered')}</b></div>` : ''}
         <div><span>${t('Next service')}</span><b>${fleetService(d.service)}</b></div></div>
       <button type="button" class="btn btn-primary fl-openboat" data-fl-open="${escapeHtml(b.id)}" data-fl-to="settings">${t('Boat settings')}</button></div></div>`;
   };
@@ -482,17 +482,17 @@ function boatScreen(b){
   return `${state.role === 'owner' ? backButton('', t('Fleet')) : ''}
     <div class="fl-top" style="margin-bottom:14px;"><div><h2>${escapeHtml(b.name)}</h2><small>${escapeHtml([t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat'), b.details.registration].filter(Boolean).join(', '))}</small></div>${fleetStatus(b)}</div>
     <div class="cols"><div>${stopNote(b.stopped, 'Clear the fault or finish the repair to use it again.')}
-    <div class="fl-pair"><button type="button" class="btn btn-primary" data-fl-trip>${t(b.kind === 'speedboat' ? 'See trips' : 'Open trip')}</button><button type="button" class="btn btn-ghost" data-fl-form="fuel">${t('Log fuel')}</button></div>
+    <div class="fl-pair"><button type="button" class="btn btn-primary" data-fl-trip>${t(b.kind === 'speedboat' ? 'See trips' : 'Open trip')}</button>${hasPart('fuel') ? `<button type="button" class="btn btn-ghost" data-fl-form="fuel">${t('Log fuel')}</button>` : ''}</div>
     ${todoList([{ ...b, attention: b.attention.filter(a => a.code !== 'stopped') }], fleet.boatTodo)}
     ${b.crew ? `<div class="fl-card fl-first" style="margin-top:12px;">${tripsAndCrew(b)}</div>` : ''}
     </div><div><div class="fl-card fl-stats" style="margin-top:12px;">
-      <div><span>${t('Engine hours')}</span><b>${fleetHours(b.hours)}</b></div>
+      ${hasPart('fuel') ? `<div><span>${t('Engine hours')}</span><b>${fleetHours(b.hours)}</b></div>` : ''}
       <div><span>${t('Next service')}</span><b>${service && service.at !== null && service.left > 0 ? `${tf('at {n} hours', { n: fleetNumber(service.at) })}, ` : ''}${fleetService(service)}</b></div>
-      <div><span>${t('Fuel this month')}</span><b>${b.month.litres ? `${fleetNumber(b.month.litres)} L, ${fmtMoney(b.month.total)}` : t('Not entered')}</b></div>
+      ${hasPart('fuel') ? `<div><span>${t('Fuel this month')}</span><b>${b.month.litres ? `${fleetNumber(b.month.litres)} L, ${fmtMoney(b.month.total)}` : t('Not entered')}</b></div>` : ''}
       <div><span>${t('Open faults')}</span><b>${b.openFaults || t('None')}</b></div>
     </div>
     <div class="fl-list">
-      ${row('fuel', 'Fuel and engine hours', b.lastFuel ? `${t('Last fuel')}: ${fleetNumber(b.lastFuel.litres)} L, ${fleetDate(b.lastFuel.at)}` : t('Not entered'))}
+      ${hasPart('fuel') ? row('fuel', 'Fuel and engine hours', b.lastFuel ? `${t('Last fuel')}: ${fleetNumber(b.lastFuel.litres)} L, ${fleetDate(b.lastFuel.at)}` : t('Not entered')) : ''}
       ${row('faults', 'Faults and repairs', b.openFaults || b.repairs ? tf('{a} faults, {b} repairs open', { a: b.openFaults, b: b.repairs }) : t('Nothing open'))}
       ${row('papers', 'Papers', paper ? fleetAttention(paper).title : papers.length ? t('All in date') : t('Not entered'))}
     </div>${waitingList()}</div></div>`;
@@ -548,7 +548,7 @@ function papersScreen(b){
     <p class="fl-hint" style="margin:12px 0;">${t('Only the owner and this boat\u2019s managers can see papers.')}</p>`;
 }
 function crewButtons(){
-  return `<div class="fl-stack">${may('fuel') ? `<button type="button" class="btn btn-primary btn-lg" data-fl-form="fuel">${t('Log fuel')}</button>
+  return `<div class="fl-stack">${may('fuel') && hasPart('fuel') ? `<button type="button" class="btn btn-primary btn-lg" data-fl-form="fuel">${t('Log fuel')}</button>
     <button type="button" class="btn btn-ghost btn-lg" data-fl-form="hours">${t('Enter engine hours')}</button>` : ''}
     <button type="button" class="btn btn-ghost btn-lg" data-fl-form="fault">${t('Report a fault')}</button></div>`;
 }

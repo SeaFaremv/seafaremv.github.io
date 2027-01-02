@@ -16,6 +16,7 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
   async function ensureSchema(){
     await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS fleet JSONB`;
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS setup_done_at TIMESTAMPTZ`;
+    await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS app_parts JSONB`; // what is switched off: { agents: false }
     await sql`
       CREATE TABLE IF NOT EXISTS fleet_entries (
         id           TEXT PRIMARY KEY,
@@ -181,6 +182,18 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
     app.post('/api/fleet/setup/done', requireOwner, answer(async (req, res) => {
       await sql`UPDATE organizations SET setup_done_at = COALESCE(setup_done_at, now()) WHERE id = ${req.session.organizationId}`;
       res.json({ ok:true });
+    }));
+
+    // What the company uses of the app (fleet/features.js). Off only hides it,
+    // so what others still use can't be switched off.
+    app.put('/api/fleet/parts', requireOwner, answer(async (req, res) => {
+      const org = req.session.organizationId, list = Object.entries(req.body || {}).filter(([k]) => rules.APP_PARTS.includes(k));
+      if(!list.length || list.some(([, v]) => typeof v !== 'boolean')) return no(res, 400, 'Something went wrong. Try again.');
+      const data = Object.fromEntries(list);
+      if(data.agents === false && (await sql`SELECT 1 FROM agent_links WHERE organization_id = ${org} AND status <> 'gone' LIMIT 1`).length) return no(res, 409, 'You have agents who sell your tickets. Remove them first.');
+      if(data.hire === false && (await sql`SELECT 1 FROM organizations WHERE id = ${org} AND hire->>'on' = 'true'`).length) return no(res, 409, 'You take private hires now. Switch that off first, in the private hire settings.');
+      const [o] = await sql`UPDATE organizations SET app_parts = COALESCE(app_parts, '{}'::jsonb) || ${JSON.stringify(data)}::jsonb WHERE id = ${org} RETURNING app_parts`;
+      res.json({ ok:true, parts: rules.appParts(o.app_parts) });
     }));
 
     app.get('/api/fleet/:boatId', requireBoat(...EVERYONE), answer(async (req, res) => {
