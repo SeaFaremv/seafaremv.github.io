@@ -824,19 +824,44 @@ function routeWith(r, stops){
 // `way`: { back, done }, when it was opened from a regular trip.
 function islandsForm(r, way){
   const at = {}, stops = [...r.stops];
-  const rows = () => stops.map((s, i) => `<div class="isle-row"><b>${i + 1}</b><span>${esc(s)}</span>${[['up', 'Move {name} up', i > 0, 'chev'], ['down', 'Move {name} down', i < stops.length - 1, 'chev'], ['off', 'Take {name} out', stops.length > 2, '']].map(([k, say, on, icon]) => `<button type="button" class="isle-${k}" data-isle="${k}|${i}" aria-label="${esc(tf(say, { name: s }))}" ${on ? '' : 'disabled'}>${icon ? uiIcon(icon) : '\u00d7'}</button>`).join('')}</div>`).join('');
+  const rows = () => stops.map((s, i) => `<div class="isle-row"><button type="button" class="isle-grip" data-grip="${i}" aria-label="${esc(tf('Move {name}', { name: s }))}"><i></i><i></i><i></i></button><span>${esc(s)}</span><button type="button" class="isle-off" data-off="${i}" aria-label="${esc(tf('Take {name} out', { name: s }))}" ${stops.length > 2 ? '' : 'disabled'}>\u00d7</button></div>`).join('');
   return {
-    title: 'Islands of the route', save: 'Continue', sub: t('Use the arrows to change the order. The way back is the other way round.'),
+    title: 'Islands of the route', save: 'Continue', sub: t('Hold the 3 lines and slide an island up or down.'),
     fields: [{ id: 'isles', type: 'html', html: `<div id="isle-rows"></div><div id="isle-add">${placeFields(at, [[['more', 'Add an island']]])}</div>` }],
     wire: (root, _, fail) => {
       const box = root.querySelector('#isle-rows'), draw = () => { box.innerHTML = rows(); root.querySelector('#isle-add').hidden = stops.length >= 6; };
+      const put = (from, to) => { stops.splice(to, 0, ...stops.splice(from, 1)); fail(''); draw(); box.querySelector(`[data-grip="${to}"]`).focus({ preventScroll: true }); };
       box.addEventListener('click', e => {
-        const b = e.target.closest('[data-isle]');
-        if(!b) return;
-        const [k, n] = b.dataset.isle.split('|'), i = +n, to = k === 'up' ? i - 1 : i + 1, [s] = stops.splice(i, 1);
-        if(k !== 'off') stops.splice(to, 0, s);
-        fail(''); draw();
-        if(k !== 'off'){ const same = box.querySelector(`[data-isle="${k}|${to}"]`); (same.disabled ? box.querySelector(`[data-isle="${k === 'up' ? 'down' : 'up'}|${to}"]`) : same).focus(); }
+        const b = e.target.closest('[data-off]');
+        if(b){ stops.splice(+b.dataset.off, 1); fail(''); draw(); }
+      });
+      box.addEventListener('keydown', e => {
+        const b = e.target.closest('[data-grip]'), to = b && +b.dataset.grip + ({ ArrowUp: -1, ArrowDown: 1 }[e.key] || NaN);
+        if(to >= 0 && to < stops.length){ e.preventDefault(); put(+b.dataset.grip, to); }
+      });
+      // Held by its three lines an island follows the finger, and the others make room.
+      box.addEventListener('pointerdown', e => {
+        const grip = e.target.closest('[data-grip]');
+        if(!grip || e.button || box.querySelector('.held')) return;
+        const all = [...box.children], from = +grip.dataset.grip, row = all[from], spot = all.map(x => ({ top: x.offsetTop, h: x.offsetHeight })), me = spot[from], end = spot[spot.length - 1];
+        let to = from;
+        grip.setPointerCapture(e.pointerId);
+        row.classList.add('held');
+        const move = ev => {
+          if(ev.pointerId !== e.pointerId) return;
+          const dy = Math.max(spot[0].top - me.top, Math.min(end.top + end.h - me.top - me.h, ev.clientY - e.clientY)), mid = x => x.top + x.h / 2;
+          to = spot.filter((x, i) => i < from ? me.top + dy > mid(x) : i > from && me.top + me.h + dy > mid(x)).length;
+          row.style.transform = `translateY(${dy}px)`;
+          all.forEach((x, i) => { if(i !== from) x.style.transform = i > from && i <= to ? `translateY(${-me.h}px)` : i < from && i >= to ? `translateY(${me.h}px)` : ''; });
+        };
+        const drop = ev => {
+          if(ev.pointerId !== e.pointerId) return;
+          grip.removeEventListener('pointermove', move);
+          ['pointerup', 'pointercancel'].forEach(k => grip.removeEventListener(k, drop));
+          put(from, ev.type === 'pointerup' ? to : from);
+        };
+        grip.addEventListener('pointermove', move);
+        ['pointerup', 'pointercancel'].forEach(k => grip.addEventListener(k, drop));
       });
       draw();
       wirePlaceFields(root, () => {
