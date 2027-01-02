@@ -13,7 +13,7 @@ const later = { busy: false, list: null };
 const allLater = () => later.list || (later.list = readJson(LATER_KEY, []));
 function keepLater(list){ later.list = list; return writeJson(LATER_KEY, list); }
 const mineLater = x => x.role === state.role && x.name === (state.staffName || '') && (x.boatId === CURRENT_BOAT_ID || (x.role === 'owner' && (state.orgBoats || []).some(b => b.id === x.boatId)));
-const laterList = () => state.entryMode === 'internal' ? allLater().filter(mineLater) : [];
+const laterList = () => typeof state !== 'undefined' && state.entryMode === 'internal' ? allLater().filter(mineLater) : [];
 // Sends it now, or keeps it for later. Throws when the server says no.
 async function seaSend(item, button){
   const keep = () => {

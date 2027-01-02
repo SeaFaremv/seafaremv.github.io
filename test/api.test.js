@@ -60,11 +60,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.deepEqual(await (await fetch(base + '/api/version')).json(), { ok: true, version: 'abcdef1' });
   });
 
-  let phone = 0;
+  let phone = 0, from = 'test'; // another address half way: one may only ask so much in a few minutes
   const call = async (method, p, { token, body, ip } = {}) => {
     const res = await fetch(base + p, {
       method, body: body === undefined ? undefined : JSON.stringify(body),
-      headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip || (p === '/api/signup' ? `new-${++phone}` : 'test'), ...(token ? { authorization: 'Bearer ' + token } : {}) },
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': ip || (p === '/api/signup' ? `new-${++phone}` : from), ...(token ? { authorization: 'Bearer ' + token } : {}) },
     });
     return { status: res.status, ...(await res.json().catch(() => ({}))) };
   };
@@ -690,7 +690,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
   await t.test('staff', async t => {
     const month = new Date(Date.now() + 5 * 36e5).toISOString().slice(0, 7); // the pages show this month
     const C = await crew(await signUp()), base = `/api/staff/${C.boatId}`;
-    assert.equal((await call('PUT', base + '/parts', { token: C.token, body: { pay: true } })).status, 200); // off for a new company
+    assert.equal((await call('PUT', base + '/parts', { token: C.token, body: { pay: true }, ip: 'parts' })).status, 200); // off for a new company
     const list = async (token = C.token, more = '') => get(base + more, token);
     const byName = async (name, token) => (await list(token)).people.find(p => p.name === name);
     await t.test('people with a sign-in are on the list by themselves, once', async () => {
@@ -3085,6 +3085,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal(JSON.stringify(await q('SELECT guest_slip FROM speed_bookings WHERE code = $1', [six])).includes('base64'), false);
   });
   await t.test('agents sell seats for the companies that added them', async () => {
+    from = 'test-2';
     const boat = await signUp({ ownerType: 'speedboat' }), other = await signUp({ ownerType: 'speedboat' }), at = `/api/speed/${boat.boatId}`, list = `/api/agents/${boat.boatId}`;
     await crew(boat);
     const far = new Date(Date.now() + 5 * 864e5).toISOString().slice(0, 10), code = m => texts().filter(x => String(x.phone_number || x.recipients).endsWith(m)).pop().code;

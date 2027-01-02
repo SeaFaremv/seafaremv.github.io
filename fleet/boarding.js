@@ -6,7 +6,7 @@
 // `want`: go to the page as soon as nothing is in the way. `told`: trips already shown or announced.
 const onBoard = { trips: [], sea: [], who: '', fresh: true, want: false, told: new Set(), next: 0, away: 0, busy: false, asked: '' };
 const boardAgain = seconds => { onBoard.next = Date.now() + seconds * 1000; };
-const boardReader = () => state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role) && CURRENT_BOAT_ID && authToken() && !window.visiting?.();
+const boardReader = () => typeof state !== 'undefined' && state.entryMode === 'internal' && INTERNAL_ROLES.includes(state.role) && CURRENT_BOAT_ID && authToken() && !window.visiting?.();
 // A boat left, arrived or ended its trip: look again at once.
 function seaChanged(){ onBoard.next = 0; }
 async function loadBoarding(){
