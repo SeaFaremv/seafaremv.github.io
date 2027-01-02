@@ -201,8 +201,8 @@ async function sfSend(method, path, body, slow){
     // A private hire where the boat has a trip that nobody booked.
     if(empty && e.status === 409 && !(body && body.force)){
       const some = empty.some(x => x.could), all = empty.every(x => x.could), one = empty.length === 1;
-      const lines = empty.map(x => `${sfWay(x.stops)}, ${dayName(x.day)}, ${x.leaves}${some ? `\n${x.could ? tf('Can go at {time}, when the boat is back.', { time: x.could }) : t('No other time that day.')}` : ''}`).join('\n\n');
-      const pick = await askChoice(t(one ? 'The boat can\u2019t do this trip then' : 'The boat can\u2019t do these trips then'), `${lines}\n\n${t(one ? 'Nobody has booked it yet.' : 'Nobody has booked them yet.')}`, [
+      const lines = empty.map(x => wayCard(x, one || !some ? '' : x.could ? tf('Can go at {time}', { time: x.could }) : t('No other time that day'))).join('');
+      const pick = await askChoice(t(one ? 'The boat can\u2019t do this trip then' : 'The boat can\u2019t do these trips then'), { html: `${lines}<p class="fl-hint" style="margin:0 0 14px;">${t('No bookings yet.')}</p>` }, [
         some && { label: one ? tf('Move the trip to {time}', { time: empty[0].could }) : t(all ? 'Move them to the new times' : 'Move what can go, cancel the rest'), value: 'move', main: true },
         { label: t(one ? 'Cancel the trip' : 'Cancel these trips'), value: true, main: !some },
       ].filter(Boolean), '', t('Back'));
@@ -212,7 +212,7 @@ async function sfSend(method, path, body, slow){
     // The boat is still somewhere else at that time.
     const tight = e.data && e.data.tight;
     if(tight && e.status === 409 && !(body && body.anyway)){
-      if(!(await askChoice(t('The boat can\u2019t be there in time'), `${tightWords(tight)}\n\n${t('Choose a later time, or go on if you know it fits.')}`, [{ label: t('Go on anyway'), value: true }], '', t('Choose another time')))) throw Object.assign(e, { kept: true });
+      if(!(await askChoice(t('The boat can\u2019t be there in time'), { html: wayCard(tight.then, tightWords(tight)) }, [{ label: t('Go on anyway'), value: true }], '', t('Choose another time')))) throw Object.assign(e, { kept: true });
       return sfSend(method, path, { ...body, anyway: true }, slow);
     }
     if(!sea) throw e;
@@ -220,8 +220,20 @@ async function sfSend(method, path, body, slow){
     return send({ sure: true });
   }
 }
-// Where the boat is before a trip it can't be in time for, and when it can be there.
-const tightWords = ({ first, then, at, ready }) => `${tf(first.hired ? 'The private hire {way} leaves at {time}.' : 'The trip {way} leaves at {time}.', { way: sfWay(first.stops), time: first.leaves })} ${tf('It is in {place} at about {time}.', { place: first.end, time: first.until })} ${sameStop(first.end, at) ? '' : tf('The boat can be in {place} at about {time}.', { place: at, time: ready.day === then.day ? ready.leaves : `${ready.leaves}, ${dayName(ready.day)}` })}`.trim();
+// When the boat can be there for a trip it can't be in time for.
+const tightWords = ({ then, ready }) => tf('Boat back {time}', { time: ready.day === then.day ? ready.leaves : `${t(weekdayOf(ready.day))} ${ready.leaves}` });
+const dayShort = day => dayName(day).replace(/\/\d{4}$/, ''); // without the year
+// A trip as a line with a dot for each island and the time it leaves there; at the
+// last one it arrives. Without the minutes of the route only the first time is known.
+const clockPlus = (time, n) => { const [h, m] = time.split(':').map(Number), x = (h * 60 + m + n) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
+function wayLine(x, late){
+  let n = 0;
+  return `<ol class="way-line${late ? ' late' : ''}">${x.stops.map((s, i) => {
+    if(i && x.mins) n += x.mins[i - 1] + (i < x.stops.length - 1 ? x.stay || 0 : 0);
+    return `<li><i></i><span>${esc(placeOf(s).name)}</span><b>${!i || x.mins ? clockPlus(x.leaves, n) : ''}</b></li>`;
+  }).join('')}</ol>`;
+}
+const wayCard = (x, words) => `<div class="way-card"><small>${esc(dayShort(x.day))}${words ? `<em>${esc(words)}</em>` : ''}</small>${wayLine(x, !!words)}</div>`;
 function askAtSea(list){
   const move = 'to' in list[0], one = list[0];
   const lines = list.flatMap(x => [`${tf('{name} is at sea with {boat}:', { name: x.name, boat: x.boatName })}\n${[sfWay(x.stops), dayName(x.day), x.leaves].filter(Boolean).join(', ')}`,

@@ -225,27 +225,16 @@ function legBar(trips){
   return `<div class="sf-two leg-bar">${pick('leg-from', 'From', 'legfrom', stops.from, leg.from)}${pick('leg-to', 'To', 'legto', stops.to, leg.to)}</div>`;
 }
 // The next trip comes first; what was cancelled, has ended or was never marked goes under it.
-const tightLines = data => (data.tight || []).length ? sfGroup(t('The boat can\u2019t be there in time')) + sfList(data.tight.map(x => sfLine(sfWay(x.trip.stops), `${dayName(x.trip.day)}, ${x.trip.leaves}, ${x.boatName}. ${tightWords(x)}${x.more ? ` ${countOf(x.more, 'The same on 1 other day.', 'The same on {n} other days.')}` : ''}`, fleetPill('bad', t('Solve')), arDo('tight', x.key)))) : '';
+const tightLines = data => (data.tight || []).length ? sfGroup(t('The boat can\u2019t be there in time')) + sfList(data.tight.map(x => `<button type="button" class="fl-line tight-line" ${arDo('tight', x.key)}><div><small>${esc([dayShort(x.trip.day) + (x.more ? ` ${tf('+{n} days', { n: x.more })}` : ''), data.boats.length > 1 ? x.boatName : ''].filter(Boolean).join(', '))}<em>${esc(tightWords(x))}</em></small>${wayLine(x.trip, true)}</div></button>`)) : '';
 // What to do with a trip the boat can't be in time for.
 function askTight(x){
-  const { trip, could } = x, about = `${sfWay(trip.stops)}\n${dayName(trip.day)}, ${trip.leaves}, ${x.boatName}\n\n${tightWords(x)}`;
-  const more = [trip.booked && !trip.hired ? t('It has bookings. With a new time they go along, and passengers who use the app get a notification.') : '', x.more ? t('This changes only this day. For the other days change the regular trip in Trip settings.') : ''].filter(Boolean).join(' ');
-  return askChoice(t('What should happen with this trip?'), `${about}${more ? `\n\n${more}` : ''}`, trip.hired ? [{ label: t('Open the hire'), value: 'open', main: true }, { label: t('Keep it as it is'), value: 'keep' }] : [
+  const { trip, could } = x;
+  const more = [trip.booked && !trip.hired ? t('Bookings go along to the new time.') : '', x.more ? t('Only for this day.') : ''].filter(Boolean).join(' ');
+  return askChoice(t('What should happen with this trip?'), { html: `${wayCard(trip, tightWords(x))}${more ? `<p class="fl-hint" style="margin:0 0 14px;">${more}</p>` : ''}` }, trip.hired ? [{ label: t('Open the hire'), value: 'open', main: true }, { label: t('Keep it as it is'), value: 'keep' }] : [
     could && { label: tf('Move it to {time}', { time: could }), value: 'move', main: true }, { label: t('Choose another time'), value: 'time', main: !could }, { label: t('Cancel this trip'), value: 'cancel' }, { label: t('Keep it as it is'), value: 'keep' },
   ].filter(Boolean), '', t('Close'));
 }
-// When it arrives at each island and leaves again, for a route with times.
-const clockPlus = (time, n) => { const [h, m] = time.split(':').map(Number), x = (h * 60 + m + n) % 1440; return `${String(Math.floor(x / 60)).padStart(2, '0')}:${String(x % 60).padStart(2, '0')}`; };
-function islandTimes(x){
-  if(!x.mins || !['open', 'sea'].includes(x.status)) return '';
-  let n = 0;
-  return sfGroup(t('Times at the islands')) + sfList(x.stops.map((s, i) => {
-    if(!i) return sfLine(s, t('Leaves'), `<b>${x.leaves}</b>`);
-    const there = clockPlus(x.leaves, n += x.mins[i - 1]), last = i === x.stops.length - 1;
-    if(!last) n += x.stay || 0;
-    return sfLine(s, t(last || !x.stay ? 'Arrives' : 'Arrives and leaves'), `<b>${last || !x.stay ? there : `${there} \u2013 ${clockPlus(x.leaves, n)}`}</b>`);
-  }));
-}
+const islandTimes = x => x.mins && ['open', 'sea'].includes(x.status) ? sfGroup(t('Times at the islands')) + `<div class="fl-card way-card">${wayLine(x)}</div>` : '';
 const tripIsOver = x => ['done', 'cancelled'].includes(x.status) || !!x.late;
 function bookingHome(data){
   const owner = state.role === 'owner', lead = isTripLead(), ready = { seats: data.boats.some(b => b.layout), route: data.routes.length > 0, time: data.schedules.length > 0 || data.trips.length > 0 };

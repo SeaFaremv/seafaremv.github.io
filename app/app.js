@@ -6231,7 +6231,7 @@ function askChoice(title, message, choices, stop, close){
     overlay.innerHTML = `
       <div class="panel" role="dialog" aria-modal="true" style="max-width:400px;width:100%;max-height:88vh;overflow-y:auto;margin:0;">
         <h3 style="font-size:calc(18px * var(--en-scale));">${escapeHtml(title)}</h3>
-        ${message ? `<p class="sub" style="white-space:pre-line;">${escapeHtml(message)}</p>` : ''}
+        ${message && message.html ? message.html : message ? `<p class="sub" style="white-space:pre-line;">${escapeHtml(message)}</p>` : ''}
         <div class="trip-main">
           ${choices.map((c,i) => `<button type="button" class="btn ${!c.main ? 'btn-ghost' : stop ? 'btn-stop' : 'btn-primary'}" data-choice="${i}">${escapeHtml(c.label)}</button>`).join('')}
           <button type="button" class="btn btn-ghost" data-choice="x">${stop || close || t('Cancel')}</button>

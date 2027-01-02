@@ -120,7 +120,7 @@ module.exports = function createHires(o){
     });
     return { me, empty, stay, go: set.empty === 'go' };
   }
-  const askFirst = (res, empty) => res.status(409).json({ ok:false, error: 'The boat has a trip without passengers at that time.', trips: empty.map(t => ({ id: t.id, day: t.day, leaves: t.leaves, stops: t.stops, could: t.could || undefined })) });
+  const askFirst = (res, empty) => res.status(409).json({ ok:false, error: 'The boat has a trip without passengers at that time.', trips: empty.map(t => ({ id: t.id, day: t.day, leaves: t.leaves, stops: t.stops, mins: t.mins, stay: t.stay, could: t.could || undefined })) });
   // What the boat said about those trips: true cancels them, 'move' gives them a new time.
   const modeOf = v => v.force === 'move' ? 'move' : v.force === true;
   // For a transaction: nobody else gives this boat away meanwhile, the empty
@@ -152,7 +152,7 @@ module.exports = function createHires(o){
   const keptOf = async org => new Set((await sql`SELECT fit_ok FROM organizations WHERE id = ${org}`)[0].fit_ok);
   const keep = (org, keys) => sql`
     UPDATE organizations SET fit_ok = (SELECT COALESCE(jsonb_agg(k ORDER BY n), '[]'::jsonb) FROM (SELECT k, n FROM jsonb_array_elements(fit_ok || ${JSON.stringify(keys)}::jsonb) WITH ORDINALITY AS x(k, n) ORDER BY n DESC LIMIT 300) AS y) WHERE id = ${org}`;
-  const shown = ({ first, then, ready }) => ({ first: { id: first.id, stops: first.stops, day: first.day, leaves: first.leaves, hired: first.hired || undefined, end: first.end, until: ways.clockOf(first.until) }, then: { id: then.id, stops: then.stops, day: then.day, leaves: then.leaves, hired: then.hired || undefined }, at: then.start, ready: { day: ways.dayOf(ready), leaves: ways.clockOf(ready) } });
+  const shown = ({ first, then, ready }) => ({ first: { id: first.id, stops: first.stops, day: first.day, leaves: first.leaves, hired: first.hired || undefined, end: first.end, until: ways.clockOf(first.until) }, then: { id: then.id, stops: then.stops, mins: then.mins, stay: then.stay, day: then.day, leaves: then.leaves, hired: then.hired || undefined }, at: then.start, ready: { day: ways.dayOf(ready), leaves: ways.clockOf(ready) } });
   // A trip somebody adds or moves, { id, boat_id, day, leaves, run }: null when it
   // fits, { hired } while the boat is away for a hire, or { tight, keys }.
   async function fits(org, t){
@@ -176,7 +176,7 @@ module.exports = function createHires(o){
           if(kept.has(key) || had.has(trip.id)) continue;
           had.add(trip.id);
           if(found.has(key)) found.get(key).more++;
-          else found.set(key, { key, ...shown(hit), boatName: b.name, trip: { id: trip.id, stops: trip.stops, day: trip.day, leaves: trip.leaves, hired: trip.hired || undefined, booked: trip.booked }, could: (!trip.hired && ways.newTime(trip, all.filter(x => x.id !== trip.id), way, set.gap)) || undefined, more: 0 });
+          else found.set(key, { key, ...shown(hit), boatName: b.name, trip: { id: trip.id, stops: trip.stops, mins: trip.mins, stay: trip.stay, day: trip.day, leaves: trip.leaves, hired: trip.hired || undefined, booked: trip.booked }, could: (!trip.hired && ways.newTime(trip, all.filter(x => x.id !== trip.id), way, set.gap)) || undefined, more: 0 });
         }
       });
     }

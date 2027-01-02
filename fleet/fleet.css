@@ -697,3 +697,18 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 .hire-tap{ margin-top:14px; }
 .fl-pair + .btn{ margin-top:10px; }
 .hire-line{ margin-top:12px; }
+
+/* A trip as a line: a dot for each island with its time under it. */
+.way-line{ list-style:none;display:flex;margin:10px 0 0;padding:0;width:100%; }
+.way-line li{ position:relative;flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:center;text-align:center;gap:2px;padding:0 2px;color:var(--ink); }
+.way-line li + li::before{ content:'';position:absolute;top:4px;inset-inline:calc(-50% + 8px) calc(50% + 8px);height:2px;border-radius:1px;background:var(--line); }
+.way-line i{ width:10px;height:10px;border-radius:50%;background:#2DD4C4;margin-bottom:3px; }
+.way-line span{ max-width:100%;overflow-wrap:anywhere;font-size:calc(12.5px * var(--en-scale));line-height:1.2; }
+.way-line b{ font-size:calc(12.5px * var(--en-scale));font-weight:500;color:var(--ink-soft); }
+.way-line.late li:first-child i{ background:#D32F2F; }
+.way-line.late li:first-child b{ color:var(--bad-ink); }
+.way-card small,.tight-line small{ display:flex;justify-content:space-between;gap:10px;width:100%; }
+.way-card em,.tight-line em{ font-style:normal;font-weight:500;color:var(--bad-ink);white-space:nowrap; }
+.tight-line > div{ flex:1;min-width:0; }
+.panel .way-card{ margin:12px 0 18px; }
+.fl-card.way-card .way-line{ margin-top:2px; }

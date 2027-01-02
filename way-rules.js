@@ -33,7 +33,7 @@ function travel(routes, rates){
 
 /* One thing a boat does: { id, from, until, start, end, hired, timed } with from and
    until in milliseconds, start and end the islands. */
-const tripItem = t => { const from = leavesAt(t); return { id: t.id, from, until: from + takes(t.run) * MIN, start: t.run.stops[0], end: t.run.stops[t.run.stops.length - 1], stops: t.run.stops, day: t.day, leaves: t.leaves, hired: false, timed: isTimed(t.run) }; };
+const tripItem = t => { const from = leavesAt(t); return { id: t.id, from, until: from + takes(t.run) * MIN, start: t.run.stops[0], end: t.run.stops[t.run.stops.length - 1], stops: t.run.stops, day: t.day, leaves: t.leaves, hired: false, timed: isTimed(t.run), ...(isTimed(t.run) && { mins: t.run.mins, stay: t.run.stay }) }; };
 // When the boat can be where `b` starts, after `a`.
 const readyAt = (a, b, way, gap) => a.until + (way.empty(a.end, b.start) + (a.hired || b.hired ? gap : 0)) * MIN;
 // Can't both be done: { first, then, ready }. Two trips of the plan only count
