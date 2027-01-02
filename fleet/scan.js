@@ -19,7 +19,7 @@ function scanAnything(){
   openQrScanner({ title: 'Scan a QR code', hint: 'Point the camera at a ticket, an agent\u2019s code or a boat\u2019s code.', wrong: 'That doesn\u2019t look like a seePlan QR code. Try again.',
     onCode: text => { const what = readCode(text); if(what) setTimeout(() => scannedCode(what)); return !!what; } });
 }
-const scanFailed = e => { console.error('scan failed', e); alert(t(e.status && e.status < 500 ? e.message : 'Could not load. Check your connection and try again.')); };
+const scanFailed = e => { if(e.kept) return; console.error('scan failed', e); alert(t(e.status && e.status < 500 ? e.message : 'Could not load. Check your connection and try again.')); };
 async function scannedCode(what){
   try{
     if(what.ticket) await scannedTicket(what.ticket);
@@ -82,7 +82,7 @@ async function scannedTicket(code){
     [{ label: t(left.length === 1 ? 'Yes, board' : 'Board all'), value: 'all', main: true }, ...(left.length > 1 ? [{ label: t('Choose who boards'), value: 'some' }] : [])], null, t('No'));
   if(pick === 'some') return openBooking(x.boatId, 'ticket', `${x.id}|${b.id}`);
   if(pick !== 'all') return;
-  await sfSend('POST', speedPath(`/bookings/${b.id}/board`), { people: left.map(p => p.id), on: true });
+  await sfSend('POST', speedPath(`/bookings/${b.id}/board`), { people: left.map(p => p.id), on: true, asks: true });
   booking.stale(); if(state.tab === 'booking') booking.draw();
   return ask(t('On board'), `${left.map(p => p.name).join(', ')}\n${trip}${owes ? `\n\n${owes}` : ''}`, [{ ...NEXT(), main: true }, ...(owes && r.can.sell ? [open()] : []), { label: t('Open the trip'), value: 'trip' }]);
 }

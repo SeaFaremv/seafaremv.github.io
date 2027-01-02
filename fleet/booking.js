@@ -127,7 +127,7 @@ const booking = createArea({
     whatsapp: () => sendInApp('whatsapp', openTicket().b.mobile, ticketWords()),
     viber: () => sendInApp('viber', openTicket().b.mobile, ticketWords()),
     refuse: async (id, b) => { if(await booking.ask('Ask for another slip?', t('This photo is removed. The customer sees that the slip was not accepted and can send a new one.'), 'Ask for another slip')) booking.act('POST', speedPath(`/bookings/${id}/refuse`), {}, { button: b, say: 'The customer can send a new slip' }); },
-    board: (arg, b) => { const [id, person, on] = arg.split('|'); booking.act('POST', speedPath(`/bookings/${id}/board`), { people: person ? [person] : undefined, on: on !== 'no' }, { button: b, say: on === 'no' ? 'Taken off the list' : 'On board' }).then(r => r && booking.view === 'scan' && rescan()); },
+    board: (arg, b) => { const [id, person, on] = arg.split('|'); booking.act('POST', speedPath(`/bookings/${id}/board`), { people: person ? [person] : undefined, on: on !== 'no', asks: true }, { button: b, say: on === 'no' ? 'Taken off the list' : 'On board' }).then(r => r && booking.view === 'scan' && rescan()); },
     cancel: async id => {
       const x = openTicket().b;
       if(x.paidAt || (x.hire && x.hire.got)){ booking.openForm(refundForm(x)); return; }

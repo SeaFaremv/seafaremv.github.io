@@ -1495,6 +1495,32 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await q(`UPDATE staff_people SET boats_before = NULL WHERE id = $1`, [sailor.id]);
       await q(`DELETE FROM boats WHERE id = 'BSEA1'`);
       assert.equal((await call('DELETE', `${staffAt}/people/late-joiner-1`, { token: S1.token })).status, 200);
+      // Passengers of the next island board while the boat is not marked as arrived there: asked first, and a yes moves the trip on.
+      const late = (await q("SELECT id, from_stop, to_stop FROM speed_bookings WHERE trip_id = 'trip-now-xx' AND status <> 'cancelled' AND paid_at IS NOT NULL LIMIT 1"))[0];
+      await q('UPDATE speed_bookings SET from_stop = 1, to_stop = 2 WHERE id = $1', [late.id]); await q('UPDATE speed_passengers SET boarded_at = NULL WHERE booking_id = $1', [late.id]);
+      const aboard = (body, token = S1.token) => send('POST', `/bookings/${late.id}/board`, body, token), at = async step => q("UPDATE speed_trips SET step = $1 WHERE id = 'trip-now-xx'", [step]);
+      const isOn = async () => { const [x] = await q("SELECT t.step, (SELECT count(*)::int FROM speed_passengers WHERE booking_id = $1 AND boarded_at IS NOT NULL) > 0 AS on FROM speed_trips t WHERE t.id = 'trip-now-xx'", [late.id]); return [x.step, x.on]; };
+      const asked = await aboard({ asks: true }), names = (await open('trip-now-xx')).trip.stops;
+      assert.deepEqual([asked.status, asked.island.stop, asked.island.place, asked.island.now, asked.island.sailing], [409, 1, names[1], names[1], true]);
+      assert.deepEqual(await isOn(), [1, false]);
+      assert.equal((await aboard({ asks: true, at: 2 })).status, 409); // a yes to another island
+      const both = await Promise.all([1, 2].map(() => aboard({ asks: true, at: 1 }))); // two phones at once
+      assert.deepEqual(both.map(r => r.status), [200, 200]);
+      assert.deepEqual(await isOn(), [2, true]);
+      assert.equal((await aboard({ on: false, asks: true })).status, 200);
+      assert.equal((await aboard({ asks: true })).status, 200); // there already: nothing to ask
+      await at(1); await aboard({ on: false });
+      assert.equal((await aboard({})).status, 200); // a page from before, which can't ask
+      assert.deepEqual(await isOn(), [1, true]);
+      // Still at the island before: a boat that may not sail does not go on.
+      await at(0); await aboard({ on: false });
+      const still = await aboard({ asks: true });
+      assert.deepEqual([still.status, still.island.now, still.island.sailing], [409, names[0], false]);
+      await post(`/api/fleet/${S1.boatId}/entries`, { id: 'fault-island-1', kind: 'fault', data: { what: 'Leak', stops: true } }, S1.token);
+      assert.equal((await aboard({ asks: true, at: 1 })).status, 423);
+      assert.deepEqual(await isOn(), [0, false]);
+      await q("DELETE FROM fleet_entries WHERE id = 'fault-island-1'");
+      await at(1); await q('UPDATE speed_bookings SET from_stop = $2, to_stop = $3 WHERE id = $1', [late.id, late.from_stop, late.to_stop]);
       for(const step of [1, 2, 3]) assert.equal((await send('POST', '/trips/trip-now-xx/next', { step })).status, 200);
       assert.equal((await open('trip-now-xx')).trip.status, 'done');
       assert.equal((await send('POST', `/trips/${T1.id}/next`, { step: 0 })).status, 400); // tomorrow

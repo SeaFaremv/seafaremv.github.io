@@ -217,6 +217,16 @@ async function sfSend(method, path, body, slow){
       if(!(await askChoice(t('The boat can\u2019t be there in time'), { html: wayCard(tight.then, tightWords(tight)) }, [{ label: t('Go on anyway'), value: true }], '', t('Choose another time')))) throw Object.assign(e, { kept: true });
       return sfSend(method, path, { ...body, anyway: true }, slow);
     }
+    // Passengers of an island where the boat is not marked as arrived yet.
+    const isle = e.data && e.data.island;
+    if(isle && e.status === 409 && !(body && 'at' in body)){
+      const place = placeOf(isle.place).name, now = placeOf(isle.now).name;
+      const lines = [isle.sailing ? tf('The trip still shows the boat on the way to {place}.', { place: now }) : tf('The trip still shows the boat at {place}.', { place: now }), isle.waiting ? countOf(isle.waiting, '1 passenger from an earlier island is not on board.', '{n} passengers from earlier islands are not on board.') : ''];
+      if(!(await askChoice(tf('Are you at {place} now?', { place }), lines.filter(Boolean).join('\n\n'), [{ label: t('Yes, arrived. Start boarding'), value: true, main: true }], null, t('No')))) throw Object.assign(e, { kept: true });
+      const answer = await sfSend(method, path, { ...body, at: isle.stop }, slow);
+      window.seaChanged?.();
+      return answer;
+    }
     if(!sea) throw e;
     if(!(await askAtSea(sea))) throw Object.assign(e, { kept: true });
     return send({ sure: true });
