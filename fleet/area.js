@@ -110,6 +110,7 @@ function createArea(o){
       }
     },
     async act(method, path, body, opt){ const r = await area.send(method, path, body, opt); area.draw(); return r; },
+    run(action, arg){ return o.on[action](arg); },
     async ask(title, more, yes, no){ return askChoice(t(title), more || '', [{ label: t(yes || 'Yes'), value: true, main: true }], no && t(no)); },
   };
   return area;
@@ -199,14 +200,28 @@ async function sfSend(method, path, body, slow){
     const sea = e.data && e.data.atSea, empty = e.data && e.data.trips;
     // A private hire where the boat has a trip that nobody booked.
     if(empty && e.status === 409 && !(body && body.force)){
-      if(!(await askChoice(t('The boat has a trip at that time'), `${empty.map(x => `${sfWay(x.stops)}, ${dayName(x.day)}, ${x.leaves}`).join('\n')}\n\n${t(empty.length > 1 ? 'Nobody has booked them yet. They are cancelled for this hire.' : 'Nobody has booked it yet. It is cancelled for this hire.')}`, [{ label: t('Yes, go on'), value: true, main: true }]))) throw Object.assign(e, { kept: true });
-      return sfSend(method, path, { ...body, force: true }, slow);
+      const some = empty.some(x => x.could), all = empty.every(x => x.could), one = empty.length === 1;
+      const lines = empty.map(x => `${sfWay(x.stops)}, ${dayName(x.day)}, ${x.leaves}${some ? `\n${x.could ? tf('Can go at {time}, when the boat is back.', { time: x.could }) : t('No other time that day.')}` : ''}`).join('\n\n');
+      const pick = await askChoice(t(one ? 'The boat can\u2019t do this trip then' : 'The boat can\u2019t do these trips then'), `${lines}\n\n${t(one ? 'Nobody has booked it yet.' : 'Nobody has booked them yet.')}`, [
+        some && { label: one ? tf('Move the trip to {time}', { time: empty[0].could }) : t(all ? 'Move them to the new times' : 'Move what can go, cancel the rest'), value: 'move', main: true },
+        { label: t(one ? 'Cancel the trip' : 'Cancel these trips'), value: true, main: !some },
+      ].filter(Boolean), '', t('Back'));
+      if(!pick) throw Object.assign(e, { kept: true });
+      return sfSend(method, path, { ...body, force: pick }, slow);
+    }
+    // The boat is still somewhere else at that time.
+    const tight = e.data && e.data.tight;
+    if(tight && e.status === 409 && !(body && body.anyway)){
+      if(!(await askChoice(t('The boat can\u2019t be there in time'), `${tightWords(tight)}\n\n${t('Choose a later time, or go on if you know it fits.')}`, [{ label: t('Go on anyway'), value: true }], '', t('Choose another time')))) throw Object.assign(e, { kept: true });
+      return sfSend(method, path, { ...body, anyway: true }, slow);
     }
     if(!sea) throw e;
     if(!(await askAtSea(sea))) throw Object.assign(e, { kept: true });
     return send({ sure: true });
   }
 }
+// Where the boat is before a trip it can't be in time for, and when it can be there.
+const tightWords = ({ first, then, at, ready }) => `${tf(first.hired ? 'The private hire {way} leaves at {time}.' : 'The trip {way} leaves at {time}.', { way: sfWay(first.stops), time: first.leaves })} ${tf('It is in {place} at about {time}.', { place: first.end, time: first.until })} ${sameStop(first.end, at) ? '' : tf('The boat can be in {place} at about {time}.', { place: at, time: ready.day === then.day ? ready.leaves : `${ready.leaves}, ${dayName(ready.day)}` })}`.trim();
 function askAtSea(list){
   const move = 'to' in list[0], one = list[0];
   const lines = list.flatMap(x => [`${tf('{name} is at sea with {boat}:', { name: x.name, boat: x.boatName })}\n${[sfWay(x.stops), dayName(x.day), x.leaves].filter(Boolean).join(', ')}`,

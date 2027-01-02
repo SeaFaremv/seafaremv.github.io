@@ -194,14 +194,14 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
   /* ---------------- Trips from the schedule ---------------- */
   // Fills in the next 30 days. A trip's id comes from its schedule and day, so
   // running this again, or twice at once, adds nothing.
-  const fillTrips = organizationId => sql`
+  const fillTrips = async organizationId => sql`
     INSERT INTO speed_trips (id, organization_id, boat_id, route_id, schedule_id, back, run, day, leaves)
     SELECT md5(s.id || d.day), s.organization_id, s.boat_id, s.route_id, s.id, s.back, CASE WHEN s.back THEN r.back ELSE r.ahead END, d.day, s.leaves
     FROM speed_schedules s JOIN speed_routes r ON r.id = s.route_id,
       LATERAL (SELECT to_char(g, 'YYYY-MM-DD') AS day, extract(dow FROM g)::int AS dow FROM generate_series(${today()}::timestamp, ${today()}::timestamp + make_interval(days => ${DAYS_AHEAD}::int), interval '1 day') AS g) AS d
     WHERE (${organizationId}::text IS NULL OR s.organization_id = ${organizationId}) AND s.days @> to_jsonb(d.dow) AND d.day >= s.from_day AND (s.to_day IS NULL OR d.day <= s.to_day)
       AND (d.day || 'T' || s.leaves || ':00+05:00')::timestamptz > now() - interval '1 hour'
-      AND NOT EXISTS (SELECT 1 FROM speed_trips h WHERE h.boat_id = s.boat_id AND h.hire IS NOT NULL AND h.status IN ('open', 'sea') AND (h.day || 'T' || h.leaves || ':00+05:00')::timestamptz - make_interval(mins => COALESCE((SELECT (o.hire->>'gap')::int FROM organizations o WHERE o.id = s.organization_id), 0)) < (d.day || 'T' || s.leaves || ':00+05:00')::timestamptz + (jsonb_array_length(r.ahead->'stops') - 1) * interval '1 hour' AND h.hire_until + make_interval(mins => COALESCE((SELECT (o.hire->>'gap')::int FROM organizations o WHERE o.id = s.organization_id), 0)) > (d.day || 'T' || s.leaves || ':00+05:00')::timestamptz)
+      AND NOT (s.id || '|' || d.day) = ANY(${await hires.leftOut(organizationId, DAYS_AHEAD)}::text[])
     ON CONFLICT DO NOTHING`;
   // An hour after its time, a trip nobody marked as leaving is cancelled. One
   // with tickets or parcels is only closed (rules.overdue): people have paid for
@@ -614,9 +614,9 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
         me.deck ? sql`SELECT t.id, t.day, t.leaves, t.run, b.name AS boat_name FROM speed_trips t JOIN boats b ON b.id = t.boat_id WHERE t.organization_id = ${org} AND t.status = 'open' AND t.day >= ${now} AND t.day <> ${show}
             AND ((t.boat_id = ${boatId} AND NOT COALESCE(jsonb_exists(t.crew->'off', ${me.id}), false) AND NOT t.id = ANY(${me.away}::text[])) OR jsonb_exists(t.crew->'add', ${me.id})) ORDER BY t.day, t.leaves LIMIT 10` : [],
       ]);
-      const set = await switches.all();
+      const set = await switches.all(), tight = isLead(s) ? await hires.clashes(org, isOwner(s) ? boats : boats.filter(b => b.id === boatId)) : [];
       res.json({
-        ok:true, hires: can.hire ? await hires.forHome(org, isOwner(s) ? null : boatId) : undefined, today: now, day: show, skipped: first.skipped, can, canSell: can.sell, counterOpen: set.boatTickets, customersOpen: set.customerTickets, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins, boardUnpaid: orgs[0].board_unpaid, ticketRules: rules.ticketRules(orgs[0].ticket_rules), ...(isLead(s) && { late: await changes.lateTrips(org, isOwner(s) ? null : boatId) }), changes: can.sell ? await changes.toCheck(org, isOwner(s) ? null : boatId) : [],
+        ok:true, tight, hires: can.hire ? await hires.forHome(org, isOwner(s) ? null : boatId) : undefined, today: now, day: show, skipped: first.skipped, can, canSell: can.sell, counterOpen: set.boatTickets, customersOpen: set.customerTickets, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins, boardUnpaid: orgs[0].board_unpaid, ticketRules: rules.ticketRules(orgs[0].ticket_rules), ...(isLead(s) && { late: await changes.lateTrips(org, isOwner(s) ? null : boatId) }), changes: can.sell ? await changes.toCheck(org, isOwner(s) ? null : boatId) : [],
         boats: boats.map(b => ({ id: b.id, name: b.name, places: b.places || [], parcels: b.parcels, layout: b.seats, seats: rules.seatList(b.seats).length, passengers: (b.fleet && b.fleet.passengers) || 0 })),
         routes: routes.map(r => ({ id: r.id, ...r.data })),
         schedules: schedules.map(x => ({ id: x.id, boatId: x.boat_id, routeId: x.route_id, back: x.back, days: x.days, leaves: x.leaves, from: x.from_day, to: x.to_day })),
@@ -727,6 +727,8 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(error) return no(res, 400, error);
       const old = (await sql`SELECT organization_id, data FROM speed_routes WHERE id = ${id}`)[0];
       if(old && old.organization_id !== org) return no(res, 409, 'Something went wrong. Try again.');
+      // A page opened before routes had times would wipe them.
+      if(old && old.data.mins && req.body.mins === undefined) Object.assign(data, { mins: old.data.mins, stay: old.data.stay });
       const sameNames = old && JSON.stringify(old.data.stops) === JSON.stringify(data.stops), noAtoll = !sameNames && rules.atollMissing(data.stops);
       if(noAtoll) return no(res, 400, noAtoll);
       if(old && !rules.sameIslands(old.data.stops, data.stops)) return no(res, 400, 'The stops can\u2019t change. Add a new route instead.');
@@ -749,6 +751,15 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       res.json({ ok:true });
     }));
 
+    // Can the boat be there in time? If not, it is asked first; `anyway` is their yes.
+    async function fitsIn(req, res, t){
+      const org = orgOf(req.session), bad = await hires.fits(org, t);
+      if(!bad) return true;
+      if(bad.hired) no(res, 400, HIRED);
+      else if(req.body.anyway === true){ await hires.keep(org, bad.keys); return true; }
+      else res.status(409).json({ ok:false, error: 'The boat can\u2019t be there in time. Choose another time.', tight: bad.tight });
+      return false;
+    }
     // The boat and route a schedule or trip is for.
     async function boatAndRoute(req, res){
       const b = req.body || {}, s = req.session, boat = (await boatsFor(s, req.boatId)).find(x => x.id === b.boatId);
@@ -797,7 +808,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       const use = await boatAndRoute(req, res);
       if(!use) return;
       if((await sql`SELECT id FROM speed_trips WHERE boat_id = ${use.boat.id} AND day = ${data.day} AND leaves = ${data.leaves} AND status <> 'cancelled' AND id <> ${b.id}`).length) return no(res, 400, BUSY);
-      if(await hires.hiredAt(use.boat.id, data.day, data.leaves, use.route.data.stops.length - 1)) return no(res, 400, HIRED);
+      if(!(await fitsIn(req, res, { id: b.id, boat_id: use.boat.id, day: data.day, leaves: data.leaves, run: rules.direction(use.route.data, data.back) }))) return;
       await sql`
         INSERT INTO speed_trips (id, organization_id, boat_id, route_id, back, run, day, leaves)
         VALUES (${b.id}, ${orgOf(req.session)}, ${use.boat.id}, ${use.route.id}, ${data.back}, ${JSON.stringify(rules.direction(use.route.data, data.back))}::jsonb, ${data.day}, ${data.leaves}) ON CONFLICT (id) DO NOTHING`;
@@ -837,7 +848,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(t.status !== 'open') return no(res, 409, t.status === 'cancelled' ? 'This trip is cancelled.' : 'This trip has already left.');
       if(rules.overdue({ status: 'open', step: 0, day, leaves })) return no(res, 400, PASSED);
       if((await sql`SELECT id FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${day} AND leaves = ${leaves} AND status <> 'cancelled' AND id <> ${t.id}`).length) return no(res, 400, BUSY);
-      if(await hires.hiredAt(t.boat_id, day, leaves, t.run.stops.length - 1)) return no(res, 400, HIRED);
+      if((day !== t.day || leaves !== t.leaves) && !(await fitsIn(req, res, { ...t, day, leaves }))) return;
       const set = await sql`UPDATE speed_trips SET day = ${day}, leaves = ${leaves}, board_from = CASE WHEN day = ${day} AND leaves = ${leaves} THEN board_from END, board_by = CASE WHEN day = ${day} AND leaves = ${leaves} THEN board_by END, board_ask = NULL, late_asked = NULL, late_told = 0 WHERE id = ${t.id} AND status = 'open' AND day = ${t.day} AND leaves = ${t.leaves} RETURNING id`;
       if(set.length && (day !== t.day || leaves !== t.leaves)) await changes.tripMoved(t, day, leaves);
       if(set.length && (day !== t.day || leaves !== t.leaves)) notices.changed(t, await notices.bookedOn(t), req.session, day === t.day ? leaves : `${leaves} on ${notices.dayWord(day)}`);
@@ -889,7 +900,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       if(isOn(same ? t : await tripRow(id))) return res.json({ ok:true, id }); // sent again after the answer was lost
       if(t.status !== 'cancelled') return no(res, 409, 'This trip is not cancelled.');
       if(leavesAt(data) <= Date.now()) return no(res, 400, PASSED);
-      if(await hires.hiredAt(t.boat_id, data.day, data.leaves, t.run.stops.length - 1)) return no(res, 400, HIRED);
+      if(!(await fitsIn(req, res, { ...t, day: data.day, leaves: data.leaves }))) return;
       const free = `${t.boat_id}|${data.day}|${data.leaves}`;
       const [, on] = await sql.transaction([
         sql`SELECT pg_advisory_xact_lock(hashtext(${free}))`,

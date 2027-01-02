@@ -67,7 +67,6 @@ function hiresScreen(data){
     ${part('Waiting for your answer', h => h.status === 'asked')}${part('Waiting for the customer', h => h.status === 'priced')}${part('Coming hires', h => h.status === 'open' && !gone(h))}
     ${on && !data.hires.some(h => !gone(h)) ? sfEmpty(t('No hires yet. Customers and agents ask here, or you add one.')) : ''}
     ${part('Earlier and cancelled', gone)}
-    ${data.lead ? sfList([sfLine(t('Prices and rules'), t('What a hire costs, and the deposit'), '', arDo('hireset'))]) : ''}
     ${on ? `<div class="sf-foot page-foot">${sfBtn(t('Add a hire'), arDo('hireadd'), 'btn-primary btn-lg')}</div>` : ''}`;
 }
 function hireScreen(data, id){
@@ -77,7 +76,7 @@ function hireScreen(data, id){
   return `${back}<div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(h.name)}</h2><small>${telLink(h.mobile)}</small><small>${esc([h.boatName, h.agentName].filter(Boolean).join(', '))}</small></div>${hirePill(h)}</div>
     ${asked || h.status === 'priced' ? `<p class="fl-hint" style="margin:0 0 10px;">${esc(tf(asked ? 'Answer before {time}. After that the request ends.' : 'The customer answers before {time}. The boat is kept until then.', { time: fleetWhen(h.answerBy) }))}</p>` : ''}
     ${sfSums([...hireSums(h), h.note ? [t('Note'), h.note] : null, [t('Price'), hirePrice(h), 'sum big']])}
-    ${clash ? `<div class="fl-stop"><b>${t(clash.hired ? 'The boat is hired at that time already' : 'The boat has a trip with bookings at that time')}</b>${esc([clash.stops.length ? sfWay(clash.stops) : '', hireWhen(clash)].filter(Boolean).join(', '))}. ${t(clash.hired ? 'You can accept this only when that hire is gone.' : 'Move the passengers or cancel that trip first. Then accept this hire.')}</div>` : ''}
+    ${clash ? `<div class="fl-stop"><b>${t(clash.hired ? 'The boat is hired at that time already' : clash.late ? 'The boat can\u2019t be in time for a trip with bookings' : 'The boat has a trip with bookings at that time')}</b>${esc([clash.stops.length ? sfWay(clash.stops) : '', hireWhen(clash)].filter(Boolean).join(', '))}. ${t(clash.hired ? 'You can accept this only when that hire is gone.' : 'Change the departure of that trip, move the passengers or cancel it. Then accept this hire.')}</div>` : ''}
     ${h.reason && h.status === 'refused' ? `<p class="fl-hint">${esc(tf('Reason: {why}', { why: h.reason }))}</p>` : ''}
     ${clash ? '' : asked && h.price !== null ? `<p class="fl-hint" style="margin:0 0 12px;">${t('This is your price for this route. When you accept, the customer pays and the boat is kept for 24 hours.')}</p>` : asked ? `<p class="fl-hint" style="margin:0 0 12px;">${t('You have no price for this. Send one, and the customer accepts it or not.')}</p>` : ''}
     ${asked || h.status === 'priced' ? `<div class="sf-foot page-foot">${clash ? `<div class="fl-pair">${sfBtn(t('Refuse'), arDo('hireno', id))}${sfBtn(t(clash.hired ? 'Open that hire' : 'Open that trip'), arGo(clash.stops.length ? 'trip' : 'hire', clash.id), 'btn-primary')}</div>` : asked && h.price !== null ? `<div class="fl-pair">${sfBtn(t('Refuse'), arDo('hireno', id))}${sfBtn(t('Accept'), arDo('hireyes', id), 'btn-primary')}</div>${sfBtn(t('Send another price'), `${arDo('hireprice', id)} style="width:100%;"`)}`
@@ -123,7 +122,7 @@ function hireSettings(data, boatId){
   // `value` of an option: the setting and what it becomes.
   const choose = (k, label, list, hint) => pick(`hire-${k}`, label, 'hirerule', list.map(([v, w]) => [`${k}|${JSON.stringify(v)}`, t(w)]), `${k}|${JSON.stringify(s[k])}`, hint);
   const sums = r => [r.local || r.usd ? `${t('One way')}: ${[r.local && fmtMoney(r.local), r.usd && usdWord(r.usd)].filter(Boolean).join(', ')}` : '', r.localBack || r.usdBack ? `${t('Return')}: ${[r.localBack && fmtMoney(r.localBack), r.usdBack && usdWord(r.usdBack)].filter(Boolean).join(', ')}` : ''].filter(Boolean).join('. ');
-  return `${setupBack()}<h2>${t('Private hire')}</h2><p class="sub">${t('One customer takes the whole boat for one price.')}</p>
+  return `${fromMore ? setupBack() : sfBack(arGo('hires'), t('Private hire'))}<h2>${t(fromMore ? 'Private hire' : 'Private hire settings')}</h2><p class="sub">${t('One customer takes the whole boat for one price.')}</p>
     ${sfList([`<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${s.on}" ${arDo('hireon')}><div><b>${t('Take private hires')}</b><small>${t(s.on ? 'Customers and your agents can ask for your boats.' : 'Off: nobody can ask for a boat.')}</small></div><i></i></button>`])}
     ${!s.on ? '' : `${data.boats.some(b => b.seats) ? '' : `<div class="fl-stop"><b>${t('Set up the boat seats first')}</b>${t('Customers see a boat when it has enough seats.')}</div>`}
     ${boats.map(b => `${sfGroup(boats.length > 1 ? tf('Prices of {boat}', { boat: b.name }) : t('Your prices'))}${sfList(data.rates.filter(r => r.boatId === b.id).map(r => sfLine(sfWay(r.both ? [`${r.from} \u21c4 ${r.to}`] : [r.from, r.to]), sums(r), '', arDo('hirerate', `${b.id}|${r.id}`))))}
@@ -133,7 +132,7 @@ function hireSettings(data, boatId){
       ${pick('hire-free', 'Free cancelling for the customer', 'hirefree', [[24, t('Up to 24 hours before')], [48, t('Up to 48 hours before')], [72, t('Up to 72 hours before')], [168, t('Up to 7 days before')]], s.free, 'After that you keep the deposit. If you cancel, the customer gets everything back or a new date.')}</div>
     <p class="fl-hint" style="margin:0 0 14px;">${t('New rules are for requests from now on.')}</p>
     ${sfGroup(t('If the boat has a scheduled trip at that time'))}<div class="sf-card">
-      ${choose('empty', 'Nobody has booked the trip', [['ask', 'Ask me first, then cancel the trip'], ['go', 'Cancel the trip without asking'], ['keep', 'Keep the trip, no hire then']], 'This is when you accept a hire. With \u201cKeep the trip\u201d customers don\u2019t see the boat for that time.')}
+      ${choose('empty', 'Nobody has booked the trip', [['ask', 'Ask me: new time or cancel'], ['go', 'Cancel the trip without asking'], ['keep', 'Keep the trip, no hire then']], 'This is when you accept a hire. It also counts when the boat can\u2019t be back in time for the trip. With \u201cKeep the trip\u201d customers don\u2019t see the boat for that time.')}
       ${choose('back', 'The hire is not paid or the customer cancels', [[true, 'Put the trip back on sale'], [false, 'Leave it cancelled']], 'Only for trips that were cancelled for that hire.')}
       ${choose('booked', 'Somebody has booked the trip', [['hide', 'Don\u2019t show the boat'], ['ask', 'Customers can still ask']], 'Booked passengers are never cancelled by the app. Move them or cancel that trip first, then accept the hire.')}</div>
     ${sfGroup(t('If the boat is hired already'))}<div class="sf-card">
@@ -198,7 +197,10 @@ const hireDo = {
   },
 };
 // On the first page: the way to the requests.
-const hireLine = data => data.hires && data.hires.on ? `<div class="hire-line">${sfList([sfLine(t('Private hire'), data.hires.n ? countOf(data.hires.n, '1 request waits for your answer', '{n} requests wait for your answer') : t('Requests and hires of the whole boat'), data.hires.n ? fleetPill('pending', t('Answer')) : '', arGo('hires'))])}</div>` : '';
+// Who may answer hires has them behind this line; the others see them with the trips.
+const hiresApart = data => !!data.hires && (data.hires.on || data.trips.some(x => x.hire));
+const hireToday = data => { const n = data.trips.filter(x => x.hire && !['cancelled', 'done'].includes(x.status)).length; return n ? countOf(n, '1 hire on this day', '{n} hires on this day') : ''; };
+const hireLine = data => hiresApart(data) ? `<div class="hire-line">${sfList([sfLine(t('Private hire'), [data.hires.n ? countOf(data.hires.n, '1 request waits for your answer', '{n} requests wait for your answer') : '', hireToday(data)].filter(Boolean).join('. ') || t('Requests and hires of the whole boat'), data.hires.n ? fleetPill('pending', t('Answer')) : '', arGo('hires'))])}</div>` : '';
 // On the trip: a new date the customer asks for.
 const hireWant = (data, id) => data.want && isTripLead() && ['open', 'cancelled'].includes(data.trip.status) ? `<div class="fl-card plan-card"><b class="week-name">${t('The customer asks for a new date')}</b><p class="sub" style="margin:4px 0 12px;">${esc(hireWhen(data.want))}</p>${sfBtn(t('Use this date'), `${arDo('hirewant', id)} style="width:100%;"`, 'btn-primary')}</div>` : '';
 // What the boat gets for the whole hire: without the agent's share.

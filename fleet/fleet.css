@@ -201,6 +201,9 @@ html[dir] .fl-head[aria-expanded=true] .chev,.fl-head[aria-expanded=true] .chev{
 .sf-person .fare-switch{ padding:4px 0;margin:0 0 12px;border:0;background:none; }
 .fare-grid > span{ font-size:calc(13.5px * var(--en-scale)); }
 .fare-grid input{ margin:0; }
+.way-mins{ display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:12px;align-items:center;margin-bottom:10px; }
+.way-mins label{ margin:0; }
+.way-mins input{ margin:0;text-align:center; }
 .fare-who{ font-size:calc(14.5px * var(--en-scale));line-height:1.25; }
 .fare-who small{ display:block;color:var(--ink-soft);font-size:max(10.5px,calc(12px * var(--en-scale))); }
 .set-box{ width:100%;max-width:440px;max-height:100%;overflow-y:auto;margin:0; }

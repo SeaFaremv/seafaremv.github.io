@@ -23,7 +23,7 @@ function pageGear(){
       if(fleet.view === '' || fleet.view === 'boat') return !owner ? part('fleet', 'Boat') : fleet.view ? { name: settingsBoatName(), oneBoat: true, open: () => { settingsBoat = CURRENT_BOAT_ID; navigateToSettingsSubtab('boat'); } } : sub('Fleet', 'boats');
       return null;
     },
-    booking: () => booking.view === '' ? part('booking', 'Speedboat booking') : null,
+    booking: () => booking.view === 'hires' ? { name: 'Private hire', stays: true, open: () => booking.run('hireset') } : booking.view === '' ? part('booking', 'Speedboat booking') : null,
     dashboard: () => planOpen() && plan.view ? null : part('cargo', 'Trip'),
     shipments: () => part('cargo', 'Cargo'),
     invoices: () => owner ? sub('Invoices', 'owner') : null,

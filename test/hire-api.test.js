@@ -131,7 +131,7 @@ test('private hire', { skip: !local && 'set TEST_DATABASE_URL to a local databas
     assert.equal((await call('POST', `${s}/trips/${x.id}/reschedule`, O.token, { day: day(6) })).status, 409, 'the customer cancelled it');
   });
   await t.test('within 48 hours the deposit stays; the rest goes back', async () => {
-    const x = wants(1.5, { leaves: '23:50' }), r = await ask(x);
+    const x = wants(1, at(40)), r = await ask(x);
     await ok('POST', `${s}/hires/${x.id}/answer`, O.token, { yes: true });
     await ok('POST', `${s}/bookings/${x.id}/pay`, O.token, { method: 'cash' });
     const may = (await ok('GET', T + r.code)).may;
@@ -140,7 +140,7 @@ test('private hire', { skip: !local && 'set TEST_DATABASE_URL to a local databas
     assert.equal((await call('POST', `${T}${r.code}/cancel`, null, { lose: true })).status, 401);
     await ok('POST', `${T}${r.code}/cancel`, Sana, { lose: true });
     assert.deepEqual([(await bookingOf(x.id)).status, Number((await bookingOf(x.id)).refund), (await tripOf(x.id)).status], ['cancelled', 0, 'cancelled']);
-    const y = wants(1.6, { leaves: '23:40' }), r2 = await ask(y);
+    const y = wants(1, at(38)), r2 = await ask(y);
     await ok('POST', `${s}/hires/${y.id}/answer`, O.token, { yes: true });
     await ok('POST', `${s}/bookings/${y.id}/pay`, O.token, { method: 'cash', all: true });
     assert.equal((await ok('GET', T + r2.code)).may.refund, 1500);
@@ -265,7 +265,64 @@ test('private hire', { skip: !local && 'set TEST_DATABASE_URL to a local databas
     assert.ok(!(await q("SELECT day FROM speed_trips WHERE schedule_id = 'daily-number2'")).some(y => y.day === day(42)));
     await ok('DELETE', `${s}/schedules/daily-number2`, O.token);
     await set({});
-    await ok('POST', `${s}/trips`, O.token, { id: 'trip-near-42', ...near });
+    await ok('POST', `${s}/trips`, O.token, { id: 'trip-near-42', ...near, anyway: true });
+  });
+  await t.test('the boat is on another island: it has to come back before the next trip', async () => {
+    const far = { stops: ['Mal\u00e9', 'Feridhoo', 'Himandhoo'], fares: { '0-1': { local: 100 }, '1-2': { local: 50 }, '0-2': { local: 130 } }, childPct: 50 };
+    await ok('PUT', `${s}/routes/route-far-1`, O.token, { ...far, mins: ['60', '30'], stay: '10' });
+    await ok('PUT', `${s}/routes/route-far-1`, O.token, far); // a page opened before there were times
+    assert.deepEqual((await q("SELECT data->'mins' AS m FROM speed_routes WHERE id = 'route-far-1'"))[0].m, [60, 30]);
+    const add = (id, d, leaves, back = false, more) => call('POST', `${s}/trips`, O.token, { id, boatId: O.boatId, routeId: 'route-far-1', back, day: day(d), leaves, ...more });
+    const time = async id => { const x = await tripOf(id); return [x.status, x.leaves]; }, hired = (d, more) => call('POST', `${s}/hires`, O.token, { ...wants(d, { from: home, to: 'Himandhoo' }), price: 900, ...more });
+    assert.equal((await add('trip-far-44', 44, '10:45')).status, 200);
+    assert.equal((await add('trip-far-44b', 44, '16:00', true)).status, 200);
+    // 09:00 there at 10:30, back at 12:00: no overlap with 10:45, but not in time.
+    const first = await hired(44);
+    assert.deepEqual([first.status, first.trips.map(x => [x.id, x.could])], [409, [['trip-far-44', '12:00']]]);
+    assert.deepEqual(await time('trip-far-44'), ['open', '10:45'], 'nothing changes before the answer');
+    const second = await hired(44, { force: 'move' });
+    assert.equal(second.status, 200);
+    assert.deepEqual([await time('trip-far-44'), await time('trip-far-44b')], [['open', '12:00'], ['open', '16:00']]);
+    // Somebody adds or moves a trip while the boat can't be there.
+    const late = await add('trip-far-44c', 44, '11:00');
+    assert.deepEqual([late.status, late.tight.ready.leaves, late.tight.first.hired], [409, '12:00', true]);
+    assert.equal((await add('trip-far-44c', 44, '10:00', false, { anyway: true })).status, 400, 'never while it is away on the hire');
+    const tight = async () => (await ok('GET', s, O.token)).tight;
+    const mine = async id => (await tight()).find(x => x.trip.id === id);
+    await q("UPDATE speed_trips SET day = $1, leaves = '10:45' WHERE id = 'trip-far-44'", [day(27)]);
+    await q("UPDATE speed_trips SET day = $1 WHERE id = $2", [day(27), second.id]); await q("UPDATE speed_trips SET day = $1 WHERE id = 'trip-far-44b'", [day(27)]);
+    const x = await mine('trip-far-44');
+    assert.deepEqual([x.could, x.first.hired, x.first.until, x.ready.leaves, x.trip.booked], ['12:00', true, '10:30', '12:00', false]);
+    assert.equal(await mine('trip-far-44b'), undefined, 'it starts where the boat is');
+    assert.equal((await ok('GET', s, staff)).tight.length, 0, 'only the owner and managers');
+    assert.equal((await call('POST', `${s}/fits`, staff, { key: x.key })).status, 403);
+    await ok('PUT', `${s}/trips/trip-far-44/time`, O.token, { day: day(27), leaves: x.could });
+    assert.equal(await mine('trip-far-44'), undefined);
+    // They know better: it stays, and is not asked again.
+    assert.equal((await call('PUT', `${s}/trips/trip-far-44/time`, O.token, { day: day(27), leaves: '11:00' })).status, 409);
+    await ok('PUT', `${s}/trips/trip-far-44/time`, O.token, { day: day(27), leaves: '11:00', anyway: true });
+    assert.equal(await mine('trip-far-44'), undefined);
+    // Two daily trips too close: said once, with the other days counted.
+    const daily = (id, leaves, back) => ok('PUT', `${s}/schedules/${id}`, O.token, { boatId: O.boatId, routeId: 'route-far-1', back, days: [0, 1, 2, 3, 4, 5, 6], leaves, from: day(22), to: day(25) });
+    await daily('daily-far-1', '20:00', false); await daily('daily-far-2', '21:00', true);
+    const two = (await tight()).filter(y => y.then.leaves === '21:00');
+    assert.deepEqual([two.length, two[0].more, two[0].could], [1, 3, '21:45']);
+    await ok('POST', `${s}/fits`, O.token, { key: two[0].key });
+    assert.equal((await tight()).filter(y => y.then.leaves === '21:00').length, 0);
+    for(const id of ['daily-far-1', 'daily-far-2']) await ok('DELETE', `${s}/schedules/${id}`, O.token);
+    // The plan leaves out what the boat can't do on the day of a hire.
+    assert.equal((await hired(23)).status, 200);
+    await ok('PUT', `${s}/schedules/daily-far-3`, O.token, { boatId: O.boatId, routeId: 'route-far-1', back: false, days: [0, 1, 2, 3, 4, 5, 6], leaves: '11:00', from: day(22), to: day(24) });
+    assert.deepEqual((await q("SELECT day FROM speed_trips WHERE schedule_id = 'daily-far-3' ORDER BY day")).map(y => y.day), [22, 24].map(day));
+    await ok('DELETE', `${s}/schedules/daily-far-3`, O.token);
+    // A price the customer says yes to later moves the trip then.
+    await add('trip-far-46', 46, '10:45');
+    const y = wants(46, { to: 'Himandhoo' }); await ask(y);
+    assert.equal((await answer(y.id, { yes: true, price: 950, usd: false })).trips[0].could, '12:00');
+    await ok('POST', `${s}/hires/${y.id}/answer`, O.token, { yes: true, price: 950, usd: false, force: 'move' });
+    assert.deepEqual(await time('trip-far-46'), ['open', '10:45']);
+    await ok('POST', `/api/public/speed/tickets/${(await q('SELECT code FROM speed_hires WHERE id = $1', [y.id]))[0].code}/hire`, Sana, { yes: true, price: 950 });
+    assert.deepEqual(await time('trip-far-46'), ['open', '12:00']);
   });
   await t.test('somebody calls: the boat writes it down, sets the price and sends the link', async () => {
     const x = wants(20, { mobile: '7722222', name: 'Riza', guests: 12, back: true, wait: 2, price: 650, usd: true });

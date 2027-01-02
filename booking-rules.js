@@ -100,11 +100,16 @@ function cleanRoute(raw){
   }
   const childPct = number(v.childPct, 100, 0), parcel = number(v.parcel, 1000000, 2);
   if(Number.isNaN(childPct) || Number.isNaN(parcel)) return { error: 'Check the numbers.' };
-  return { data: { stops, fares, childPct: ages || childPct === null ? 100 : childPct, parcel: parcel || 0, ...(ages && { ages, off }) } };
+  // How long each part takes, for when the boat is free again and for the arrival times.
+  const parts = Array.isArray(v.mins) ? v.mins.map(m => number(m, 600, 0)) : [], stay = number(v.stay, 120, 0), timed = parts.some(Boolean);
+  if(parts.some(Number.isNaN) || Number.isNaN(stay)) return { error: 'Check the minutes.' };
+  if(timed && (parts.length !== stops.length - 1 || !parts.every(Boolean))) return { error: 'Enter the minutes for every part of the route.' };
+  return { data: { stops, ...(timed && { mins: parts, stay: stay || 0 }), fares, childPct: ages || childPct === null ? 100 : childPct, parcel: parcel || 0, ...(ages && { ages, off }) } };
 }
 // The route as it is travelled: the other way round, the fares stay the same.
 function direction(route, back){
   const same = { childPct: route.childPct, parcel: route.parcel, ...(route.ages && { ages: route.ages, off: route.off }) };
+  if(route.mins) Object.assign(same, { mins: back ? [...route.mins].reverse() : route.mins, stay: route.stay });
   if(!back) return { stops: route.stops, fares: route.fares, ...same };
   const last = route.stops.length - 1, fares = {};
   for(const [k, f] of Object.entries(route.fares)){ const [a, b] = k.split('-').map(Number); fares[`${last - b}-${last - a}`] = f; }
