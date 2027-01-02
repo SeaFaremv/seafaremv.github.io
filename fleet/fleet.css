@@ -748,3 +748,16 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 #isle-add{ margin:14px 0; }
 #isle-add .sf-two{ grid-template-columns:1fr; }
 .way-words{ margin:6px 0 12px; }
+
+/* The To do list on the first screen, and the trip of a captain or crew. */
+.todo-n{ display:inline-block;min-width:20px;margin-inline-start:8px;padding:0 6px;border-radius:10px;background:var(--brand-soft);color:var(--brand);font-size:calc(12.5px * var(--en-scale));line-height:20px;text-align:center; }
+.fl-line.todo-all{ justify-content:center;text-align:center;color:var(--brand); }
+.my-trip{ padding-bottom:16px; }
+.my-trip .fl-top b{ font-size:calc(19px * var(--en-scale)); }
+.my-trip .my-board{ margin:0;text-align:center;color:var(--ink-soft); }
+.my-trip .my-board b{ color:var(--ink);font-size:calc(22px * var(--en-scale));font-weight:500; }
+.my-trip .fl-hint{ margin:6px 0 0;text-align:center; }
+.my-step .btn{ width:100%;margin:14px 0 0; }
+.my-step .btn-primary.btn-lg{ min-height:64px;font-size:calc(19px * var(--en-scale)); }
+.my-step .btn + .btn{ margin-top:10px; }
+.my-trip + .fl-list{ margin-top:14px; }

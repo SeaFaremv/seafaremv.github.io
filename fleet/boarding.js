@@ -77,7 +77,7 @@ window.addEventListener('hashchange', () => setTimeout(drawBoardingBar));
 const headerLine = x => document.getElementById('role-pill').parentElement.before(x);
 function drawSeaBar(){
   let box = document.getElementById('sea-bar');
-  const list = onBoard.who && state.entryMode === 'internal' ? onBoard.sea : [];
+  const own = myTripShown(), list = onBoard.who && state.entryMode === 'internal' ? onBoard.sea.filter(x => !own || x.id !== own.id) : [];
   if(!list.length){ box?.remove(); return; }
   const where = x => x.at ? tf('At {place}', { place: placeOf(x.at).name }) : x.next ? tf('Next stop: {place}', { place: placeOf(x.next).name }) : sfWay(x.stops);
   const words = list.map(x => `<button type="button" data-sea="${esc(x.id)}">${uiIcon(x.kind === 'speedboat' ? 'speed' : 'cargo')}<div><b>${esc(x.boatName)}</b><small>${esc(where(x))}</small></div><span>${t('At sea')}</span></button>`).join('');
@@ -149,7 +149,7 @@ function boardingScreen(data, id){
     ${open ? `<div class="sf-foot page-foot"><div class="fl-pair">${can.board ? sfBtn(t('Scan tickets'), arDo('boardscan'), early || !can.sail ? 'btn-primary' : '') : ''}${can.sail && !early ? sfBtn(nextStepWords(x).label, arDo('next', id), 'btn-primary') : ''}</div></div>` : ''}`;
 }
 const boardingDo = {
-  boardhome: () => { const tab = defaultTab(state.role); booking.show(''); if(tab === 'fleet') fleetHome(); goTab(tab); },
+  boardhome: () => { const tab = defaultTab(state.role); myTripFirst(); booking.show(''); if(tab === 'fleet') fleetHome(); goTab(tab); },
   boardboat: id => { booking.show('board', id); booking.draw(); },
   boardscan: () => scanAnything(),
 };

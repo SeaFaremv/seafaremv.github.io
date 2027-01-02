@@ -11,6 +11,9 @@ const fleet = {
   form: null,      // { kind, entry, faultId, type } while a form is open
   boats: null,     // owner's list
   boat: null,      // the open boat, as the server described it
+  todo: [],        // what waits for somebody, on all boats together
+  boatTodo: [],    // and on the open boat
+  todoAll: false,  // the whole To do list is open
   entries: [],
   loadedAt: 0, loading: false, again: false, failed: '',
   sending: new Set(),
@@ -48,7 +51,7 @@ async function loadFleetBoat(){
   try{
     const data = await fleetGet(`/api/fleet/${boatId}`);
     if(boatId !== CURRENT_BOAT_ID || role !== state.role) return false;
-    rememberBoat(data.boat); fleet.boat = data.boat; fleet.entries = data.entries; fleet.failed = '';
+    rememberBoat(data.boat); fleet.boat = data.boat; fleet.boatTodo = data.todo; fleet.entries = data.entries; fleet.failed = '';
     return true;
   }catch(e){
     console.error('loadFleetBoat failed', e);
@@ -59,7 +62,7 @@ async function loadFleetBoat(){
 async function loadFleetList(){
   try{
     const [data] = await Promise.all([fleetGet('/api/fleet'), loadOrg()]);
-    fleet.boats = data.boats; fleet.failed = '';
+    fleet.boats = data.boats; fleet.todo = data.todo; fleet.failed = '';
     data.boats.forEach(b => { _boatNameCache[b.id] = b.name; rememberBoat(b); });
     return true;
   }catch(e){ console.error('loadFleetList failed', e); fleet.failed = fleetFailure(e); return false; }
@@ -226,13 +229,33 @@ function fleetAttention(a){
   }[a.code];
   return say && { title: t(say[0]), more: say[1], cls: say[2], tag: t(say[3]), view: say[4] };
 }
-function attentionList(items){ // [{ boat, a }]
-  const rows = items.map(({ boat, a, named }) => ({ boat, named, say: fleetAttention(a) })).filter(x => x.say);
-  if(!rows.length) return '';
-  return `<div class="fl-group">${t('Needs attention')}</div><div class="fl-list">${rows.map(({ boat, named, say }) => `
-    <button type="button" class="fl-line" data-fl-open="${escapeHtml(boat.id)}" data-fl-to="${say.view}">
-      <div><b>${escapeHtml(say.title)}</b>${named || say.more ? `<small>${escapeHtml([named && boat.name, say.more].filter(Boolean).join(' \u00b7 '))}</small>` : ''}</div>
-      ${fleetPill(say.cls, say.tag)}</button>`).join('')}</div>`;
+// Everything that waits for the owner or the manager, in one list: a tap opens
+// the page where it is done, and then its line is gone. `boats` are those shown,
+// with their names when there can be more than one.
+const TODO_SHOWN = 6;
+function todoList(boats, waiting, named){
+  const line = (attr, title, more, cls, tag) => `<button type="button" class="fl-line" ${attr}><div><b>${escapeHtml(title)}</b>${more ? `<small>${escapeHtml(more)}</small>` : ''}</div>${fleetPill(cls, t(tag))}</button>`;
+  const WAITS = {
+    late: ['Trip not marked: what happened?', 'Trips not marked: {n}', 'bad', 'Answer'], pay: ['Payment to check', 'Payments to check: {n}', 'pending', 'Check'],
+    refund: ['Refund to give', 'Refunds to give: {n}', 'bad', 'To give'], cargo: ['Cargo to accept', 'Cargo to accept: {n}', 'pending', 'Accept'],
+    hire: ['Private hire request', 'Private hire requests: {n}', 'pending', 'Answer'], agents: ['Agent payment to check', 'Agent payments to check: {n}', 'pending', 'Check'],
+  };
+  const waits = code => (waiting || []).filter(x => x.code === code && WAITS[code]).map(x => {
+    const [one, many, cls, tag] = WAITS[code], id = x.boatId || (boats.find(b => b.kind === 'speedboat') || boats[0]).id, boat = boats.find(b => b.id === id);
+    const to = code === 'cargo' ? id : code === 'hire' ? `${id}/hires` : code === 'agents' ? `${id}/agents` : x.n > 1 ? `${id}/trips` : code === 'late' ? `${id}/${x.tripId}` : `${id}/${x.tripId}/of-${x.id}`;
+    return line(`data-fl-todo="${escapeHtml(to)}"`, x.n > 1 ? tf(many, { n: x.n }) : t(one), [x.n > 1 ? '' : x.name, named && boat && (x.n === 1 || code === 'cargo') ? boat.name : ''].filter(Boolean).join(', '), cls, tag);
+  });
+  // The next trip of a boat, today or tomorrow, without a captain who can come.
+  const soon = dayPlus(todayHere(), 1), alone = staffOn('crew') ? boats.flatMap(b => {
+    const x = (b.trips || []).find(y => !y.sea && y.day && y.day <= soon && y.crew && !y.crew.some(p => p.job === 'captain' && !(p.away || []).some(a => a.day === y.day)));
+    return x ? [line(`data-fl-gotrip="${escapeHtml(`${b.id}|${b.kind}|${x.id}`)}"`, t('No captain assigned'), [x.day === todayHere() ? t('Today') : t('Tomorrow'), x.leaves, sfWay(x.stops), named ? b.name : ''].filter(Boolean).join(', '), 'bad', 'Assign')] : [];
+  }) : [];
+  const boat = boats.flatMap(b => b.attention.map(a => ({ b, a }))).sort((x, y) => x.a.rank - y.a.rank), people = x => ['leave', 'staff'].includes(x.a.code);
+  const rows = list => list.map(({ b, a }) => [b, fleetAttention(a)]).filter(x => x[1]).map(([b, say]) => line(`data-fl-open="${escapeHtml(b.id)}" data-fl-to="${say.view}"`, say.title, [named && b.name, say.more].filter(Boolean).join(', '), say.cls, say.tag));
+  const all = [...waits('late'), ...alone, ...waits('pay'), ...waits('refund'), ...waits('cargo'), ...waits('hire'), ...waits('agents'), ...rows(boat.filter(people)), ...rows(boat.filter(x => !people(x)))];
+  if(!all.length) return '';
+  const some = fleet.todoAll || all.length <= TODO_SHOWN + 1 ? all : all.slice(0, TODO_SHOWN);
+  return `<div class="fl-group">${t('To do')}<span class="todo-n">${all.length}</span></div><div class="fl-list">${some.join('')}${some.length < all.length ? `<button type="button" class="fl-line todo-all" data-fl-todoall><div><b>${escapeHtml(tf('Show {n} more', { n: all.length - some.length }))}</b></div></button>` : ''}</div>`;
 }
 function stopNote(what, more){
   return what ? `<div class="fl-stop"><b>${t('This boat can\u2019t sail')}</b>${escapeHtml(what)}${more ? `<br>${t(more)}` : ''}</div>` : '';
@@ -407,7 +430,7 @@ function backToBoat(b){ return fleetFromSettings() ? `<button type="button" clas
 function listScreen(){
   const details = new Map(fleet.boats.map(b => [b.id, b])), all = state.orgBoats || fleet.boats;
   const usable = b => details.has(b.id) && (b.is_primary || isOrgPro() || all.length === 1);
-  const attention = all.filter(usable).flatMap(b => details.get(b.id).attention.map(a => ({ boat: details.get(b.id), a, named: true }))).sort((x, y) => x.a.rank - y.a.rank);
+  const mine = all.filter(usable).map(b => details.get(b.id)), todo = mine.length ? todoList(mine, fleet.todo, all.length > 1) : '';
   const card = b => {
     if(!usable(b)) return `<button type="button" class="fl-card fl-tap" data-fl-closed="${escapeHtml(b.id)}"><div class="fl-top"><span class="ic">${uiIcon('fleet')}</span><div><b>${escapeHtml(b.name)}</b></div>${fleetPill('bad', details.has(b.id) ? t('Needs Pro') : t('Suspended'))}</div></button>`;
     const d = details.get(b.id);
@@ -422,7 +445,7 @@ function listScreen(){
   const org = state.orgData || {};
   return `<h2>${escapeHtml(org.companyNamed ? org.companyName : t('Fleet'))}</h2><p class="sub">${fleetCount(all.map(b => (details.get(b.id) || b).kind))}</p>
     ${org.companyNamed === false ? `<button type="button" class="fl-card fl-tap" data-fl-company><div class="fl-top"><span class="ic">${uiIcon('staff')}</span><div><b>${t('Name your company')}</b><small>${t('All your boats are under one company.')}</small></div>${uiIcon('chev', 'chev')}</div></button>` : ''}
-    ${attentionList(attention)}${attention.length ? `<div class="fl-group">${t('Boats')}</div>` : ''}
+    ${todo}${todo ? `<div class="fl-group">${t('Boats')}</div>` : ''}
     ${all.map(card).join('')}
     <button type="button" class="btn btn-ghost" data-fl-add-boat style="width:100%;">${t('Add a boat')}</button>`;
 }
@@ -460,7 +483,7 @@ function boatScreen(b){
     <div class="fl-top" style="margin-bottom:14px;"><div><h2>${escapeHtml(b.name)}</h2><small>${escapeHtml([t(b.kind === 'speedboat' ? 'Speedboat' : 'Cargo boat'), b.details.registration].filter(Boolean).join(', '))}</small></div>${fleetStatus(b)}</div>
     <div class="cols"><div>${stopNote(b.stopped, 'Clear the fault or finish the repair to use it again.')}
     <div class="fl-pair"><button type="button" class="btn btn-primary" data-fl-trip>${t(b.kind === 'speedboat' ? 'See trips' : 'Open trip')}</button><button type="button" class="btn btn-ghost" data-fl-form="fuel">${t('Log fuel')}</button></div>
-    ${attentionList(b.attention.filter(a => a.code !== 'stopped').map(a => ({ boat: b, a })))}
+    ${todoList([{ ...b, attention: b.attention.filter(a => a.code !== 'stopped') }], fleet.boatTodo)}
     ${b.crew ? `<div class="fl-card fl-first" style="margin-top:12px;">${tripsAndCrew(b)}</div>` : ''}
     </div><div><div class="fl-card fl-stats" style="margin-top:12px;">
       <div><span>${t('Engine hours')}</span><b>${fleetHours(b.hours)}</b></div>
@@ -548,6 +571,8 @@ function wireFleet(root){
   });
   on('[data-fl-open]', b => openFleetBoat(b.dataset.flOpen, b.dataset.flTo));
   on('[data-fl-gotrip]', b => { const [boatId, kind, tripId] = b.dataset.flGotrip.split('|'); openFleetTrip(boatId, kind, tripId); });
+  on('[data-fl-todo]', b => { closePlan(); notices.goTo = b.dataset.flTodo; goToNotice(); });
+  on('[data-fl-todoall]', () => { fleet.todoAll = true; renderFleet(); });
   on('[data-fl-crew]', b => { crew.fromList = fleetShowsList(); crew.show('', b.dataset.flCrew); crew.stale(); openFleetBoat(b.dataset.flCrew, 'crew'); });
   on('[data-fl-trip]', () => { location.hash = isSpeedboat() ? 'booking' : 'dashboard'; });
   on('[data-fl-form]', b => fleetGo(fleet.view, { kind: b.dataset.flForm, faultId: b.dataset.flFault, type: b.dataset.flType }));

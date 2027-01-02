@@ -6,10 +6,10 @@
 // phone chooses the entry's id: if it loses the answer and sends the same
 // entry again, it is still saved once.
 const rules = require('./fleet-rules');
-const { seatList } = require('./booking-rules');
+const { seatList } = require('./booking-rules'), { takesCargo } = require('./cargo-rules');
 const { LEADS, EVERYONE, answer, no, madeByKey, isLead, goodId, photoOf, createNames, NOT_ALLOWED } = require('./api-tools');
 
-module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus, cargoTrips, crewOf, everyone, allowOf }){
+module.exports = function createFleet({ sql, auth, encryptField, decryptField, speedStatus, speedWaiting, cargoTrips, crewOf, everyone, allowOf }){
   const { requireBoat, requireOwner } = auth;
 
   // Adds what this version needs and changes nothing that already exists.
@@ -130,10 +130,24 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
     });
   }
 
+  // The first screen starts with what waits for somebody: the speedboats' tickets
+  // and money, and customers' cargo that no boat has accepted yet.
+  async function todo(boats, organizationId, boatId){
+    const cargo = boats.filter(b => b.kind !== 'speedboat').map(b => b.id);
+    const [speed, asked, trips] = await Promise.all([
+      boats.some(b => b.kind === 'speedboat') ? speedWaiting(organizationId, boatId) : [],
+      cargo.length ? sql`SELECT boat_id, x->>'tripId' AS trip_id FROM app_data, jsonb_array_elements(CASE WHEN jsonb_typeof(value) = 'array' THEN value ELSE '[]'::jsonb END) AS x WHERE boat_id = ANY(${cargo}::text[]) AND key = 'shipments' AND x->'asked' = 'true'::jsonb` : [],
+      cargo.length ? sql`SELECT boat_id, value FROM app_data WHERE boat_id = ANY(${cargo}::text[]) AND key = 'trips'` : [],
+    ]);
+    const open = a => takesCargo(((trips.find(d => d.boat_id === a.boat_id) || {}).value || []).find(t => t && t.id === a.trip_id)), waits = asked.filter(open);
+    return [...speed, ...cargo.map(id => ({ code: 'cargo', boatId: id, n: waits.filter(a => a.boat_id === id).length })).filter(x => x.n)];
+  }
+
   function addRoutes(app){
     app.get('/api/fleet', requireOwner, answer(async (req, res) => {
       const boats = await sql`SELECT id, name, kind, fleet, seats FROM boats WHERE organization_id = ${req.session.organizationId} AND status <> 'suspended' ORDER BY created_at`;
-      res.json({ ok:true, boats: await overview(boats, req.session.organizationId) });
+      const [all, waits] = await Promise.all([overview(boats, req.session.organizationId), todo(boats, req.session.organizationId, null)]);
+      res.json({ ok:true, boats: all, todo: waits });
     }));
 
     // What the owner has filled in, for Setup. Only whether it is there.
@@ -189,7 +203,8 @@ module.exports = function createFleet({ sql, auth, encryptField, decryptField, s
             WHERE n <= 60 OR kind = 'paper' OR (kind IN ('fault', 'repair') AND closed_at IS NULL)
             ORDER BY at DESC, created_at DESC`,
       ]);
-      res.json({ ok:true, boat: { ...(await overview(boats, session.target.boat_org, session.role === 'owner'))[0], ownerType: boats[0].owner_type }, entries: entries.map(e => show(e, session)) });
+      const [[boat], waits] = await Promise.all([overview(boats, session.target.boat_org, session.role === 'owner'), todo(boats, session.target.boat_org, boatId)]);
+      res.json({ ok:true, todo: waits, boat: { ...boat, ownerType: boats[0].owner_type }, entries: entries.map(e => show(e, session)) });
     }));
 
     app.put('/api/fleet/:boatId/details', requireBoat('owner'), answer(async (req, res) => {

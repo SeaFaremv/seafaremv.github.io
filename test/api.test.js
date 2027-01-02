@@ -3286,6 +3286,28 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     assert.equal((await book('agent-b-008', [9])).status, 200);
     assert.equal((await post(`${at}/trips/${trip}/cancel`, {}, boat.token)).status, 200);
     assert.equal((await get(`${list}/${A}`, boat.token)).sums.owedUsd, -30); // paid 30 for seats that no longer sail
+
+    // The first screen says what waits for the owner.
+    {
+    const todo = async (token = boat.token, one = '') => (await call('GET', `/api/fleet${one}`, { token, ip: 'todo' })).todo, of = (list, code) => list.find(x => x.code === code);
+    const before = await todo(), n = code => (of(before, code) || { n: 0 }).n;
+    const [row] = await q(`SELECT t.id, t.boat_id FROM speed_trips t WHERE t.organization_id = $1 ORDER BY t.day DESC LIMIT 1`, [boat.organizationId]);
+    const put = (id, more) => q(`INSERT INTO speed_bookings (id, trip_id, code, from_stop, to_stop, name, mobile, status, method, public, total, total_usd, made_by, created_at${more.map(x => `, ${x[0]}`).join('')}) VALUES ($1, $2, $3, 0, 1, 'Todo', '7009911', 'booked', 'transfer', false, 100, 0, 'x', now()${more.map(x => `, ${x[1]}`).join('')})`, [id, row.id, id.slice(-10).toUpperCase()]);
+    await put('todo-pay-aa', [['slip', `'x'`]]);
+    let now = await todo();
+    assert.equal(of(now, 'pay').n, n('pay') + 1);
+    if(!n('pay')) assert.deepEqual([of(now, 'pay').tripId, of(now, 'pay').id, of(now, 'pay').boatId], [row.id, 'todo-pay-aa', row.boat_id]);
+    await q(`UPDATE speed_bookings SET paid_at = now(), status = 'cancelled', refund = 100, ended = 'trip' WHERE id = 'todo-pay-aa'`);
+    now = await todo();
+    assert.deepEqual([(of(now, 'pay') || { n: 0 }).n, (of(now, 'refund') || { n: 0 }).n], [n('pay'), n('refund')]); // the customer still chooses
+    await q(`UPDATE speed_bookings SET refund_to = 'x' WHERE id = 'todo-pay-aa'`);
+    assert.equal(of(await todo(), 'refund').n, n('refund') + 1);
+    await q(`DELETE FROM speed_bookings WHERE id = 'todo-pay-aa'`);
+    assert.deepEqual(await todo(), before);
+    // Only the owner and managers, and only of this boat and company.
+    assert.equal(await todo(boat.staff, `/${boat.boatId}`), undefined);
+    assert.ok(Array.isArray(await todo(boat.token, `/${boat.boatId}`)));
+    }
   });
 
   await t.test('new admin credentials end the other admin sessions', async () => {

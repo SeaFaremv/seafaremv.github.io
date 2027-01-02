@@ -230,6 +230,7 @@ async function goToNotice(){
   if(boatId === 'me') return go('work');
   if(what === 'leave') return openFleetBoat(boatId, 'leave');
   if(what === 'agents'){ agents.show(''); agents.stale(); return go('agents'); }
+  if(what === 'trips'){ if(owner && !(await switchBoat(boatId))) return; booking.day = ''; allTrips = true; booking.show(''); booking.stale(); return go('booking'); }
   if(what === 'hires'){ if(owner && !(await switchBoat(boatId))) return; booking.show('hires'); booking.stale(); return go('booking'); }
   if(what === 'owed'){ booking.show('owed', ''); booking.stale(); return go('booking'); }
   if(owner && !(await switchBoat(boatId))) return;

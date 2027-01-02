@@ -615,7 +615,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       ]);
       const set = await switches.all(), tight = isLead(s) ? await hires.clashes(org, isOwner(s) ? boats : boats.filter(b => b.id === boatId)) : [];
       res.json({
-        ok:true, tight, hires: can.hire ? await hires.forHome(org, isOwner(s) ? null : boatId) : undefined, today: now, day: show, skipped: first.skipped, can, canSell: can.sell, counterOpen: set.boatTickets, customersOpen: set.customerTickets, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins, boardUnpaid: orgs[0].board_unpaid, ticketRules: rules.ticketRules(orgs[0].ticket_rules), ...(isLead(s) && { late: await changes.lateTrips(org, isOwner(s) ? null : boatId) }), changes: can.sell ? await changes.toCheck(org, isOwner(s) ? null : boatId) : [],
+        ok:true, tight, hires: can.hire ? await hires.forHome(org, isOwner(s) ? null : boatId) : undefined, today: now, day: show, skipped: first.skipped, can, canSell: can.sell, counterOpen: set.boatTickets, customersOpen: set.customerTickets, sells: orgs[0].sells, holdHours: orgs[0].hold_hours, boardMins: orgs[0].board_mins, deck: me.deck || undefined, boardUnpaid: orgs[0].board_unpaid, ticketRules: rules.ticketRules(orgs[0].ticket_rules), ...(isLead(s) && { late: await changes.lateTrips(org, isOwner(s) ? null : boatId) }), changes: can.sell ? await changes.toCheck(org, isOwner(s) ? null : boatId) : [],
         boats: boats.map(b => ({ id: b.id, name: b.name, places: b.places || [], parcels: b.parcels, ahead: b.days_ahead, layout: b.seats, seats: rules.seatList(b.seats).length, passengers: (b.fleet && b.fleet.passengers) || 0 })),
         routes: routes.map(r => ({ id: r.id, ...r.data })),
         schedules: schedules.map(x => ({ id: x.id, boatId: x.boat_id, routeId: x.route_id, back: x.back, days: x.days, leaves: x.leaves, from: x.from_day, to: x.to_day })),
@@ -1342,6 +1342,24 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       }];
     }));
   }
+  // What waits for the owner (`boatId` null: all boats) or the manager of a boat:
+  // how many of each kind, and the first one to open.
+  async function waiting(organizationId, boatId){
+    const first = (code, rows) => rows.length ? [{ code, n: rows.length, boatId: rows[0].boat_id, tripId: rows[0].trip_id, id: rows[0].id, name: rows[0].name }] : [];
+    const [slips, extras, refunds, late, asked, [agents]] = await Promise.all([
+      sql`SELECT b.id, b.name, b.trip_id, t.boat_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${organizationId} AND (${boatId}::text IS NULL OR t.boat_id = ${boatId}) AND b.status <> 'cancelled' AND b.paid_at IS NULL AND b.slip IS NOT NULL ORDER BY b.created_at LIMIT 50`,
+      sql`SELECT b.id, b.name, b.trip_id, t.boat_id FROM speed_changes c JOIN speed_bookings b ON b.id = c.booking_id JOIN speed_trips t ON t.id = b.trip_id WHERE c.slip IS NOT NULL AND t.organization_id = ${organizationId} AND (${boatId}::text IS NULL OR t.boat_id = ${boatId}) ORDER BY c.created_at LIMIT 50`,
+      // While the customer still chooses between another trip and the money there is nothing to do.
+      sql`SELECT b.id, b.name, b.trip_id, t.boat_id FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.organization_id = ${organizationId} AND (${boatId}::text IS NULL OR t.boat_id = ${boatId}) AND b.status = 'cancelled' AND b.refund + b.refund_usd > 0 AND b.refunded_at IS NULL AND (b.refund_to IS NOT NULL OR b.ended IS DISTINCT FROM 'trip') ORDER BY b.created_at LIMIT 50`,
+      changes.lateTrips(organizationId, boatId), hires.forHome(organizationId, boatId),
+      sql`SELECT count(*)::int AS n FROM agent_payments WHERE organization_id = ${organizationId} AND status = 'wait'`,
+    ]);
+    return [
+      ...first('late', late.map(x => ({ boat_id: x.boatId, trip_id: x.id, name: `${x.stops[0]} \u2192 ${x.stops[x.stops.length - 1]}, ${x.leaves}` }))),
+      ...first('pay', [...slips, ...extras]), ...first('refund', refunds),
+      ...(asked.on && asked.n ? [{ code: 'hire', n: asked.n }] : []), ...(agents.n ? [{ code: 'agents', n: agents.n }] : []),
+    ];
+  }
   /* ---------------- For the super admin ---------------- */
   async function tripsBetween(from, to, organizationId = null){
     if(to >= today()) await keepFilled(organizationId);
@@ -1378,5 +1396,5 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     setTimeout(watchHires, 10 * 60000).unref();
   }
   const watchLate = () => { changes.watchLate(); watchHires(); };
-  return { forAgents, hiresOf: hires.waitingOf, watchLate, keepFilled, ensureSchema, addRoutes, boatAdded, statusOf, tripsBetween, findTickets };
+  return { forAgents, hiresOf: hires.waitingOf, watchLate, keepFilled, ensureSchema, addRoutes, boatAdded, statusOf, waiting, tripsBetween, findTickets };
 };

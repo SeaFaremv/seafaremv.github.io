@@ -1742,6 +1742,7 @@ function renderTabs(){
     window.leaveBoatSettings?.(); window.closePlan?.(); window.forgetGear?.();
     if(id === 'fleet') window.fleetHome?.();
     window.areaOf?.(id)?.show('');
+    if(id === 'booking') window.myTripFirst?.();
     if(id === 'dashboard' && window.isSpeedboat?.()){ openACargoBoat(); return; }
     if(id === state.tab){ render(); document.getElementById('panel').scrollTop = 0; return; }
     location.hash = state.entryMode === 'customer' ? customerHash(id) : id;

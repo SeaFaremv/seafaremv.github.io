@@ -33,9 +33,9 @@ const tripInFleet = () => state.entryMode === 'internal' && state.tab === 'fleet
 const booking = createArea({
   tab: 'booking',
   isOpen: () => (state.entryMode === 'internal' && state.tab === 'booking') || tripInFleet(),
-  reset: () => { Object.assign(leg, { from: '', to: '' }); scanned = null; foundText = ''; seatEdit.boatId = ''; held.for = ''; sale.tripId = ''; booking.day = ''; },
+  reset: () => { Object.assign(leg, { from: '', to: '' }); scanned = null; foundText = ''; seatEdit.boatId = ''; held.for = ''; sale.tripId = ''; booking.day = ''; myTripFirst(); },
+  soft: path => !booking.view && path.includes('/trips/'),
   source: (view, arg) => {
-    const day = dayPicked();
     if(['trip', 'sell', 'scan', 'list', 'board'].includes(view)) return tripPath(arg);
     if(['ticket', 'parcel'].includes(view)) return tripPath(arg.split('|')[0]);
     if(view === 'move') return [speedPath(`?day=${move.day}`), tripPath(move.booking.tripId)];
@@ -46,12 +46,13 @@ const booking = createArea({
     if(['hires', 'hire'].includes(view)) return hiresPath();
     if(view === 'hireset') return [hiresPath(), speedPath()];
     if(view === 'find') return speedPath(`/find?q=${encodeURIComponent(foundText)}`);
-    return speedPath(view ? '' : day);
+    return view ? speedPath() : [homePath(), ...myTripPath()];
   },
   screens: { '': bookingHome, trip: tripScreen, sell: sellScreen, ticket: ticketScreen, scan: scanScreen, board: (...a) => boardingScreen(...a), list: passengerList, parcel: parcelScreen, find: findScreen, refunded: data => refundedScreen(data), hires: data => hiresScreen(data), hire: (data, id) => hireScreen(data, id), hireset: (data, id) => hireSettings(data, id), owed: data => owedScreen(data), owes: (data, id) => owesScreen(data, id), move: moveScreen, moveseats: moveSeats, setup: setupScreen, seats: seatsScreen, routes: routesScreen, times: timesScreen, places: placesScreen, reserved: reservedScreen, parcelset: parcelSettings, sales: salesScreen },
   on: {
     // The boats that are boarding (boarding.js, which is loaded later).
     ...Object.fromEntries(['boardhome', 'boardboat', 'boardscan'].map(k => [k, (...a) => boardingDo[k](...a)])),
+    ...Object.fromEntries(['alltrips', 'mytrip'].map(k => [k, () => myTripDo[k]()])),
     day: d => pickDay(d), pickday: d => { if(d) pickDay(d); },
     setup: view => { fromMore = false; booking.go(view); },
     // Who sails: `arg` is a person to replace, or the job to fill.
@@ -239,12 +240,14 @@ function askTight(x){
 const islandTimes = x => x.mins && ['open', 'sea'].includes(x.status) ? sfGroup(t('Times at the islands')) + `<div class="fl-card way-card">${wayLine(x)}</div>` : '';
 const tripIsOver = x => ['done', 'cancelled'].includes(x.status) || !!x.late;
 function bookingHome(data){
+  const mine = myTripOf(data);
+  if(mine) return myTripScreen(data, mine);
   const owner = state.role === 'owner', lead = isTripLead(), ready = { seats: data.boats.some(b => b.layout), route: data.routes.length > 0, time: data.schedules.length > 0 || data.trips.length > 0 };
   const card = x => `<button type="button" class="fl-card fl-tap trip-shade" ${arGo('trip', x.id)}><div class="fl-top"><b class="trip-time">${x.leaves}</b><div><b>${esc(sfWay(x.stops))}</b><small class="trip-boat">${uiIcon('speed')}${esc(x.boatName)}</small><small>${esc([x.hire ? hireWhole(x.sold) : tf('{a} of {b} seats sold', { a: x.sold, b: x.seats }), x.parcels ? countOf(x.parcels, '1 parcel', '{n} parcels') : '', x.otherCrew ? t('other crew') : ''].filter(Boolean).join(' \u00b7 '))}</small>${owingLine(x)}</div>${tripPill(x)}</div></button>`;
   const trips = hiresApart(data) ? data.trips.filter(x => !x.hire) : data.trips; // private hires are behind their own line
   const some = trips.filter(legOf), over = some.filter(tripIsOver), foot = `${data.canSell || (data.can || EVERYTHING).board ? sfBtn(t('Find a ticket'), arGo('find')) : ''}${lead && ready.seats && ready.route ? sfBtn(t('Add a trip'), arDo('newtrip')) : ''}`;
   const steps = owner && !(ready.seats && ready.route && ready.time) ? [['seats', 'Set up the seats', 'Rows and columns on each side', ready.seats], ['routes', 'Add a route and its prices', 'Where you go and what a ticket costs', ready.route], ['times', 'Add the times', 'Which days and when the boat leaves', ready.time]] : null;
-  return `<h2>${t('Speedboat booking')}</h2>
+  return `${data.deck && (allTrips || dayPicked()) ? sfBack(arDo('mytrip'), t('Your trip')) : ''}<h2>${t('Speedboat booking')}</h2>
     ${steps ? `<p class="sub">${t('Three steps and you can sell tickets.')}</p>${sfList(steps.map(([view, title, more, done], i) => sfLine(`${i + 1}. ${t(title)}`, t(more), done ? fleetPill('delivered', t('Done')) : '', arDo('setup', view))))}` : ''}
     ${!data.boats.length ? sfEmpty(t('You have no speedboat yet. Add one under Fleet.')) : ''}
     ${owner && data.tight && data.routes.some(r => !r.mins) ? sfList([sfLine(t('How long do your routes take?'), t('Enter the minutes, so the app knows when a boat is back for its next trip.'), fleetPill('pending', t('To do')), arDo('setup', 'routes'))]) : ''}

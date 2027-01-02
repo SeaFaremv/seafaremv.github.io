@@ -123,10 +123,10 @@ module.exports = function createTicketChanges(o){
     timer.unref();
   }
   const lateTrips = async (organizationId, boatId) => (await sql`
-    SELECT t.id, t.day, t.leaves, t.run, t.late_asked, b.name AS boat_name, (SELECT count(*)::int FROM speed_bookings x WHERE x.trip_id = t.id AND x.status <> 'cancelled') AS bookings
+    SELECT t.id, t.boat_id, t.day, t.leaves, t.run, t.late_asked, b.name AS boat_name, (SELECT count(*)::int FROM speed_bookings x WHERE x.trip_id = t.id AND x.status <> 'cancelled') AS bookings
     FROM speed_trips t JOIN boats b ON b.id = t.boat_id WHERE t.status = 'open' AND t.step = 0 AND t.day <= ${maldivesDay(Date.now())} AND t.organization_id = ${organizationId} AND (${boatId}::text IS NULL OR t.boat_id = ${boatId})
       AND (t.day || 'T' || t.leaves || ':00+05:00')::timestamptz <= now() - interval '1 hour' ORDER BY t.day, t.leaves LIMIT 50`)
-    .map(t => ({ id: t.id, day: t.day, leaves: t.leaves, stops: t.run.stops, boatName: t.boat_name, bookings: t.bookings, until: t.late_asked ? new Date(new Date(t.late_asked).getTime() + DECIDE).toISOString() : undefined }));
+    .map(t => ({ id: t.id, boatId: t.boat_id, day: t.day, leaves: t.leaves, stops: t.run.stops, boatName: t.boat_name, bookings: t.bookings, until: t.late_asked ? new Date(new Date(t.late_asked).getTime() + DECIDE).toISOString() : undefined }));
   // The boat gave the trip another time: tickets go along, and whoever paid may
   // choose. Back at its first time nothing has changed. Those who were counted
   // on board of a trip that did not go board again.
