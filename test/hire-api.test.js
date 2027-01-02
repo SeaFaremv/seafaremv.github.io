@@ -324,6 +324,46 @@ test('private hire', { skip: !local && 'set TEST_DATABASE_URL to a local databas
     await ok('POST', `/api/public/speed/tickets/${(await q('SELECT code FROM speed_hires WHERE id = $1', [y.id]))[0].code}/hire`, Sana, { yes: true, price: 950 });
     assert.deepEqual(await time('trip-far-46'), ['open', '12:00']);
   });
+  await t.test('the islands of a route change: booked trips keep theirs', async () => {
+    const F = (a, b) => ({ [`${a}-${b}`]: { local: 100 + a * 10 + b } }), put = (stops, more) => call('PUT', `${s}/routes/route-isle1`, O.token, { stops, fares: { ...F(0, 1), ...(stops.length > 2 && { ...F(0, 2), ...F(1, 2) }) }, childPct: 50, ...more });
+    await put(['Mal\u00e9', 'Feridhoo', 'Himandhoo'], { mins: [60, 30], stay: 5 });
+    await ok('PUT', `${s}/schedules/daily-isle-1`, O.token, { boatId: O.boatId, routeId: 'route-isle1', back: true, days: [0, 1, 2, 3, 4, 5, 6], leaves: '05:15', from: day(3), to: day(6) });
+    const trips = async () => q("SELECT id, day, run FROM speed_trips WHERE schedule_id = 'daily-isle-1' ORDER BY day"), before = await trips();
+    await sell(before[0].id, '7744444');
+    const r = await put(['Mal\u00e9', 'Himandhoo', 'Feridhoo'], { mins: [70, 30], stay: 5 });
+    assert.deepEqual([r.status, r.kept], [200, 1]);
+    const after = await trips();
+    assert.deepEqual(after.map(x => x.id), before.map(x => x.id), 'the same trips');
+    assert.deepEqual(after[0].run, before[0].run, 'a booked trip stays as it was sold');
+    assert.deepEqual([after[1].run.stops, after[1].run.mins], [['Feridhoo', 'Himandhoo', 'Mal\u00e9'], [30, 70]]);
+    // A new price afterwards leaves the trip with the old islands alone too.
+    await put(['Mal\u00e9', 'Himandhoo', 'Feridhoo'], { mins: [80, 30], stay: 5 });
+    const last = await trips();
+    assert.deepEqual([last[0].run, last[1].run.mins], [before[0].run, [30, 80]]);
+    // One island less, and the same again while somebody books: never a ticket for other islands.
+    assert.equal((await put(['Mal\u00e9', 'Feridhoo'])).status, 200);
+    assert.deepEqual((await trips())[2].run.stops, ['Feridhoo', 'Mal\u00e9']);
+    await Promise.all([put(['Mal\u00e9', 'Himandhoo', 'Feridhoo']), call('POST', `${s}/trips/${before[2].id}/bookings`, O.token, { id: 'booking-isle-1', from: 0, to: 1, name: 'Sana', mobile: '7744444', method: 'transfer', people: [{ name: 'Sana', seat: '1' }] })]);
+    const [b] = await q("SELECT b.total::int AS total, t.run FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE b.id = 'booking-isle-1'");
+    if(b) assert.equal(b.total, b.run.fares['0-1'].local);
+    assert.equal((await call('PUT', `${s}/routes/route-isle1`, manager, { stops: ['Mal\u00e9', 'Gulhi'], fares: F(0, 1) })).status, 403);
+    await ok('DELETE', `${s}/schedules/daily-isle-1`, O.token);
+  });
+  await t.test('how many days ahead the trips of a boat are made', async () => {
+    await ok('PUT', `${s}/schedules/daily-ahead-1`, O.token, { boatId: O.boatId, routeId: 'route-isle1', days: [0, 1, 2, 3, 4, 5, 6], leaves: '05:20', from: day(0), to: null });
+    const days = async () => (await q("SELECT id, day FROM speed_trips WHERE schedule_id = 'daily-ahead-1' ORDER BY day")), last = async () => (await days()).pop().day;
+    assert.equal(await last(), day(30));
+    await ok('PUT', `${s}/ahead`, O.token, { days: 60 });
+    assert.equal(await last(), day(60));
+    const list = await days(), at = n => list.find(x => x.day === day(n));
+    await sell(at(20).id, '7755555');
+    await ok('PUT', `${s}/ahead`, manager, { days: 14 });
+    assert.deepEqual((await days()).slice(-2).map(x => x.day), [day(14), day(20)], 'a booked trip stays');
+    assert.equal((await ok('GET', s, O.token)).boats.find(b => b.id === O.boatId).ahead, 14);
+    assert.equal((await call('PUT', `${s}/ahead`, O.token, { days: 400 })).status, 400);
+    await ok('PUT', `${s}/ahead`, O.token, { days: 30 });
+    await ok('DELETE', `${s}/schedules/daily-ahead-1`, O.token);
+  });
   await t.test('somebody calls: the boat writes it down, sets the price and sends the link', async () => {
     const x = wants(20, { mobile: '7722222', name: 'Riza', guests: 12, back: true, wait: 2, price: 650, usd: true });
     await ok('POST', `${s}/hires`, manager, x);

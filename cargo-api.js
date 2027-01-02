@@ -1,7 +1,7 @@
 // Planned trips of cargo boats: weekly plans, the coming trips, who sails them,
 // and changing or cancelling one. The trips themselves are the boat's saved
 // list (/api/data/<boat>/trips), which the Trip and Cargo pages work with.
-const rules = require('./cargo-rules');
+const rules = require('./cargo-rules'), { DAYS_AHEAD } = require('./booking-rules');
 const { maldivesDay } = require('./fleet-rules'), { leavesAt } = require('./crew-elsewhere');
 const { LEADS, EVERYONE, answer, no, goodId, isLead, createNeeds } = require('./api-tools');
 
@@ -48,9 +48,10 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
     }
     return { error: SEEN };
   }
+  const aheadOf = async boatId => (await sql`SELECT days_ahead FROM boats WHERE id = ${boatId}`)[0].days_ahead;
   async function fill(boatId, remake){
-    const [plans, used] = await Promise.all([plansOf(boatId), cargoOn(boatId)]);
-    return editTrips(boatId, trips => plans.length || trips.some(t => t && t.plan) ? rules.planTrips(trips, plans, used, today(), remake) : trips);
+    const [plans, used, ahead] = await Promise.all([plansOf(boatId), cargoOn(boatId), aheadOf(boatId)]);
+    return editTrips(boatId, trips => plans.length || trips.some(t => t && t.plan) ? rules.planTrips(trips, plans, used, today(), remake, ahead) : trips);
   }
   // Looking at the trips doesn't fill them in every time.
   const filled = new Map();
@@ -92,7 +93,7 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
         .sort((a, b) => `${a.date} ${a.departureTime}` < `${b.date} ${b.departureTime}` ? -1 : 1);
       const offCrews = await crewsOf(org, off.map(t => ({ boatId, id: t.id, day: t.date || '', leaves: t.departureTime || '' })));
       const mine = me.id ? await sql`SELECT id, boat_id, boat_name, day, leaves, stops FROM sailings WHERE organization_id = ${org} AND kind = 'cargo' AND boat_id <> ${boatId} AND status IN ('open', 'sea') AND jsonb_exists(crew->'add', ${me.id}) ORDER BY day, leaves LIMIT 20` : [];
-      res.json({ ok:true, today: today(), can, plans: plans.filter(p => !p.to || p.to >= today()),
+      res.json({ ok:true, today: today(), can, ahead: await aheadOf(boatId), plans: plans.filter(p => !p.to || p.to >= today()),
         trips: open.map((t, i) => showTrip(t, { cargo: cargo.get(t.id) || 0, otherCrew: crews[i].otherCrew, ...(lead && { people: crews[i].people }) })),
         cancelled: lead ? off.map((t, i) => showTrip(t, { cancelled: true, people: offCrews[i].people })) : undefined,
         // Finished trips, for the days behind today.
@@ -102,6 +103,14 @@ module.exports = function createCargo({ sql, auth, allowOf, onTrip, mayAccept, t
 
     /* ---------------- Weekly plans ---------------- */
     const isCargo = async boatId => (await sql`SELECT kind FROM boats WHERE id = ${boatId}`)[0].kind === 'cargo';
+    app.put(`${base}/ahead`, requireBoat(...LEADS), answer(async (req, res) => {
+      const days = req.body && req.body.days;
+      if(!DAYS_AHEAD.includes(days) || !(await isCargo(req.boatId))) return no(res, 400, 'Something went wrong. Try again.');
+      await sql`UPDATE boats SET days_ahead = ${days} WHERE id = ${req.boatId}`;
+      const done = await fill(req.boatId);
+      if(done.error) return no(res, 409, done.error);
+      res.json({ ok:true });
+    }));
     app.put(`${base}/plans/:planId`, requireBoat(...LEADS), answer(async (req, res) => {
       const { boatId } = req, id = req.params.planId, { data, error } = rules.cleanPlan(req.body);
       if(!goodId(id)) return no(res, 400, 'Something went wrong. Try again.');

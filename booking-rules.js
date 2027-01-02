@@ -216,6 +216,8 @@ const holdUntil = (trip, hours, now) => new Date(Math.min(now + hours * 3600000,
    unpaidCancel, unpaidMoved: a booking that is not paid yet may go on another
    trip at its own price when the boat cancels the trip or changes its time. */
 const TICKET_RULES = { changes: true, refunds: true, early: 24, late: 3, pctEarly: 100, pctLate: 50, charge: 0, chargeUsd: 0, unpaidCancel: true, unpaidMoved: true };
+// How many days ahead regular trips can be made.
+const DAYS_AHEAD = [7, 14, 30, 60, 90];
 const EARLY_HOURS = [6, 12, 24, 48, 72], LATE_HOURS = [1, 2, 3, 6, 12], CHANGE_DAYS = 30;
 const ticketRules = stored => ({ ...TICKET_RULES, ...(stored || {}) });
 function cleanTicketRules(raw){
@@ -278,5 +280,5 @@ function cleanParcel(raw, run){
 module.exports = {
   HOLD_HOURS, BOARD_MINS, boards, boardsAt, boardingOpen, mayBoardEarly, PUBLIC_MAX, COUNTER_MAX, PARCEL_STEPS, seatList, cleanSeats, cleanRoute, direction, fare, cleanSchedule, cleanTrip, cleanBooking,
   leavesAt, LATEST, overdue, leavesTooEarly, nextStep, selling, holdUntil, ticketState, plain, cleanParcel, clock,
-  TICKET_RULES, CHANGE_DAYS, ticketRules, cleanTicketRules, ticketMay, unpaidMay, TWINS, placeOf, sameStop, sameIslands, atollMissing,
+  DAYS_AHEAD, TICKET_RULES, CHANGE_DAYS, ticketRules, cleanTicketRules, ticketMay, unpaidMay, TWINS, placeOf, sameStop, sameIslands, atollMissing,
 };

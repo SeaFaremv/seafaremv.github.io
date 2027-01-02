@@ -17,6 +17,8 @@ module.exports = function createAuth(sql){
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS owner_type TEXT NOT NULL DEFAULT 'cargo'`;
     await sql`ALTER TABLE organizations ADD COLUMN IF NOT EXISTS company_named BOOLEAN NOT NULL DEFAULT false`;
     await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'cargo'`;
+    // How many days ahead its regular trips are made.
+    await sql`ALTER TABLE boats ADD COLUMN IF NOT EXISTS days_ahead INTEGER NOT NULL DEFAULT 30`;
     await sql`ALTER TABLE app_data ADD COLUMN IF NOT EXISTS save_id TEXT`;
     await sql`
       CREATE TABLE IF NOT EXISTS sessions (

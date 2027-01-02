@@ -1563,7 +1563,7 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       const added = await send('POST', '/trips', { id: 'trip-twin-1', boatId: S1.boatId, routeId: 'route-twin', back: false, day: day(9), leaves: '05:10' });
       assert.equal(added.status, 200, JSON.stringify(added));
       assert.equal((await put(['Male', 'Maalhos'])).status, 200); // only the prices, from an older page
-      assert.equal((await put(['Male', 'Goidhoo (Baa)'])).status, 400);
+      assert.equal((await put(['Male', 'Goidhoo (Baa)'])).status, 200); // another island, and back again
       assert.equal((await put(['Male', 'b. maalhos(baa)'])).status, 200);
       assert.deepEqual((await q("SELECT run FROM speed_trips WHERE route_id = 'route-twin'")).map(x => x.run.stops[1]), ['Maalhos (Baa)']);
       const find = async to => (await get(`${pub}/trips?from=Male&to=${encodeURIComponent(to)}&day=${day(9)}`)).trips.length;
@@ -1576,7 +1576,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       await send('PUT', '/routes/route-one', { ...route, fares: { ...route.fares, '0-2': { local: 500, usd: 50 } } });
       const after = await open(T1.id);
       assert.deepEqual([after.bookings[0].total, after.trip.fares['0-2'].local], [before, 500]);
-      assert.equal((await send('PUT', '/routes/route-one', { ...route, stops: ['Malé', 'Gulhi', 'Maafushi'] })).status, 400);
+      const other = await send('PUT', '/routes/route-one', { ...route, stops: ['Malé', 'Gulhi', 'Maafushi'] });
+      assert.ok(other.status === 200 && other.kept > 0);
+      assert.deepEqual((await open(T1.id)).trip.stops, after.trip.stops, 'the islands of a booked trip stay');
+      assert.equal((await send('PUT', '/routes/route-one', { ...route, fares: { ...route.fares, '0-2': { local: 500, usd: 50 } } })).status, 200);
       await send('PUT', '/schedules/plan-one-x', { boatId: S1.boatId, routeId: 'route-one', days: [0, 1, 2, 3, 4, 5, 6], leaves: '15:00', from: today });
       assert.equal((await trips()).find(x => x.id === T1.id).leaves, H1);
       assert.ok((await trips(day(6))).some(x => x.leaves === '15:00'));
@@ -1903,6 +1906,11 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.deepEqual(trips.map(x => x.active), trips.map((_, i) => i === 0));
       assert.equal((await plan('plan-out-one')).status, 200);
       assert.equal((await docs()).length, 9);
+      assert.equal((await send('PUT', '/ahead', { days: 14 })).status, 200);
+      assert.deepEqual([(await see()).ahead, (await docs()).length], [14, 4]);
+      assert.equal((await send('PUT', '/ahead', { days: 15 })).status, 400);
+      assert.equal((await send('PUT', '/ahead', { days: 30 }, C.manager)).status, 200);
+      assert.equal((await docs()).length, 9);
       assert.match((await plan('plan-same-time', { days: [dow(2), dow(4)] })).error, /already has a trip/);
       assert.equal((await call('PUT', `/api/cargo/${D.boatId}/plans/plan-out-one`, { token: D.token, body: { origin: 'A', destinations: ['B'], days: [1], leaves: '08:00', from: today } })).status, 403);
       assert.equal((await get('/api/public/boats/' + C.boatId)).trip.date, day(2));
@@ -2049,6 +2057,10 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
       assert.equal(one.length, 31);
       assert.deepEqual([two.length, two[0].id, two[0].active], [32, one[1].id, true]);
       assert.deepEqual(planTrips(two, plans, new Set([one[1].id]), '2026-01-04'), two);
+      // Only a week ahead: later ones go, but not with cargo on or moved there by hand.
+      const far = two.map(x => x.date === '2026-01-06' ? { ...x, date: '2026-01-25' } : x), week = planTrips(far, plans, new Set([two.find(x => x.date === '2026-01-20').id]), '2026-01-04', undefined, 7).map(x => x.date);
+      assert.ok(week.includes('2026-01-11') && week.includes('2026-01-20') && week.includes('2026-01-25') && !week.includes('2026-01-12'));
+      assert.equal(planTrips([], plans, new Set(), '2026-01-01', undefined, 60).length, 61);
     });
   });
 

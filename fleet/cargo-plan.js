@@ -12,6 +12,7 @@ const plan = createArea({
   on: {
     leave: () => leavePlan(),
     setup: () => backToSettings(),
+    ahead: async v => { if(await plan.send('PUT', cargoPath('/ahead'), { days: Number(v) }, { say: 'Saved' })) await tripsChanged(); plan.draw(); },
     day: d => { if(d){ plan.day = d; plan.draw(); } },
     trip: id => { plan.day = planned(id).day; openPlan('trip', id); },
     form: arg => openPlanForm(arg),
@@ -127,7 +128,7 @@ function comingBox(trip){
   const next = data.trips.filter(x => !trip || x.id !== trip.id), lead = isTripLead();
   const other = data.mine.map(x => sfLine(tf('Your trip on {boat}', { boat: x.boatName }), `${sfWay(x.stops)}, ${tripWhen(x)}`, '', arDo('visit', x.boatId)));
   if(!lead && !next.length && !other.length) return '';
-  const more = next.length ? `${tripWhen(next[0])}${next.length > 1 ? `, ${countOf(next.length - 1, 'and 1 more', 'and {n} more')}` : ''}` : t(data.plans.length ? 'Nothing in the next 30 days' : 'Plan the same trip for every week');
+  const more = next.length ? `${tripWhen(next[0])}${next.length > 1 ? `, ${countOf(next.length - 1, 'and 1 more', 'and {n} more')}` : ''}` : t(data.plans.length ? 'No coming trips' : 'Plan the same trip for every week');
   return `<div data-plan-box>${sfList([...other, ...(trip || next.length || data.plans.length ? [sfLine(t(lead ? 'Coming and weekly trips' : 'Your coming trips'), more, '', 'data-plan-open')] : [])])}</div>`;
 }
 function wirePlan(root){
@@ -160,9 +161,11 @@ function plansFromSettings(){ return plan.shown && ['weeks', 'form'].includes(pl
 function weeklyTrips(data){
   const line = p => sfLine(`${p.leaves} ${sfWay([p.origin, ...p.destinations])}`, [daysWords(p.days), p.loading ? `${t('Loading')} ${p.loading}` : '', p.from > data.today ? tf('from {date}', { date: fmtDMY(p.from) }) : '', p.to ? tf('until {date}', { date: fmtDMY(p.to) }) : ''].filter(Boolean).join(', '), '', arDo('form', p.id));
   if(weeksOfBoat()) return `${sfBack(arDo('setup'), settingsBoatName())}<h2>${t('Trip settings')}</h2><p class="sub">${t(TRIP_SETTINGS)}</p>
+    ${aheadPick(data.ahead)}
     ${regularTrips(data.plans, line)}
     <div class="fl-pair">${sfBtn(t('Add a daily trip'), arDo('form', 'day'), 'btn-primary')}${sfBtn(t('Add a weekly trip'), arDo('form', 'week'), 'btn-primary')}</div>`;
-  return `${fromSetup || gearReturn || plan.fromSettings ? sfBack(arDo('setup'), fromSetup ? t('Setup') : settingsName()) : sfBack(arGo(''), t('Coming trips'))}<h2>${t('Weekly trips')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
+  return `${fromSetup || gearReturn || plan.fromSettings ? sfBack(arDo('setup'), fromSetup ? t('Setup') : settingsName()) : sfBack(arGo(''), t('Coming trips'))}<h2>${t('Weekly trips')}</h2><p class="sub">${t('Trips are made from these by themselves.')}</p>
+    ${aheadPick(data.ahead)}
     ${sfTrips(data.plans.map(line)) || sfEmpty(t('No weekly trips yet.'))}
     ${sfBtn(t('Add a weekly trip'), `${arDo('form', 'week')} style="width:100%;"`, 'btn-primary')}`;
 }
@@ -222,7 +225,7 @@ function planForm(panel, top){
   const kind = () => {
     panel.querySelectorAll('[data-when]').forEach(x => { x.hidden = (x.dataset.when === 'week') !== weekly; });
     panel.querySelectorAll('[data-kind]').forEach(b => { const on = (b.dataset.kind === 'week') === weekly; b.classList.toggle('active', on); b.setAttribute('aria-pressed', on); });
-    el('plan-say').textContent = t(weekly ? 'The trips are made by themselves for the next 30 days.' : 'Customers can send cargo once loading has started.');
+    el('plan-say').textContent = t(weekly ? 'The trips are made by themselves.' : 'Customers can send cargo once loading has started.');
     el('create-trip-btn').textContent = t(weekly ? 'Save' : 'Create trip');
     fail('');
   };

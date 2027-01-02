@@ -712,3 +712,16 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 .tight-line > div{ flex:1;min-width:0; }
 .panel .way-card{ margin:12px 0 18px; }
 .fl-card.way-card .way-line{ margin-top:2px; }
+
+/* The islands of a route, with arrows for their order. */
+.isle-row{ display:grid;grid-template-columns:22px minmax(0,1fr) 40px 40px 40px;gap:6px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line); }
+.isle-row b{ color:var(--ink-soft);font-weight:500; }
+.isle-row span{ overflow-wrap:anywhere; }
+.isle-row button{ width:40px;height:40px;padding:0;border:1px solid var(--line);border-radius:12px;background:none;color:var(--ink);display:flex;align-items:center;justify-content:center;font:inherit;font-size:22px;line-height:1; }
+.isle-row button:disabled{ opacity:.3; }
+.isle-row .isle-off{ color:var(--bad-ink); }
+.isle-row svg{ width:18px;height:18px;transform:rotate(90deg); }
+.isle-row .isle-up svg{ transform:rotate(-90deg); }
+#isle-add{ margin:14px 0; }
+#isle-add .sf-two{ grid-template-columns:1fr; }
+.way-words{ margin:6px 0 12px; }

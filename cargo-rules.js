@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const { text, day: dateOf } = require('./fleet-rules');
 const { cleanSchedule, sameStop, clock, leavesAt } = require('./booking-rules');
 
-const DAYS_AHEAD = 30, MOST_ISLANDS = 15;
+const MOST_ISLANDS = 15;
 const dayPlus = (day, n) => new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
 
 // Where it goes and when, for a weekly plan.
@@ -62,11 +62,12 @@ function nextUp(trips){
 // The list with the trips of the coming days in it. `plans` are the boat's
 // weekly plans, `used` the ids of trips with cargo. A planned trip without
 // cargo that never left goes away again when its day is over or its plan is
-// gone; with `remake` (the id of a plan that changed) its trips are made anew.
-function planTrips(trips, plans, used, today, remake){
+// gone, or when it is more than `ahead` days away; with `remake` (the id of a plan that changed) its trips are made anew.
+function planTrips(trips, plans, used, today, remake, ahead = 30){
   const idle = t => t.plan && !t.departed && !t.finished && !used.has(t.id);
-  const kept = list(trips).filter(t => !(idle(t) && (t.date < today || (!t.loadingAt && (t.plan === remake || !plans.some(p => p.id === t.plan)))))), there = new Set(kept.map(t => t.id));
-  const made = plans.flatMap(p => Array.from({ length: DAYS_AHEAD + 1 }, (_, i) => dayPlus(today, i))
+  const last = dayPlus(today, ahead), far = t => t.date > last && t.id === tripId(t.plan, t.date); // one moved there by hand stays
+  const kept = list(trips).filter(t => !(idle(t) && (t.date < today || (far(t) && !t.loadingAt) || (!t.loadingAt && (t.plan === remake || !plans.some(p => p.id === t.plan)))))), there = new Set(kept.map(t => t.id));
+  const made = plans.flatMap(p => Array.from({ length: ahead + 1 }, (_, i) => dayPlus(today, i))
     .filter(day => p.days.includes(new Date(day).getUTCDay()) && day >= p.from && (!p.to || day <= p.to) && !there.has(tripId(p.id, day)))
     .map(day => ({ id: tripId(p.id, day), plan: p.id, origin: p.origin, destinations: p.destinations, date: day, loadingTime: p.loading, departureTime: p.leaves, location: p.location, active: false, createdAt: new Date().toISOString() })));
   // Before it has cargo, a planned trip makes way for an earlier one.
@@ -107,4 +108,4 @@ function crewTrips(stored, sent, sees){
   return now ? out.map(t => t !== now && t.active ? { ...t, active: false } : t) : out;
 }
 
-module.exports = { DAYS_AHEAD, cleanPlan, cleanMove, nextUp, planTrips, crewTrips, soonest, takesCargo, tooEarly };
+module.exports = { cleanPlan, cleanMove, nextUp, planTrips, crewTrips, soonest, takesCargo, tooEarly };

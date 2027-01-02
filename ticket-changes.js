@@ -293,7 +293,7 @@ module.exports = function createTicketChanges(o){
   // In one order, so two groups wanting the same seats don't wait for each other.
   const takeSeats = (b, t, part, seats) => [
     sql`UPDATE speed_trips SET layout = CASE WHEN layout IS NOT NULL AND EXISTS (SELECT 1 FROM speed_seats WHERE trip_id = ${t.id}) THEN layout ELSE ${JSON.stringify(layoutOf(t))}::jsonb END WHERE id = ${t.id}`,
-    ...[...seats].sort((x, y) => x - y).map(n => sql`INSERT INTO speed_seats (trip_id, seat, leg, booking_id) SELECT (SELECT id FROM speed_trips WHERE id = ${t.id} AND status = 'open'), ${n}, leg, ${b.id} FROM generate_series(${part.from}::int, ${part.to - 1}::int) AS leg`),
+    ...[...seats].sort((x, y) => x - y).map(n => sql`INSERT INTO speed_seats (trip_id, seat, leg, booking_id) SELECT (SELECT id FROM speed_trips WHERE id = ${t.id} AND status = 'open' AND run->'stops' = ${JSON.stringify(t.run.stops)}::jsonb), ${n}, leg, ${b.id} FROM generate_series(${part.from}::int, ${part.to - 1}::int) AS leg`),
   ];
 
   // The ticket of a request, when its owner may still do something with it.

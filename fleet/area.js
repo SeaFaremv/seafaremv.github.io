@@ -66,6 +66,8 @@ function createArea(o){
       root.querySelectorAll('[data-ar-go]').forEach(b => b.addEventListener('click', () => area.go(b.dataset.arGo, b.dataset.arArg)));
       root.querySelectorAll('[data-ar-do]').forEach(b => b.addEventListener(b.matches('input,select') ? 'change' : 'click', () => o.on[b.dataset.arDo](b.matches('input,select') ? b.value : b.dataset.arArg, b)));
     },
+    // Once what was saved can be read again, also when something was being loaded already.
+    async fresh(){ while(area.loading) await new Promise(r => setTimeout(r, 50)); area.stale(); await area.refresh(); },
     async refresh(){
       if(area.loading){ area.again = true; return; }
       area.loading = true;

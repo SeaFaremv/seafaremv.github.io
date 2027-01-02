@@ -164,7 +164,7 @@ module.exports = function createHires(o){
   // The coming trips a boat can't be in time for, for the owner and managers.
   async function clashes(org, boats){
     if(!boats.length) return [];
-    const now = Date.now(), [set, table, kept] = await Promise.all([settingsOf(org), timetable(boats.map(b => b.id), now, now + 30 * 24 * HOUR), keptOf(org)]), found = new Map(), had = new Set();
+    const now = Date.now(), [set, table, kept] = await Promise.all([settingsOf(org), timetable(boats.map(b => b.id), now, now + Math.max(...rules.DAYS_AHEAD) * 24 * HOUR), keptOf(org)]), found = new Map(), had = new Set();
     for(const b of boats){
       const all = table.of(b.id), way = table.way(b.id);
       all.forEach((then, j) => {
@@ -183,17 +183,17 @@ module.exports = function createHires(o){
     return [...found.values()].slice(0, 20);
   }
   // Trips of the plan that are left out as the boat is hired: ["schedule|day"].
-  async function leftOut(org, days){
+  async function leftOut(org){
     const from = rules.leavesAt({ day: maldivesDay(Date.now()), leaves: '00:00' });
     const plan = await sql`
-      SELECT s.id, s.boat_id, s.leaves, s.organization_id, CASE WHEN s.back THEN r.back ELSE r.ahead END AS run FROM speed_schedules s JOIN speed_routes r ON r.id = s.route_id
+      SELECT s.id, s.boat_id, s.leaves, s.organization_id, b.days_ahead, CASE WHEN s.back THEN r.back ELSE r.ahead END AS run FROM speed_schedules s JOIN speed_routes r ON r.id = s.route_id JOIN boats b ON b.id = s.boat_id
       WHERE (${org}::text IS NULL OR s.organization_id = ${org}) AND EXISTS (SELECT 1 FROM speed_trips h WHERE h.boat_id = s.boat_id AND h.hire IS NOT NULL AND h.status IN ('open', 'sea'))`;
     if(!plan.length) return [];
-    const table = await timetable([...new Set(plan.map(s => s.boat_id))], from, from + days * 24 * HOUR), sets = new Map();
+    const table = await timetable([...new Set(plan.map(s => s.boat_id))], from, from + Math.max(...plan.map(s => s.days_ahead)) * 24 * HOUR), sets = new Map();
     for(const id of new Set(plan.map(s => s.organization_id))) sets.set(id, [await settingsOf(id), await keptOf(id)]);
     return plan.flatMap(s => {
       const hired = table.of(s.boat_id).filter(x => x.hired && !x.priced), [set, kept] = sets.get(s.organization_id);
-      return Array.from({ length: days + 1 }, (_, i) => ways.dayOf(from + i * 24 * HOUR)).filter(day => {
+      return Array.from({ length: s.days_ahead + 1 }, (_, i) => ways.dayOf(from + i * 24 * HOUR)).filter(day => {
         const me = ways.tripItem({ ...s, id: crypto.createHash('md5').update(s.id + day).digest('hex'), day });
         return hired.some(x => { const hit = ways.clash(me, x, table.way(s.boat_id), set.gap); return hit && !kept.has(pairKey(hit)); });
       }).map(day => `${s.id}|${day}`);

@@ -178,6 +178,7 @@ const booking = createArea({
     route: id => booking.openForm(id ? pricesForm(booking.get(speedPath()).routes.find(r => r.id === id)) : stopsForm()),
     schedule: id => booking.openForm(scheduleForm(booking.get(speedPath()).schedules.find(s => s.id === id), id)),
     places: id => { const data = booking.get(speedPath()), b = data.boats.find(x => x.id === id), stops = boatStops(data); booking.openForm(placesForm(id, b.name, stops, stops.map(s => placeAt(b, s)))); },
+    ahead: async v => { await booking.act('PUT', speedPath('/ahead'), { days: Number(v) }, { say: 'Saved' }); },
     hold: async v => { await booking.act('PUT', speedPath('/sales'), { holdHours: Number(v) }); },
     sharepage: () => shareText(`${t('Book a seat on our speedboat')}: ${pageLink('book/' + CURRENT_BOAT_ID)}`),
     bank: () => { state.settingsTab = 'owner'; location.hash = 'settings'; },
@@ -812,7 +813,46 @@ function stopsForm(){
     done: stops => booking.openForm(pricesForm(null, stops)),
   };
 }
-function pricesForm(r, newStops){
+// The same route with other islands or in another order: what is known for two
+// islands stays, the rest is entered new.
+function routeWith(r, stops){
+  const at = s => r.stops.findIndex(x => sameStop(x, s)), fares = {};
+  stops.forEach((x, a) => stops.forEach((y, b) => { const [i, j] = [at(x), at(y)].sort((m, n) => m - n); if(a < b && i >= 0) fares[`${a}-${b}`] = r.fares[`${i}-${j}`]; }));
+  const mins = r.mins && stops.slice(1).map((s, i) => { const [x, y] = [at(stops[i]), at(s)]; return x >= 0 && y >= 0 && Math.abs(x - y) === 1 ? r.mins[Math.min(x, y)] : ''; });
+  return { ...r, stops, fares, mins, moved: true };
+}
+// `way`: { back, done }, when it was opened from a regular trip.
+function islandsForm(r, way){
+  const at = {}, stops = [...r.stops];
+  const rows = () => stops.map((s, i) => `<div class="isle-row"><b>${i + 1}</b><span>${esc(s)}</span>${[['up', 'Move {name} up', i > 0, 'chev'], ['down', 'Move {name} down', i < stops.length - 1, 'chev'], ['off', 'Take {name} out', stops.length > 2, '']].map(([k, say, on, icon]) => `<button type="button" class="isle-${k}" data-isle="${k}|${i}" aria-label="${esc(tf(say, { name: s }))}" ${on ? '' : 'disabled'}>${icon ? uiIcon(icon) : '\u00d7'}</button>`).join('')}</div>`).join('');
+  return {
+    title: 'Islands of the route', save: 'Continue', sub: t('Use the arrows to change the order. The way back is the other way round.'),
+    fields: [{ id: 'isles', type: 'html', html: `<div id="isle-rows"></div><div id="isle-add">${placeFields(at, [[['more', 'Add an island']]])}</div>` }],
+    wire: (root, _, fail) => {
+      const box = root.querySelector('#isle-rows'), draw = () => { box.innerHTML = rows(); root.querySelector('#isle-add').hidden = stops.length >= 6; };
+      box.addEventListener('click', e => {
+        const b = e.target.closest('[data-isle]');
+        if(!b) return;
+        const [k, n] = b.dataset.isle.split('|'), i = +n, to = k === 'up' ? i - 1 : i + 1, [s] = stops.splice(i, 1);
+        if(k !== 'off') stops.splice(to, 0, s);
+        fail(''); draw();
+        if(k !== 'off'){ const same = box.querySelector(`[data-isle="${k}|${to}"]`); (same.disabled ? box.querySelector(`[data-isle="${k === 'up' ? 'down' : 'up'}|${to}"]`) : same).focus(); }
+      });
+      draw();
+      wirePlaceFields(root, () => {
+        const s = at.more;
+        if(!s) return;
+        at.more = at.moreIn = ''; // the box is empty again for the next one
+        if(stops.some(x => sameStop(x, s))){ fail('The same stop is there twice.'); return; }
+        stops.push(s); fail(''); draw();
+      });
+    },
+    back: () => way && !r.moved ? way.back() : booking.openForm(pricesForm(r, null, way)),
+    submit: async () => stops,
+    done: list => booking.openForm(pricesForm(list.every((s, i) => s === r.stops[i]) && list.length === r.stops.length ? r : routeWith(r, list), null, way)),
+  };
+}
+function pricesForm(r, newStops, way){
   const stops = r ? r.stops : newStops, id = r ? r.id : newEntryId(), pairs = stops.flatMap((_, a) => stops.map((_, b) => [a, b])).filter(([a, b]) => a < b);
   const val = k => document.getElementById(`sf-${k}`).value.replace(/[,\s]/g, ''), ages = (r && r.ages) || (booking.get(speedPath()).routes.find(x => x.ages) || {}).ages || { infant: 2, child: 12 };
   // A route from before children had their own prices: what they pay now.
@@ -832,6 +872,7 @@ function pricesForm(r, newStops){
   return {
     title: 'Times and ticket prices', sub: `${sfWay(stops)}. ${t('Locals pay in MVR, tourists in USD. Leave the tourist price empty if you don\u2019t sell to tourists.')}`,
     fields: [
+      r ? { id: 'isles', type: 'html', html: `<div class="sf-person"><b>${t('Islands')}</b><p class="way-words">${esc(sfWay(stops))}</p>${r.moved ? `<p class="fl-hint" style="margin:0 0 12px;">${t('Check the minutes and prices below, then save. Regular trips on this route change too. Trips with bookings keep their old islands.')}</p>` : ''}<button type="button" class="btn btn-ghost" id="isles-change" style="width:100%;margin-bottom:14px;">${t('Change the islands or their order')}</button></div>` } : null,
       twins.length ? { id: 'atolls', type: 'html', html: `<div class="sf-person"><p class="fl-hint" style="margin:0 0 12px;">${t('More than one atoll has an island with this name. Customers find your trips by the atoll.')}</p>${twins.map(([i, p]) => `<label for="sf-atoll-${i}">${esc(tf('Which {place}?', { place: p.name }))}</label><select id="sf-atoll-${i}"><option value="">${t('Choose the atoll')}</option>${p.atolls.map(a => `<option ${a === p.atoll ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>`).join('')}</div>` } : null,
       { id: 'mins', type: 'html', html: `<div class="sf-person"><b>${t('How long does it take?')}</b><p class="fl-hint" style="margin:4px 0 12px;">${t('In minutes. The app then knows when the boat arrives and when it is back for its next trip.')}</p>
         ${stops.slice(1).map((s, i) => `<div class="way-mins"><label for="sf-mins-${i}">${esc(sfWay([stops[i], s]))}</label><input type="text" inputmode="numeric" autocomplete="off" maxlength="3" id="sf-mins-${i}" placeholder="60" value="${r && r.mins ? r.mins[i] : ''}"></div>`).join('')}
@@ -841,7 +882,9 @@ function pricesForm(r, newStops){
       booking.get(speedPath()).boats.some(b => b.parcels) ? { id: 'parcel', label: 'Small parcel, MVR (optional)', type: 'num', value: r && r.parcel ? r.parcel : '' } : null,
     ].filter(Boolean),
     check: () => twins.some(([i]) => !document.getElementById(`sf-atoll-${i}`).value) ? 'Choose the atoll.' : '',
+    ...(way && { back: way.back }),
     wire: root => {
+      root.querySelector('#isles-change')?.addEventListener('click', () => booking.openForm(islandsForm(r, way)));
       const show = () => {
         const now = { infant: +val('age-infant'), child: +val('age-child') }, infants = isOn('infant'), children = isOn('child'), fine = (!infants || now.infant >= 1) && (!children || now.child > (infants ? now.infant : 0));
         const words = { infant: fine ? tf('under {n}', { n: now.infant }) : '', child: fine ? childAges(now, infants) : '', adult: fine && (children || infants) ? tf('{n} and over', { n: children ? now.child : now.infant }) : '' };
@@ -856,8 +899,8 @@ function pricesForm(r, newStops){
       show();
     },
     submit: v => sfSend('PUT', speedPath(`/routes/${id}`), { stops: named(), mins: stops.slice(1).map((s, i) => val(`mins-${i}`)), stay: stops.length > 2 ? val('stay') : 0, ages: { infant: val('age-infant'), child: val('age-child') }, off: ['child', 'infant'].filter(k => !isOn(k)), parcel: v.parcel === undefined ? (r && r.parcel) || '' : v.parcel, fares: Object.fromEntries(pairs.map(([a, b]) => [`${a}-${b}`, { ...two(a, b, 'adult'), child: two(a, b, 'child'), infant: two(a, b, 'infant') }])) }),
-    done: () => { showToast(t('Saved')); booking.go(timesBoat() && !r ? 'times' : r ? 'routes' : booking.get(speedPath()).schedules.length ? 'routes' : ''); },
-    ...(r && { remove: { label: 'Remove this route', ask: 'Remove this route?', more: 'Its regular times go too. Trips that already have tickets stay.', path: speedPath(`/routes/${id}`), done: () => booking.go('routes') } }),
+    done: answer => { showToast(answer && answer.kept ? `${t('Saved')}. ${countOf(answer.kept, '1 trip with bookings keeps its old islands.', '{n} trips with bookings keep their old islands.')}` : t('Saved')); if(way) return void way.done(); booking.go(timesBoat() && !r ? 'times' : r ? 'routes' : booking.get(speedPath()).schedules.length ? 'routes' : ''); },
+    ...(r && !way && { remove: { label: 'Remove this route', ask: 'Remove this route?', more: 'Its regular times go too. Trips that already have tickets stay.', path: speedPath(`/routes/${id}`), done: () => booking.go('routes') } }),
   };
 }
 const daysWords = days => days.length === 7 ? t('Every day') : days.map(d => t(WEEK[d])).join(', ');
@@ -866,18 +909,21 @@ function regularTrips(list, line, none){
   const daily = list.filter(x => x.days.length === 7), some = list.filter(x => x.days.length < 7), part = (title, rows, empty) => sfGroup(t(title)) + (rows.length ? sfTrips(rows.map(line)) : `<p class="fl-hint">${t(empty)}</p>`);
   return part('Daily trips', daily, 'No daily trips yet.') + part('Weekly trips', some, 'No weekly trips yet.');
 }
-const TRIP_SETTINGS = 'Trips are made from these for the next 30 days. Tap a trip to change or remove it.';
+const TRIP_SETTINGS = 'Tap a trip to change or remove it.';
+// How many days ahead the trips of a boat are made. An older server doesn't say.
+const aheadPick = days => !days ? '' : `<label for="days-ahead">${t('Trips are made for the next')}</label><select id="days-ahead" ${arDo('ahead')}>${[7, 14, 30, 60, 90].map(n => `<option value="${n}" ${n === days ? 'selected' : ''}>${tf('{n} days', { n })}</option>`).join('')}</select>
+  <p class="fl-hint" style="margin:6px 0 14px;">${t('With fewer days, later trips without bookings are taken out.')}</p>`;
 // The settings of one boat hold the regular trips of that boat only.
 const timesBoat = () => fromMore && inBoatSettings() ? CURRENT_BOAT_ID : '';
 function timesScreen(data){
   const line = s => { const r = data.routes.find(x => x.id === s.routeId), b = data.boats.find(x => x.id === s.boatId), stops = r ? (s.back ? [...r.stops].reverse() : r.stops) : []; return sfLine(`${s.leaves} ${sfWay(stops)}`, [daysWords(s.days), data.boats.length > 1 && b && !timesBoat() ? b.name : '', s.from > data.today ? tf('from {date}', { date: fmtDMY(s.from) }) : '', s.to ? tf('until {date}', { date: fmtDMY(s.to) }) : ''].filter(Boolean).join(', '), '', arDo('schedule', s.id)); };
   const own = data.boats.find(b => b.id === timesBoat());
   if(own) return `${setupBack()}<h2>${t('Trip settings')}</h2><p class="sub">${t(TRIP_SETTINGS)}</p>
-    ${regularTrips(data.schedules.filter(s => s.boatId === own.id), line)}
+    ${aheadPick(own.ahead)}${regularTrips(data.schedules.filter(s => s.boatId === own.id), line)}
     ${!data.routes.length ? `<p class="fl-hint">${t('First add a route.')}</p>${sfBtn(t('Add a route'), `${arDo('route')} style="width:100%;"`, 'btn-primary')}` : !own.layout ? `<p class="fl-hint">${t('First add the seats of this boat, under Boat seats.')}</p>`
       : `<div class="fl-pair">${sfBtn(t('Add a daily trip'), arDo('schedule', 'daily'), 'btn-primary')}${sfBtn(t('Add a weekly trip'), arDo('schedule', 'weekly'), 'btn-primary')}</div>`}`;
   const can = data.routes.length && data.boats.some(b => b.layout);
-  return `${setupBack()}<h2>${t('Times')}</h2><p class="sub">${t('Trips are made from these for the next 30 days.')}</p>
+  return `${setupBack()}<h2>${t('Times')}</h2><p class="sub">${t('Trips are made from these by themselves.')}</p>
     ${sfList(data.schedules.map(line)) || sfEmpty(t('No regular trips yet.'))}
     ${can ? sfBtn(t('Add a time'), `${arDo('schedule')} style="width:100%;"`, 'btn-primary') : `<p class="fl-hint" style="margin:0 0;">${t('First add the seats and a route.')}</p>`}`;
 }
@@ -894,7 +940,12 @@ function scheduleForm(s, kind){
   const data = booking.get(speedPath()), id = s ? s.id : newEntryId(), boatId = timesBoat(), daily = kind === 'daily', ALL = [0, 1, 2, 3, 4, 5, 6];
   return {
     title: s ? 'Regular trip' : daily ? 'Add a daily trip' : kind === 'weekly' ? 'Add a weekly trip' : 'Add a time', sub: boatId ? settingsBoatName() : '',
-    fields: [...boatAndWay(data, s).filter(f => !boatId || f.id !== 'boatId'), ...(daily ? [] : [{ id: 'days', label: 'Days', type: 'days', value: s ? s.days : kind === 'weekly' ? [] : ALL }]), { id: 'leaves', label: 'Leaves at', type: 'time', value: s ? s.leaves : '' }, { id: 'from', label: 'First day', type: 'date', value: s ? s.from : data.today }, { id: 'to', label: 'Last day (optional)', type: 'date', value: s && s.to }],
+    fields: [...boatAndWay(data, s).filter(f => !boatId || f.id !== 'boatId'), s && state.role === 'owner' ? { id: 'isles', type: 'html', html: `<button type="button" class="btn btn-ghost" id="way-edit" style="width:100%;margin-bottom:14px;">${t('Change the islands or their order')}</button>` } : null, ...(daily ? [] : [{ id: 'days', label: 'Days', type: 'days', value: s ? s.days : kind === 'weekly' ? [] : ALL }]), { id: 'leaves', label: 'Leaves at', type: 'time', value: s ? s.leaves : '' }, { id: 'from', label: 'First day', type: 'date', value: s ? s.from : data.today }, { id: 'to', label: 'Last day (optional)', type: 'date', value: s && s.to }].filter(Boolean),
+    wire: root => root.querySelector('#way-edit')?.addEventListener('click', () => {
+      // Back to this trip afterwards, with the route as it is then.
+      const id = root.querySelector('#sf-way').value.split('|')[0], again = () => booking.openForm(scheduleForm(s, kind));
+      booking.openForm(islandsForm(data.routes.find(r => r.id === id), { back: again, done: async () => { booking.stale(); await booking.fresh(); again(); } }));
+    }),
     check: v => !daily && !v.days.length ? 'Choose at least one day.' : v.leaves ? '' : 'Enter the time it leaves.',
     submit: v => sfSend('PUT', speedPath(`/schedules/${id}`), { ...v, ...(boatId && { boatId }), ...(daily && { days: ALL }), ...wayOf(v) }),
     done: () => { showToast(t('Saved')); booking.go('times'); },

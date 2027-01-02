@@ -31,7 +31,7 @@ const TIPS = [
   { id: 'routes', at: '#panel .btn-primary[data-ar-do="route"]', say: 'Tap here to add where the boat goes. The way back is included.' },
   { id: 'stops', at: '#find-first', say: 'Choose where the route starts and ends. Then add the stops on the way, if there are any.' },
   { id: 'fares', at: '#panel .fare-grid', say: 'Write the ticket prices. Locals pay in MVR and tourists in USD.' },
-  { id: 'times', at: '#panel .btn-primary[data-ar-do="schedule"]', say: 'Tap here to add the days and times. The trips are then made by themselves for the next 30 days.' },
+  { id: 'times', at: '#panel .btn-primary[data-ar-do="schedule"]', say: 'Tap here to add the days and times. The trips are then made by themselves.' },
   { id: 'schedule', at: '#sf-leaves', on: () => state.tab === 'booking', say: 'Choose the days and the time it leaves. The way back needs its own time.' },
   { id: 'papers', at: '#panel [data-fl-type]', say: 'Tap a paper. Write the date it ends and add a photo.' },
   { id: 'tracking', at: '#trip-tracking-input', say: 'Paste the tracking link of this boat. Customers can then see where it is.' },
