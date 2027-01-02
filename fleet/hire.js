@@ -73,13 +73,14 @@ function hiresScreen(data){
 function hireScreen(data, id){
   const h = data.hires.find(x => x.id === id), back = sfBack(arGo('hires'), t('Private hire'));
   if(!h) return `${back}${sfEmpty(t('This is no longer here.'))}`;
-  const asked = h.status === 'asked';
+  const asked = h.status === 'asked', { clash } = h;
   return `${back}<div class="fl-top" style="margin-bottom:10px;"><div><h2>${esc(h.name)}</h2><small>${telLink(h.mobile)}</small><small>${esc([h.boatName, h.agentName].filter(Boolean).join(', '))}</small></div>${hirePill(h)}</div>
     ${asked || h.status === 'priced' ? `<p class="fl-hint" style="margin:0 0 10px;">${esc(tf(asked ? 'Answer before {time}. After that the request ends.' : 'The customer answers before {time}. The boat is kept until then.', { time: fleetWhen(h.answerBy) }))}</p>` : ''}
     ${sfSums([...hireSums(h), h.note ? [t('Note'), h.note] : null, [t('Price'), hirePrice(h), 'sum big']])}
+    ${clash ? `<div class="fl-stop"><b>${t(clash.hired ? 'The boat is hired at that time already' : 'The boat has a trip with bookings at that time')}</b>${esc([clash.stops.length ? sfWay(clash.stops) : '', hireWhen(clash)].filter(Boolean).join(', '))}. ${t(clash.hired ? 'You can accept this only when that hire is gone.' : 'Move the passengers or cancel that trip first. Then accept this hire.')}</div>` : ''}
     ${h.reason && h.status === 'refused' ? `<p class="fl-hint">${esc(tf('Reason: {why}', { why: h.reason }))}</p>` : ''}
-    ${asked && h.price !== null ? `<p class="fl-hint" style="margin:0 0 12px;">${t('This is your price for this route. When you accept, the customer pays and the boat is kept for 24 hours.')}</p>` : asked ? `<p class="fl-hint" style="margin:0 0 12px;">${t('You have no price for this. Send one, and the customer accepts it or not.')}</p>` : ''}
-    ${asked || h.status === 'priced' ? `<div class="sf-foot page-foot">${asked && h.price !== null ? `<div class="fl-pair">${sfBtn(t('Refuse'), arDo('hireno', id))}${sfBtn(t('Accept'), arDo('hireyes', id), 'btn-primary')}</div>${sfBtn(t('Send another price'), `${arDo('hireprice', id)} style="width:100%;"`)}`
+    ${clash ? '' : asked && h.price !== null ? `<p class="fl-hint" style="margin:0 0 12px;">${t('This is your price for this route. When you accept, the customer pays and the boat is kept for 24 hours.')}</p>` : asked ? `<p class="fl-hint" style="margin:0 0 12px;">${t('You have no price for this. Send one, and the customer accepts it or not.')}</p>` : ''}
+    ${asked || h.status === 'priced' ? `<div class="sf-foot page-foot">${clash ? `<div class="fl-pair">${sfBtn(t('Refuse'), arDo('hireno', id))}${sfBtn(t(clash.hired ? 'Open that hire' : 'Open that trip'), arGo(clash.stops.length ? 'trip' : 'hire', clash.id), 'btn-primary')}</div>` : asked && h.price !== null ? `<div class="fl-pair">${sfBtn(t('Refuse'), arDo('hireno', id))}${sfBtn(t('Accept'), arDo('hireyes', id), 'btn-primary')}</div>${sfBtn(t('Send another price'), `${arDo('hireprice', id)} style="width:100%;"`)}`
       : `<div class="fl-pair">${sfBtn(t('Refuse'), arDo('hireno', id))}${sfBtn(t(asked ? 'Send the price' : 'Change the price'), arDo('hireprice', id), 'btn-primary')}</div>`}</div>` : ''}`;
 }
 // A price by the boat's list, as the server works it out (hire-rules.js).
@@ -118,7 +119,9 @@ function hireForm(data){
 /* ---------------- The settings ---------------- */
 function hireSettings(data, boatId){
   const { settings: s } = data, boats = boatId ? data.boats.filter(b => b.id === boatId) : data.boats;
-  const pick = (id, label, act, list, v, hint) => `<label for="${id}">${t(label)}</label><select id="${id}" ${arDo(act)}>${list.map(([k, w]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select><p class="fl-hint">${t(hint)}</p>`;
+  const pick = (id, label, act, list, v, hint) => `<label for="${id}">${t(label)}</label><select id="${id}" ${arDo(act)}>${list.map(([k, w]) => `<option value="${esc(k)}" ${k === v ? 'selected' : ''}>${esc(w)}</option>`).join('')}</select><p class="fl-hint">${t(hint)}</p>`;
+  // `value` of an option: the setting and what it becomes.
+  const choose = (k, label, list, hint) => pick(`hire-${k}`, label, 'hirerule', list.map(([v, w]) => [`${k}|${JSON.stringify(v)}`, t(w)]), `${k}|${JSON.stringify(s[k])}`, hint);
   const sums = r => [r.local || r.usd ? `${t('One way')}: ${[r.local && fmtMoney(r.local), r.usd && usdWord(r.usd)].filter(Boolean).join(', ')}` : '', r.localBack || r.usdBack ? `${t('Return')}: ${[r.localBack && fmtMoney(r.localBack), r.usdBack && usdWord(r.usdBack)].filter(Boolean).join(', ')}` : ''].filter(Boolean).join('. ');
   return `${setupBack()}<h2>${t('Private hire')}</h2><p class="sub">${t('One customer takes the whole boat for one price.')}</p>
     ${sfList([`<button type="button" role="switch" class="fl-line sf-switch" aria-checked="${s.on}" ${arDo('hireon')}><div><b>${t('Take private hires')}</b><small>${t(s.on ? 'Customers and your agents can ask for your boats.' : 'Off: nobody can ask for a boat.')}</small></div><i></i></button>`])}
@@ -128,7 +131,14 @@ function hireSettings(data, boatId){
     <p class="fl-hint" style="margin:0 0 14px;">${t('Customers and agents see these prices and can\u2019t change them. For any other route they can still ask, and you send the price.')}</p>
     ${sfGroup(t('Payment and cancelling'))}<div class="sf-card">${pick('hire-deposit', 'Deposit to confirm', 'hiredeposit', [[25, '25%'], [30, '30%'], [50, '50%'], [75, '75%'], [100, t('100%, all of it')]], s.deposit, 'The rest is paid before boarding. Agents who pay later pay no deposit.')}
       ${pick('hire-free', 'Free cancelling for the customer', 'hirefree', [[24, t('Up to 24 hours before')], [48, t('Up to 48 hours before')], [72, t('Up to 72 hours before')], [168, t('Up to 7 days before')]], s.free, 'After that you keep the deposit. If you cancel, the customer gets everything back or a new date.')}</div>
-    <p class="fl-hint" style="margin:0 0 14px;">${t('New rules are for requests from now on.')}</p>`}`;
+    <p class="fl-hint" style="margin:0 0 14px;">${t('New rules are for requests from now on.')}</p>
+    ${sfGroup(t('If the boat has a scheduled trip at that time'))}<div class="sf-card">
+      ${choose('empty', 'Nobody has booked the trip', [['ask', 'Ask me first, then cancel the trip'], ['go', 'Cancel the trip without asking'], ['keep', 'Keep the trip, no hire then']], 'This is when you accept a hire. With \u201cKeep the trip\u201d customers don\u2019t see the boat for that time.')}
+      ${choose('back', 'The hire is not paid or the customer cancels', [[true, 'Put the trip back on sale'], [false, 'Leave it cancelled']], 'Only for trips that were cancelled for that hire.')}
+      ${choose('booked', 'Somebody has booked the trip', [['hide', 'Don\u2019t show the boat'], ['ask', 'Customers can still ask']], 'Booked passengers are never cancelled by the app. Move them or cancel that trip first, then accept the hire.')}</div>
+    ${sfGroup(t('If the boat is hired already'))}<div class="sf-card">
+      ${choose('hired', 'Other customers, for that time', [['hide', 'Don\u2019t show the boat'], ['ask', 'They can still ask']], 'You can accept a second hire only when the first one is gone.')}
+      ${choose('gap', 'Free time before and after a hire', [[0, 'None'], [30, '30 minutes'], [60, '1 hour'], [120, '2 hours'], [180, '3 hours']], 'No other trip or hire in that time. Your daily and weekly plan leaves out its trips then too.')}</div>`}`;
 }
 function hireRateForm(data, boatId, id){
   const r = data.rates.find(x => x.id === id), b = data.boats.find(x => x.id === boatId), stops = boatStops(booking.get(speedPath()) || { routes: [] });
@@ -157,6 +167,7 @@ const hireDo = {
   hireset: () => { fromMore = false; booking.go('hireset'); },
   hireon: (_, b) => hireSave({ on: b.getAttribute('aria-checked') !== 'true' }, b),
   hiredeposit: v => hireSave({ deposit: Number(v) }), hirefree: v => hireSave({ free: Number(v) }),
+  hirerule: v => { const [k, x] = v.split('|'); hireSave({ [k]: JSON.parse(x) }); },
   hirerate: arg => { const [boat, id] = arg.split('|'); booking.openForm(hireRateForm(booking.get(hiresPath()), boat, id)); },
   hireadd: () => { const data = booking.get(hiresPath()); if(!data.boats.some(b => b.seats)){ alert(t('Set up the boat seats first.')); return; } booking.openForm(hireForm(data)); },
   hireyes: async (id, b) => {
@@ -218,7 +229,7 @@ function hireAskScreen(data){
 }
 const hireLineWords = v => `${sfWay(v.back === 'yes' ? [v.from, v.to, v.from] : [v.from, v.to])}, ${hireWhen(v)}, ${countOf(Number(v.guests), '1 guest', '{n} guests')}`;
 function hireBoats(data){
-  const card = b => `<button type="button" class="fl-card fl-tap trip-shade" ${arDo('hireboat', b.id)}><div class="fl-top"><div><b>${esc(b.name)}</b><small>${esc([b.company === b.name ? '' : b.company, countOf(b.seats, '1 seat', '{n} seats')].filter(Boolean).join(', '))}</small>${b.commission ? `<small>${esc(tf('Your commission: {n}.', { n: priceWord(b.commission, b.usd) }))}</small>` : ''}</div><b class="hire-cost${b.price === null ? ' none' : ''}">${esc(b.price === null ? t('The boat will send the price') : priceWord(b.price, b.usd))}</b></div></button>`;
+  const card = b => `<button type="button" class="fl-card fl-tap trip-shade" ${arDo('hireboat', b.id)}><div class="fl-top"><div><b>${esc(b.name)}</b><small>${esc([b.company === b.name ? '' : b.company, countOf(b.seats, '1 seat', '{n} seats')].filter(Boolean).join(', '))}</small>${b.busy ? `<small>${t('Has another trip at that time. The boat decides.')}</small>` : ''}${b.commission ? `<small>${esc(tf('Your commission: {n}.', { n: priceWord(b.commission, b.usd) }))}</small>` : ''}</div><b class="hire-cost${b.price === null ? ' none' : ''}">${esc(b.price === null ? t('The boat will send the price') : priceWord(b.price, b.usd))}</b></div></button>`;
   return `${sfBack(arGo('hire'), t('Back'))}<h2>${t('Boats you can hire')}</h2><p>${esc(hireLineWords(hireAsk))}</p>
     ${data.boats.map(card).join('') || sfEmpty(t('No boat is free for this. Try another time or fewer guests.'))}
     ${data.boats.length ? `<p class="fl-hint">${t('The price is for the whole boat. The boat answers your request within 24 hours.')}</p>` : ''}`;

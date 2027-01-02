@@ -13,12 +13,20 @@ const HOUR = 3600000, ANSWER_HOURS = 24, HOLD = 24;      // for an answer, and f
 const DEPOSITS = [25, 30, 50, 75, 100], FREE_HOURS = [24, 48, 72, 168], MOST_WAIT = 24, USUAL_MINS = 60;
 const WHO = ['local', 'tourist', 'both'];
 const round = n => Math.round((n + Number.EPSILON) * 100) / 100;
-const START = { on: false, deposit: 50, free: 48 };
+// When the boat already has something at that time. A trip with bookings (`booked`)
+// or another hire (`hired`): hide the boat, or let them ask anyway. A trip nobody
+// booked (`empty`): ask first, go on without asking, or keep the trip. `gap`:
+// minutes the boat is free before and after a hire. `back`: a trip that was
+// cancelled for a hire goes on sale again when the hire falls through.
+const CHOICES = { booked: ['hide', 'ask'], empty: ['ask', 'go', 'keep'], hired: ['hide', 'ask'], gap: [0, 30, 60, 120, 180], back: [true, false] };
+const START = { on: false, deposit: 50, free: 48, ...Object.fromEntries(Object.entries(CHOICES).map(([k, all]) => [k, all[0]])) };
 const settings = stored => ({ ...START, ...(stored || {}) });
 function cleanSettings(raw){
   const v = raw || {};
   if(typeof v.on !== 'boolean' || !DEPOSITS.includes(v.deposit) || !FREE_HOURS.includes(v.free)) return { error: 'Something went wrong. Try again.' };
-  return { data: { on: v.on, deposit: v.deposit, free: v.free } };
+  const more = Object.fromEntries(Object.entries(CHOICES).map(([k, all]) => [k, v[k] === undefined ? all[0] : v[k]]));
+  if(Object.entries(CHOICES).some(([k, all]) => !all.includes(more[k]))) return { error: 'Something went wrong. Try again.' };
+  return { data: { on: v.on, deposit: v.deposit, free: v.free, ...more } };
 }
 
 // Two different islands, each written with its atoll when there are two of them.

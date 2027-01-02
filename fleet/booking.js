@@ -105,7 +105,7 @@ const booking = createArea({
       booking.act('POST', speedPath(`/bookings/${id}/pay`), { method }, { button: b, say: 'Marked as paid' });
     },
     // Private hire (hire.js, which is loaded later).
-    ...Object.fromEntries(['hireset', 'hireon', 'hiredeposit', 'hirefree', 'hirerate', 'hireadd', 'hireyes', 'hireno', 'hireprice', 'hirewant', 'payall', 'depositslip'].map(k => [k, (...a) => hireDo[k](...a)])),
+    ...Object.fromEntries(['hireset', 'hireon', 'hiredeposit', 'hirefree', 'hirerule', 'hirerate', 'hireadd', 'hireyes', 'hireno', 'hireprice', 'hirewant', 'payall', 'depositslip'].map(k => [k, (...a) => hireDo[k](...a)])),
     slip: (id, b) => showPhotoIn(document.getElementById('slip-box'), speedPath(`/bookings/${id}/slip`), b),
     // After the trip (owed.js, which is loaded later).
     ...Object.fromEntries(['remind', 'remindall', 'owedapp', 'owedpay', 'owedcancel'].map(k => [k, (...a) => owedDo[k](...a)])),

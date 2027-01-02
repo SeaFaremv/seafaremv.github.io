@@ -13,7 +13,8 @@ const hire = require('./hire-rules');
 const agentRules = require('./agent-rules');
 
 const GONE = 'This is no longer here.', AGAIN = 'Something changed just now. Look at it again.', OFF = 'This boat does not take private hires now.';
-const TAKEN = 'The boat has another trip at that time. Choose another time or another boat.', MOST_OPEN = 3, MOST_AGENT = 20;
+const TAKEN = 'The boat has another trip at that time. Choose another time or another boat.', HIRED_THEN = 'The boat is hired at that time already. Choose another time or another boat.',
+  FULL = 'The boat has a trip with bookings at that time. Move them to another trip or cancel that trip first.', KEPT = 'The boat has a scheduled trip at that time. By your private hire settings that trip stays.', MOST_OPEN = 3, MOST_AGENT = 20;
 const CLEARED = 'Private hire';
 
 module.exports = function createHires(o){
@@ -81,13 +82,17 @@ module.exports = function createHires(o){
   // The trips of these boats in that time, and prices sent to other customers
   // that still wait for an answer. `but`: this trip or request itself.
   const spans = (boatIds, from, until, but) => sql`
-    SELECT id, boat_id, day, leaves, stops, booked, from_at, until_at FROM speed_spans WHERE boat_id = ANY(${boatIds}::text[]) AND from_at < ${until}::timestamptz AND until_at > ${from}::timestamptz AND id <> ${but}
-    UNION ALL SELECT id, boat_id, data->>'day', data->>'leaves', '[]'::jsonb, true, from_at, until_at FROM speed_hires WHERE boat_id = ANY(${boatIds}::text[]) AND status = 'priced' AND answer_by > now() AND from_at < ${until}::timestamptz AND until_at > ${from}::timestamptz AND id <> ${but}
+    SELECT id, boat_id, day, leaves, stops, booked, hire IS NOT NULL AS hired, from_at, until_at FROM speed_spans WHERE boat_id = ANY(${boatIds}::text[]) AND from_at < ${until}::timestamptz AND until_at > ${from}::timestamptz AND id <> ${but}
+    UNION ALL SELECT id, boat_id, data->>'day', data->>'leaves', '[]'::jsonb, true, true, from_at, until_at FROM speed_hires WHERE boat_id = ANY(${boatIds}::text[]) AND status = 'priced' AND answer_by > now() AND from_at < ${until}::timestamptz AND until_at > ${from}::timestamptz AND id <> ${but}
     ORDER BY from_at`;
-  // What has to go for a hire: { error }, or the empty trips in its way.
-  async function inTheWay(boatId, from, until, but){
-    const rows = await spans([boatId], from, until, but);
-    return rows.some(r => r.booked) ? { error: TAKEN } : { empty: rows };
+  // With the time the boat wants free around a hire.
+  const around = (from, until, set) => [iso(new Date(from).getTime() - set.gap * 60000), iso(new Date(until).getTime() + set.gap * 60000)];
+  // What has to go for a hire: { error }, or the empty trips in its way. `go`: the
+  // boat doesn't want to be asked about those.
+  async function inTheWay(boatId, from, until, but, set){
+    const rows = await spans([boatId], from, until, but), booked = rows.filter(r => r.booked);
+    if(booked.length) return { error: booked.some(r => r.hired) ? HIRED_THEN : FULL };
+    return rows.length && set.empty === 'keep' ? { error: KEPT } : { empty: rows, go: set.empty === 'go' };
   }
   const askFirst = (res, empty) => res.status(409).json({ ok:false, error: 'The boat has a trip without passengers at that time.', trips: empty.map(t => ({ id: t.id, day: t.day, leaves: t.leaves, stops: t.stops })) });
   // For a transaction: nobody else gives this boat away meanwhile, the empty
@@ -95,7 +100,7 @@ module.exports = function createHires(o){
   const takeBoat = (boatId, from, until, but, empty) => [
     sql`SELECT pg_advisory_xact_lock(hashtext(${`hire:${boatId}`}))`,
     sql`SELECT id FROM speed_trips WHERE id = ANY(${empty.map(t => t.id)}::text[]) ORDER BY id FOR UPDATE`,
-    sql`UPDATE speed_trips t SET status = 'cancelled', cancel_reason = ${CLEARED} FROM speed_spans s WHERE s.id = t.id AND NOT s.booked AND t.id = ANY(${empty.map(t => t.id)}::text[])`,
+    sql`UPDATE speed_trips t SET status = 'cancelled', cancel_reason = ${CLEARED}, cleared = true FROM speed_spans s WHERE s.id = t.id AND NOT s.booked AND t.id = ANY(${empty.map(t => t.id)}::text[])`,
     sql`SELECT 1 / (CASE WHEN EXISTS (SELECT 1 FROM speed_spans WHERE boat_id = ${boatId} AND from_at < ${until}::timestamptz AND until_at > ${from}::timestamptz AND id <> ${but})
       OR EXISTS (SELECT 1 FROM speed_hires WHERE boat_id = ${boatId} AND status = 'priced' AND answer_by > now() AND from_at < ${until}::timestamptz AND until_at > ${from}::timestamptz AND id <> ${but}) THEN 0 ELSE 1 END) AS ok`,
   ];
@@ -105,7 +110,7 @@ module.exports = function createHires(o){
   // Is the boat hired while another trip would go? For adding and moving trips.
   async function hiredAt(boatId, day, leaves, legs, but = ''){
     const at = rules.leavesAt({ day, leaves });
-    return (await sql`SELECT 1 FROM speed_spans WHERE boat_id = ${boatId} AND hire IS NOT NULL AND id <> ${but} AND from_at < ${iso(at + legs * 3600000)}::timestamptz AND until_at > ${iso(at)}::timestamptz LIMIT 1`).length > 0;
+    return (await sql`SELECT 1 FROM speed_spans, (SELECT make_interval(mins => COALESCE((SELECT (o.hire->>'gap')::int FROM organizations o JOIN boats b ON b.organization_id = o.id WHERE b.id = ${boatId}), 0)) AS gap) AS pause WHERE boat_id = ${boatId} AND hire IS NOT NULL AND id <> ${but} AND from_at - pause.gap < ${iso(at + legs * 3600000)}::timestamptz AND until_at + pause.gap > ${iso(at)}::timestamptz LIMIT 1`).length > 0;
   }
 
   /* ---------------- Reading ---------------- */
@@ -113,6 +118,20 @@ module.exports = function createHires(o){
   const ratesOf = async boatIds => (await sql`SELECT id, boat_id, data FROM speed_hire_rates WHERE boat_id = ANY(${boatIds}::text[]) ORDER BY created_at`).map(r => ({ id: r.id, boatId: r.boat_id, ...r.data }));
   const hireRow = async (key, by = 'id') => (await sql`SELECT h.*, b.name AS boat_name, b.seats, o.contact_number FROM speed_hires h JOIN boats b ON b.id = h.boat_id JOIN organizations o ON o.id = h.organization_id WHERE CASE WHEN ${by} = 'code' THEN h.code ELSE h.id END = ${key}`)[0];
   const showHire = h => ({ id: h.id, code: h.code, boatId: h.boat_id, boatName: h.boat_name, ...h.data, stops: hire.stopsOf(h.data), name: h.name, mobile: h.mobile, agentName: h.agent_name || undefined, price: h.price === null ? null : Number(h.price), usd: h.usd, status: h.status, reason: h.reason || undefined, answerBy: h.answer_by, until: h.until_at, by: h.made_by, public: h.public, terms: h.terms });
+  // Trips that were cancelled for a hire go on sale again when that hire was not
+  // paid, was cancelled by the customer or goes on another day. Not when the boat
+  // cancelled the hire: then the boat itself may not be able to go.
+  async function bringBack(){
+    const rows = await sql`
+      WITH go AS (SELECT t.id FROM speed_trips t JOIN organizations o ON o.id = t.organization_id, LATERAL (SELECT (t.day || 'T' || t.leaves || ':00+05:00')::timestamptz AS at, make_interval(mins => COALESCE((o.hire->>'gap')::int, 0)) AS gap, (jsonb_array_length(t.run->'stops') - 1) * interval '1 hour' AS takes) AS x
+      WHERE t.cleared AND t.status = 'cancelled' AND t.cancel_reason = ${CLEARED} AND (o.hire->>'back') IS DISTINCT FROM 'false' AND x.at > now()
+        AND NOT EXISTS (SELECT 1 FROM speed_trips h WHERE h.boat_id = t.boat_id AND h.hire IS NOT NULL AND (h.status <> 'cancelled' OR EXISTS (SELECT 1 FROM speed_bookings b WHERE b.trip_id = h.id AND b.ended = 'trip'))
+          AND (h.day || 'T' || h.leaves || ':00+05:00')::timestamptz - x.gap < x.at + x.takes AND h.hire_until + x.gap > x.at)
+        AND NOT EXISTS (SELECT 1 FROM speed_hires h WHERE h.boat_id = t.boat_id AND h.status = 'priced' AND h.answer_by > now() AND h.from_at - x.gap < x.at + x.takes AND h.until_at + x.gap > x.at)
+        AND NOT EXISTS (SELECT 1 FROM speed_trips s WHERE s.boat_id = t.boat_id AND s.day = t.day AND s.leaves = t.leaves AND s.status <> 'cancelled'))
+      UPDATE speed_trips SET status = 'open', cancel_reason = NULL, cleared = false WHERE id IN (SELECT id FROM go) AND cleared AND status = 'cancelled' RETURNING id`.catch(e => { if(e.code === '23505') return []; throw e; });
+    for(const r of rows) notices.again(await tripRow(r.id), null);
+  }
   // Requests nobody answered end, and the customer hears of it. Also: who still
   // has to pay the rest before a hire that leaves within a day.
   async function endLate(){
@@ -122,6 +141,7 @@ module.exports = function createHires(o){
     for(const b of unpaid){ notices.booking(b.id, 'unpaid'); notices.fromCustomer(b.id, 'unpaid'); }
     const rest = await sql`UPDATE speed_hires h SET told = 2 FROM speed_bookings b JOIN speed_trips t ON t.id = b.trip_id WHERE t.hire = h.id AND h.told < 2 AND h.status = 'open' AND b.status = 'booked' AND b.got_at IS NOT NULL AND b.paid_at IS NULL AND b.slip IS NULL AND t.status = 'open' AND h.from_at BETWEEN now() AND now() + interval '24 hours' RETURNING b.id`;
     for(const b of rest) notices.booking(b.id, 'rest');
+    await bringBack();
   }
 
   /* ---------------- A request ---------------- */
@@ -137,15 +157,20 @@ module.exports = function createHires(o){
     if(!ask) return rows;
     const rates = await ratesOf(rows.map(b => b.id));
     const list = rows.map(b => {
-      const who = agent && b.locals === false ? 'tourist' : ask.who, mine = { ...ask, who }, rate = hire.rateFor(rates.filter(r => r.boatId === b.id), ask.from, ask.to), cost = hire.priceOf(rate, mine), [from, until] = hire.spanOf(mine, rate && rate.mins);
-      return { ...b, who, from, until, price: cost ? cost.price : null, usd: who !== 'local', wait: rate && ask.back ? rate.wait : null, room: rules.seatList(b.seats).length };
+      const who = agent && b.locals === false ? 'tourist' : ask.who, mine = { ...ask, who }, rate = hire.rateFor(rates.filter(r => r.boatId === b.id), ask.from, ask.to), cost = hire.priceOf(rate, mine), set = hire.settings(b.hire), [from, until] = hire.spanOf(mine, rate && rate.mins);
+      return { ...b, set, who, from, until, price: cost ? cost.price : null, usd: who !== 'local', wait: rate && ask.back ? rate.wait : null, room: rules.seatList(b.seats).length };
     }).filter(b => b.room >= ask.guests && (!agent || agentRules.reaches(b, [ask.from, ask.to], 0, 1)));
     if(!list.length) return [];
-    const busy = (await spans(list.map(b => b.id), iso(Math.min(...list.map(b => b.from))), iso(Math.max(...list.map(b => b.until))), '')).filter(s => s.booked);
-    return list.filter(b => !busy.some(s => s.boat_id === b.id && new Date(s.from_at) < b.until && new Date(s.until_at) > b.from));
+    const most = Math.max(...list.map(b => b.set.gap)) * 60000, all = await spans(list.map(b => b.id), iso(Math.min(...list.map(b => b.from)) - most), iso(Math.max(...list.map(b => b.until)) + most), '');
+    // `busy`: the boat has something then, and wants to be asked anyway.
+    return list.flatMap(b => {
+      const at = around(b.from, b.until, b.set).map(x => new Date(x)), there = all.filter(s => s.boat_id === b.id && new Date(s.from_at) < at[1] && new Date(s.until_at) > at[0]);
+      const hidden = there.some(s => s.hired ? b.set.hired === 'hide' : s.booked ? b.set.booked === 'hide' : b.set.empty === 'keep');
+      return hidden ? [] : [{ ...b, busy: there.some(s => s.booked) }];
+    });
   }
   const linkOf = b => ({ commOn: b.comm_on, kind: b.kind, comm: b.comm_mvr, commUsd: b.comm_usd });
-  const showFree = (b, ask, agent) => ({ id: b.id, name: b.name, company: b.company, seats: b.room, price: b.price, usd: b.usd, wait: b.wait, terms: { deposit: hire.settings(b.hire).deposit, free: hire.settings(b.hire).free }, ...(agent && { who: b.who, commission: b.price === null || !b.comm_on ? 0 : (x => x.mvr + x.usd)(hire.shareOf(linkOf(b), b.price, b.usd, ask.guests)) }) });
+  const showFree = (b, ask, agent) => ({ id: b.id, name: b.name, company: b.company, seats: b.room, price: b.price, usd: b.usd, wait: b.wait, busy: b.busy || undefined, terms: { deposit: hire.settings(b.hire).deposit, free: hire.settings(b.hire).free }, ...(agent && { who: b.who, commission: b.price === null || !b.comm_on ? 0 : (x => x.mvr + x.usd)(hire.shareOf(linkOf(b), b.price, b.usd, ask.guests)) }) });
   const byPrice = (a, b) => (a.price === null) - (b.price === null) || a.price - b.price;
   async function findBoats(req, res, agent){
     const q = req.query, { data, error } = hire.cleanAsk({ ...q, back: q.back === '1' });
@@ -188,9 +213,9 @@ module.exports = function createHires(o){
     const ask = h.data, seats = rules.seatList(h.seats).map(s => s.n), start = iso(Date.parse(h.from_at)), until = iso(Date.parse(h.until_at));
     if(Date.parse(start) <= Date.now()) return { error: 'The time of this hire has passed.' };
     if(seats.length < ask.guests) return { error: seats.length ? `This boat has ${seats.length} seats.` : 'Set up this boat\u2019s seats first.' };
-    const way = await inTheWay(h.boat_id, start, until, h.id);
+    const set = await settingsOf(h.organization_id), [a, z] = around(start, until, set), way = await inTheWay(h.boat_id, a, z, h.id, set);
     if(way.error) return way;
-    if(way.empty.length && !clear) return way;
+    if(way.empty.length && !clear && !way.go) return way;
     const price = Number(h.price), stops = hire.stopsOf(ask), legs = stops.length - 1, total = h.usd ? 0 : price, totalUsd = h.usd ? price : 0;
     const [l] = h.agent ? await sql`SELECT l.*, l.comm_mvr::float8 AS comm_mvr, l.comm_usd::float8 AS comm_usd FROM agent_links l WHERE organization_id = ${h.organization_id} AND mobile = ${h.agent} AND status = 'active'` : [];
     if(h.agent && !l) return { error: 'This agent is no longer one of yours.' };
@@ -202,7 +227,7 @@ module.exports = function createHires(o){
     const people = Array.from({ length: ask.guests }, (_, i) => ({ id: `${h.id}:${i}`, seat: seats[i], name: i ? `Guest ${i + 1}` : h.name, fare: i ? 0 : price }));
     try{
       await sql.transaction([
-        ...takeBoat(h.boat_id, start, until, h.id, way.empty),
+        ...takeBoat(h.boat_id, a, z, h.id, way.empty),
         sql`WITH up AS (UPDATE speed_hires SET status = 'open' WHERE id = ${h.id} AND status = ANY(${from}::text[]) AND price = ${price} RETURNING 1) SELECT 1 / (SELECT count(*) FROM up)::int AS ok`,
         ...(later ? agentGuard({ organizationId: h.organization_id, mobile: h.agent }, { total, totalUsd, people }, share, true) : []),
         sql`INSERT INTO speed_trips (id, organization_id, boat_id, route_id, back, run, day, leaves, layout, hire, hire_until)
@@ -234,13 +259,13 @@ module.exports = function createHires(o){
     if(t.status === 'open' && same) return res.json({ ok:true, id: t.id });
     const again = t.status === 'cancelled';
     if(again && !(['trip', 'late'].includes(b.ended) && !b.refund_to && (!b.refunded_at || b.agent))) return no(res, 409, b.ended === 'trip' ? 'The customer asked for the money back. Add a new hire if they still want to go.' : 'The customer cancelled this hire. Add a new one if they still want to go.');
-    const from = iso(at), until = iso(at + Date.parse(t.hire_until) - rules.leavesAt(t)), way = await inTheWay(t.boat_id, from, until, t.id);
+    const from = iso(at), until = iso(at + Date.parse(t.hire_until) - rules.leavesAt(t)), set = await settingsOf(t.organization_id), [a, z] = around(from, until, set), way = await inTheWay(t.boat_id, a, z, t.id, set);
     if(way.error) return no(res, 409, way.error);
-    if(way.empty.length && v.force !== true) return askFirst(res, way.empty);
+    if(way.empty.length && v.force !== true && !way.go) return askFirst(res, way.empty);
     const wanted = !!h.want && h.want.day === data.day && h.want.leaves === leaves, keep = iso(Math.min(Date.now() + hire.HOLD * 3600000, at)), booked = again ? [] : await notices.bookedOn(t);
     try{
       await sql.transaction([
-        ...takeBoat(t.boat_id, from, until, t.id, way.empty),
+        ...takeBoat(t.boat_id, a, z, t.id, way.empty),
         sql`WITH up AS (UPDATE speed_trips SET status = 'open', missed = false, cancel_reason = NULL, step = 0, day = ${data.day}, leaves = ${leaves}, hire_until = ${until}::timestamptz, board_from = NULL, board_by = NULL, board_ask = NULL, late_asked = NULL, late_told = 0 WHERE id = ${t.id} AND status = ${t.status} AND day = ${t.day} AND leaves = ${t.leaves} RETURNING 1) SELECT 1 / (SELECT count(*) FROM up)::int AS ok`,
         sql`UPDATE speed_hires SET want = NULL, told = 0, from_at = ${from}::timestamptz, until_at = ${until}::timestamptz WHERE id = ${h.id}`,
         ...(again ? [
@@ -268,8 +293,14 @@ module.exports = function createHires(o){
       const rows = await sql`
         SELECT h.*, n.name AS boat_name, t.status AS trip_status, t.day AS trip_day, t.leaves AS trip_leaves, b.status AS booking_status, b.ended, b.paid_at, b.got_at, b.slip IS NOT NULL AS has_slip FROM speed_hires h JOIN boats n ON n.id = h.boat_id LEFT JOIN speed_trips t ON t.hire = h.id LEFT JOIN speed_bookings b ON b.id = h.id
         WHERE h.organization_id = ${org} AND h.boat_id = ANY(${ids}::text[]) AND (h.status IN ('asked', 'priced') OR (h.status = 'open' AND t.day >= ${maldivesDay(Date.now() - 30 * 86400000)}) OR h.created_at > now() - interval '14 days') ORDER BY h.from_at LIMIT 300`;
-      res.json({ ok:true, settings: await settingsOf(org), lead: LEADS.includes(s.role), today: maldivesDay(Date.now()), boats: boats.map(b => ({ id: b.id, name: b.name, seats: rules.seatList(b.seats).length })), rates: await ratesOf(ids),
-        hires: rows.map(h => ({ ...showHire(h), ...(h.trip_status && { day: h.trip_day, leaves: h.trip_leaves, trip: { status: h.trip_status, off: h.booking_status === 'cancelled', ended: h.ended, paid: !!h.paid_at, got: !!h.got_at, hasSlip: h.has_slip } }) })) });
+      // Requests where the boat has something at that time: what has to be solved first.
+      const set = await settingsOf(org), clash = {};
+      for(const h of rows.filter(x => x.status === 'asked')){
+        const [x] = (await spans([h.boat_id], ...around(h.from_at, h.until_at, set), h.id)).filter(y => y.booked);
+        if(x) clash[h.id] = { id: x.id, day: x.day, leaves: x.leaves, stops: x.stops, hired: x.hired };
+      }
+      res.json({ ok:true, settings: set, lead: LEADS.includes(s.role), today: maldivesDay(Date.now()), boats: boats.map(b => ({ id: b.id, name: b.name, seats: rules.seatList(b.seats).length })), rates: await ratesOf(ids),
+        hires: rows.map(h => ({ ...showHire(h), clash: clash[h.id], ...(h.trip_status && { day: h.trip_day, leaves: h.trip_leaves, trip: { status: h.trip_status, off: h.booking_status === 'cancelled', ended: h.ended, paid: !!h.paid_at, got: !!h.got_at, hasSlip: h.has_slip } }) })) });
     }));
     app.put(`${base}/hire-settings`, requireBoat(...LEADS), answer(async (req, res) => {
       const { data, error } = hire.cleanSettings(req.body);
@@ -330,10 +361,10 @@ module.exports = function createHires(o){
       if(!own && h.price === null) return no(res, 400, 'Enter the price.');
       await o.releaseAll();
       if(own && (own.data.price !== Number(h.price) || own.data.usd !== h.usd)){
-        const way = await inTheWay(h.boat_id, iso(Date.parse(h.from_at)), iso(Date.parse(h.until_at)), h.id);
+        const set = await settingsOf(h.organization_id), way = await inTheWay(h.boat_id, ...around(h.from_at, h.until_at, set), h.id, set);
         if(way.error) return no(res, 409, way.error);
-        if(way.empty.length && v.force !== true) return askFirst(res, way.empty);
-        const sent = await sql`UPDATE speed_hires SET status = 'priced', price = ${own.data.price}, usd = ${own.data.usd}, clear = ${v.force === true}::boolean, answer_by = ${hire.answerBy(h.data)}::timestamptz, sold_by = ${await notices.whoOf(s)} WHERE id = ${h.id} AND status = ${h.status} RETURNING id`;
+        if(way.empty.length && v.force !== true && !way.go) return askFirst(res, way.empty);
+        const sent = await sql`UPDATE speed_hires SET status = 'priced', price = ${own.data.price}, usd = ${own.data.usd}, clear = ${v.force === true || way.go}::boolean, answer_by = ${hire.answerBy(h.data)}::timestamptz, sold_by = ${await notices.whoOf(s)} WHERE id = ${h.id} AND status = ${h.status} RETURNING id`;
         if(!sent.length) return no(res, 409, AGAIN);
         notices.hire(await hireRow(h.id), 'priced');
         return res.json({ ok:true, sent: true });

@@ -106,7 +106,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     await sql`CREATE INDEX IF NOT EXISTS speed_trips_boat_idx ON speed_trips (boat_id, day)`;
     // A private hire (hire-api.js) is a trip without a route. Until when the boat is away for it.
     await sql`ALTER TABLE speed_trips ALTER COLUMN route_id DROP NOT NULL`;
-    await sql`ALTER TABLE speed_trips ADD COLUMN IF NOT EXISTS hire TEXT, ADD COLUMN IF NOT EXISTS hire_until TIMESTAMPTZ`;
+    await sql`ALTER TABLE speed_trips ADD COLUMN IF NOT EXISTS hire TEXT, ADD COLUMN IF NOT EXISTS hire_until TIMESTAMPTZ, ADD COLUMN IF NOT EXISTS cleared BOOLEAN NOT NULL DEFAULT false`;
     await sql`
       CREATE TABLE IF NOT EXISTS speed_bookings (
         id           TEXT PRIMARY KEY,
@@ -201,7 +201,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
       LATERAL (SELECT to_char(g, 'YYYY-MM-DD') AS day, extract(dow FROM g)::int AS dow FROM generate_series(${today()}::timestamp, ${today()}::timestamp + make_interval(days => ${DAYS_AHEAD}::int), interval '1 day') AS g) AS d
     WHERE (${organizationId}::text IS NULL OR s.organization_id = ${organizationId}) AND s.days @> to_jsonb(d.dow) AND d.day >= s.from_day AND (s.to_day IS NULL OR d.day <= s.to_day)
       AND (d.day || 'T' || s.leaves || ':00+05:00')::timestamptz > now() - interval '1 hour'
-      AND NOT EXISTS (SELECT 1 FROM speed_trips h WHERE h.boat_id = s.boat_id AND h.hire IS NOT NULL AND h.status IN ('open', 'sea') AND (h.day || 'T' || h.leaves || ':00+05:00')::timestamptz < (d.day || 'T' || s.leaves || ':00+05:00')::timestamptz + (jsonb_array_length(r.ahead->'stops') - 1) * interval '1 hour' AND h.hire_until > (d.day || 'T' || s.leaves || ':00+05:00')::timestamptz)
+      AND NOT EXISTS (SELECT 1 FROM speed_trips h WHERE h.boat_id = s.boat_id AND h.hire IS NOT NULL AND h.status IN ('open', 'sea') AND (h.day || 'T' || h.leaves || ':00+05:00')::timestamptz - make_interval(mins => COALESCE((SELECT (o.hire->>'gap')::int FROM organizations o WHERE o.id = s.organization_id), 0)) < (d.day || 'T' || s.leaves || ':00+05:00')::timestamptz + (jsonb_array_length(r.ahead->'stops') - 1) * interval '1 hour' AND h.hire_until + make_interval(mins => COALESCE((SELECT (o.hire->>'gap')::int FROM organizations o WHERE o.id = s.organization_id), 0)) > (d.day || 'T' || s.leaves || ':00+05:00')::timestamptz)
     ON CONFLICT DO NOTHING`;
   // An hour after its time, a trip nobody marked as leaving is cancelled. One
   // with tickets or parcels is only closed (rules.overdue): people have paid for
@@ -899,6 +899,7 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
           WHERE id = ${t.id} AND status = 'cancelled' AND NOT EXISTS (SELECT 1 FROM speed_trips WHERE boat_id = ${t.boat_id} AND day = ${data.day} AND leaves = ${data.leaves} AND status <> 'cancelled')
           ON CONFLICT (id) DO UPDATE SET status = 'open', missed = false, cancel_reason = NULL, step = 0, board_from = NULL, board_by = NULL, board_ask = NULL, late_asked = NULL, late_told = 0, day = EXCLUDED.day, leaves = EXCLUDED.leaves, crew = EXCLUDED.crew WHERE speed_trips.status = 'cancelled' RETURNING id`,
       ]);
+      if(on.length) await sql`UPDATE speed_trips SET cleared = false WHERE id = ${t.id} AND cleared`; // it goes at another time now
       if(!on.length) return isOn(await tripRow(id)) ? res.json({ ok:true, id }) : no(res, 400, BUSY); // two taps at once
       notices.again(await tripRow(id), req.session);
       res.json({ ok:true, id });

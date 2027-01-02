@@ -214,6 +214,59 @@ test('private hire', { skip: !local && 'set TEST_DATABASE_URL to a local databas
     await q("UPDATE speed_hires SET status = 'dropped' WHERE status = 'asked'");
     assert.equal(r.status, 200);
   });
+  await t.test('what happens with trips at that time is the boat\u2019s choice', async () => {
+    const set = more => ok('PUT', `${s}/hire-settings`, O.token, { on: true, deposit: 50, free: 48, ...more });
+    const add = (id, d, leaves = '09:30') => ok('POST', `${s}/trips`, O.token, { id, boatId: O.boatId, routeId: 'route-other', day: day(d), leaves });
+    assert.equal((await call('PUT', `${s}/hire-settings`, staff, { on: true, deposit: 50, free: 48 })).status, 403);
+    const mine = async id => (await ok('GET', `${s}/hires`, O.token)).hires.find(h => h.id === id);
+    // Empty trip: keep it, or go on without asking.
+    await add('trip-empty-40', 40); await set({ empty: 'keep' });
+    assert.equal((await free(wants(40))).boats.length, 0);
+    assert.match((await call('POST', `${s}/hires`, O.token, { ...wants(40), price: 900, force: true })).error, /that trip stays/);
+    await set({ empty: 'go' });
+    const a = wants(40); await ask(a);
+    assert.equal((await answer(a.id, { yes: true })).status, 200);
+    assert.equal((await tripOf('trip-empty-40')).status, 'cancelled');
+    // Not paid: the trip is on sale again. Not when the boat doesn't want that.
+    const late = x => q("UPDATE speed_bookings SET keep_until = now() - interval '1 minute' WHERE id = $1", [x.id]);
+    await set({ empty: 'go', back: false }); await late(a); await mine(a.id);
+    assert.equal((await tripOf('trip-empty-40')).status, 'cancelled');
+    await set({ empty: 'go' }); await mine(a.id);
+    assert.deepEqual([(await tripOf('trip-empty-40')).status, (await tripOf('trip-empty-40')).cancel_reason], ['open', null]);
+    // The boat cancels the hire itself: the boat may not go at all, so the trip stays cancelled.
+    await add('trip-empty-41', 41);
+    const b = wants(41); await ask(b); await answer(b.id, { yes: true });
+    await ok('POST', `${s}/trips/${b.id}/cancel`, O.token, { reason: 'Engine problem' }); await mine(b.id);
+    assert.equal((await tripOf('trip-empty-41')).status, 'cancelled');
+    // A trip with bookings: they may ask, but the boat has to solve it first.
+    await add('trip-sold-42', 42); await sell('trip-sold-42', '7733333');
+    assert.equal((await free(wants(42))).boats.length, 0);
+    await set({ booked: 'ask' });
+    assert.equal((await free(wants(42))).boats[0].busy, true);
+    const c = wants(42); await ask(c);
+    assert.equal((await mine(c.id)).clash.id, 'trip-sold-42');
+    assert.match((await answer(c.id, { yes: true, force: true })).error, /with bookings/);
+    assert.equal((await tripOf('trip-sold-42')).status, 'open');
+    await ok('POST', `${s}/trips/trip-sold-42/cancel`, O.token, {});
+    assert.equal((await mine(c.id)).clash, undefined);
+    assert.equal((await answer(c.id, { yes: true })).status, 200);
+    // Another hire at that time.
+    const d = wants(42, { mobile: '7722222' });
+    assert.equal((await free(d)).boats.length, 0);
+    await set({ hired: 'ask' });
+    assert.equal((await free(d)).boats[0].busy, true); await ask(d);
+    assert.match((await answer(d.id, { yes: true })).error, /hired at that time/);
+    await answer(d.id, { yes: false });
+    // Free time around a hire: nothing else close to it.
+    const near = { boatId: O.boatId, routeId: 'route-other', day: day(42), leaves: '07:30' };
+    await set({ gap: 180 });
+    assert.equal((await call('POST', `${s}/trips`, O.token, { id: 'trip-near-42', ...near })).status, 400);
+    await ok('PUT', `${s}/schedules/daily-number2`, O.token, { boatId: O.boatId, routeId: 'route-other', back: false, days: [0, 1, 2, 3, 4, 5, 6], leaves: '07:30', from: day(41), to: day(43) });
+    assert.ok(!(await q("SELECT day FROM speed_trips WHERE schedule_id = 'daily-number2'")).some(y => y.day === day(42)));
+    await ok('DELETE', `${s}/schedules/daily-number2`, O.token);
+    await set({});
+    await ok('POST', `${s}/trips`, O.token, { id: 'trip-near-42', ...near });
+  });
   await t.test('somebody calls: the boat writes it down, sets the price and sends the link', async () => {
     const x = wants(20, { mobile: '7722222', name: 'Riza', guests: 12, back: true, wait: 2, price: 650, usd: true });
     await ok('POST', `${s}/hires`, manager, x);

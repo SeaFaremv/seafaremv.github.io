@@ -61,7 +61,9 @@ test('the share of an agent', () => {
   assert.deepEqual(r.shareOf({ commOn: false, kind: 'pct', comm: 10, commUsd: 5 }, 300, true, 8), { mvr: 0, usd: 0 });
 });
 test('the settings', () => {
-  assert.deepEqual(r.settings(null), { on: false, deposit: 50, free: 48 });
+  assert.deepEqual(r.settings(null), { on: false, deposit: 50, free: 48, booked: 'hide', empty: 'ask', hired: 'hide', gap: 0, back: true });
   assert.ok(r.cleanSettings({ on: true, deposit: 10, free: 48 }).error);
-  assert.deepEqual(r.cleanSettings({ on: true, deposit: 30, free: 72 }).data, { on: true, deposit: 30, free: 72 });
+  assert.deepEqual(r.cleanSettings({ on: true, deposit: 30, free: 72 }).data, { on: true, deposit: 30, free: 72, booked: 'hide', empty: 'ask', hired: 'hide', gap: 0, back: true });
+  assert.equal(r.cleanSettings({ on: true, deposit: 30, free: 72, empty: 'go', gap: 60, back: false }).data.empty, 'go');
+  for(const bad of [{ empty: 'x' }, { booked: 'go' }, { hired: 'go' }, { gap: 45 }, { back: 'no' }]) assert.ok(r.cleanSettings({ on: true, deposit: 30, free: 72, ...bad }).error);
 });
