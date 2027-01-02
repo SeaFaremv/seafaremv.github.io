@@ -2887,11 +2887,22 @@ test('server', { skip: !local && 'set TEST_DATABASE_URL to a local database' }, 
     const now = async token => { const r = await get(at + '/boarding', token); assert.equal(r.status, 200); return r; };
     let on = await now(boat.token);
     assert.deepEqual([on.trips.map(x => [x.id, x.sold, x.boarded]), (await now(boat.staff)).trips.length, (await now(bee)).off, (await now(bee)).trips.length], [[['early-trip-1', 2, 0]], 1, true, 0]);
+    // Who gets on at a later island is counted too.
+    await q("UPDATE speed_bookings SET from_stop = 1 WHERE trip_id = 'early-trip-1'");
+    assert.equal((await now(boat.token)).trips[0].sold, 2);
+    await q("UPDATE speed_bookings SET from_stop = 0 WHERE trip_id = 'early-trip-1'");
     assert.equal((await get(at + '/boarding', other.token)).status, 403);
     assert.deepEqual((await get(`/api/speed/${other.boatId}/boarding`, other.token)).trips, []);
     assert.equal((await get('/api/public/speed/tickets/' + paid)).trip.boards.time, r.trip.boards.time); // the passenger sees it too
     assert.equal((await board(boat.staff)).status, 200);
     assert.equal((await scan(paid)).state, 'used');
+    // At sea: everybody of the boat sees it, also who boards nobody.
+    await q("UPDATE speed_trips SET status = 'sea', step = 1 WHERE id = 'early-trip-1'");
+    for(const token of [boat.token, boat.manager, boat.staff, bee]){ const { sea } = await now(token); assert.deepEqual(sea.map(x => [x.id, x.kind, x.at, x.next]), [['early-trip-1', 'speedboat', undefined, sea[0].stops[1]]]); }
+    await q("UPDATE speed_trips SET step = 2 WHERE id = 'early-trip-1'");
+    assert.equal((await now(bee)).sea[0].at, (await now(bee)).sea[0].stops[1]);
+    assert.deepEqual((await get(`/api/speed/${other.boatId}/boarding`, other.token)).sea, []);
+    await q("UPDATE speed_trips SET status = 'open', step = 0 WHERE id = 'early-trip-1'");
     // Another departure time: boarding goes by the usual minutes again.
     assert.equal((await own('PUT', '/trips/early-trip-1/time', { leaves: at5(4).slice(11, 16), day: at5(4).slice(0, 10) })).status, 200);
     assert.deepEqual([(await scan(open)).trip.boardOpen, (await scan(open)).trip.boardBy, (await scan(open)).trip.boards.time], [false, undefined, at5(3.5).slice(11, 16)]);

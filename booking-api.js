@@ -712,17 +712,20 @@ module.exports = function createBooking({ sql, auth, encryptField, decryptField,
     changes.addRoutes(app, base);
     // The boats that are boarding right now, for whoever may board their passengers.
     // `next`: in how many milliseconds the next one starts, when that is today.
+    // `sea`: the trips at sea, of speedboats and of cargo boats, for everybody who may see them.
     app.get(`${base}/boarding`, requireBoat(...EVERYONE), answer(async (req, res) => {
       const { session: s, boatId } = req, can = await allowOf(s, boatId), now = Date.now(), day = n => new Date(now + (5 + n * 24) * 3600000).toISOString().slice(0, 10);
-      if(!can.board) return res.json({ ok:true, off: true, trips: [] });
+      const away = await sql`SELECT * FROM sailings WHERE organization_id = ${orgOf(s)} AND status = 'sea' AND (day = '' OR day >= ${day(-14)}) ORDER BY day, leaves, boat_name`, sea = [];
+      for(const t of away) if(await mayOpen(req, t)) sea.push({ id: t.id, boatId: t.boat_id, boatName: t.boat_name, kind: t.kind, stops: t.stops, at: t.at_stop || undefined, next: t.next_stop || undefined });
+      if(!can.board) return res.json({ ok:true, off: true, trips: [], sea });
       const me = await personOf(s), rows = await sql`
         SELECT t.*, b.name AS boat_name, o.board_mins, o.board_unpaid FROM speed_trips t JOIN boats b ON b.id = t.boat_id JOIN organizations o ON o.id = t.organization_id
         WHERE t.organization_id = ${orgOf(s)} AND t.status = 'open' AND t.step = 0 AND t.day IN (${day(-1)}, ${day(0)}, ${day(1)}) AND (${isOwner(s)}::boolean OR t.boat_id = ${boatId} OR jsonb_exists(t.crew->'add', ${me.id})) ORDER BY t.day, t.leaves, b.name`;
       const live = rows.filter(t => !rules.overdue(t)), on = [];
       for(const t of live) if(rules.boardingOpen(stepOf(t), t.board_mins, now) && await mayOpen(req, t)) on.push(t);
-      const counts = on.length ? await sql`SELECT b.trip_id, count(p.id)::int AS sold, count(p.boarded_at)::int AS boarded FROM speed_bookings b JOIN speed_passengers p ON p.booking_id = b.id WHERE b.trip_id = ANY(${on.map(t => t.id)}::text[]) AND b.status <> 'cancelled' AND b.from_stop = 0 GROUP BY b.trip_id` : [];
+      const counts = on.length ? await sql`SELECT b.trip_id, count(p.id)::int AS sold, count(p.boarded_at)::int AS boarded FROM speed_bookings b JOIN speed_passengers p ON p.booking_id = b.id WHERE b.trip_id = ANY(${on.map(t => t.id)}::text[]) AND b.status <> 'cancelled' GROUP BY b.trip_id` : [];
       const starts = live.map(t => rules.boardsAt(stepOf(t), t.board_mins) - now).filter(n => n > 0);
-      res.json({ ok:true, next: starts.length ? Math.min(...starts) : undefined, trips: on.map(t => { const n = counts.find(x => x.trip_id === t.id) || { sold: 0, boarded: 0 }; return { id: t.id, boatId: t.boat_id, boatName: t.boat_name, stops: t.run.stops, day: t.day, leaves: t.leaves, sold: n.sold, boarded: n.boarded }; }) });
+      res.json({ ok:true, sea, next: starts.length ? Math.min(...starts) : undefined, trips: on.map(t => { const n = counts.find(x => x.trip_id === t.id) || { sold: 0, boarded: 0 }; return { id: t.id, boatId: t.boat_id, boatName: t.boat_name, stops: t.run.stops, day: t.day, leaves: t.leaves, sold: n.sold, boarded: n.boarded }; }) });
     }));
     app.put(`${base}/boarding`, requireBoat(...LEADS), answer(async (req, res) => {
       const { unpaid } = req.body || {};

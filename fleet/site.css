@@ -34,6 +34,8 @@
   body.site #panel:has(.sf-foot){ padding-bottom:0; }
   body.site .page-foot{ --foot-out:0px; }
   body.site #boarding-bar{ width:auto;min-width:300px;margin:0 auto;padding:5px 14px; }
+  body.site #sea-bar{ order:0;width:auto;max-width:520px;margin:0 auto;padding:0; }
+  body.site #sea-bar button{ flex:0 0 auto;min-width:230px;padding:4px 12px; }
   body.site .app-head > div:nth-child(2){ order:1; }
   body.site .app-head > div:nth-child(3){ order:2; }
   body.site #page-gear{ inset-inline-end:max(var(--gut),calc(100% - var(--gut) - var(--read)));top:22px; }

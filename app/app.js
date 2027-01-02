@@ -176,7 +176,9 @@ async function withFreshShipments(mutate){
   return state.shipments = await saveFresh('shipments', v => v || [], mutate);
 }
 async function withFreshTrips(mutate){
-  return state.trips = await saveFresh('trips', v => v || [], mutate);
+  state.trips = await saveFresh('trips', v => v || [], mutate);
+  window.seaChanged?.();
+  return state.trips;
 }
 // What a customer's page (or a sign-in screen) may know about the boat.
 async function loadPublicBoat(){

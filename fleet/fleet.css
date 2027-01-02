@@ -680,7 +680,7 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 .board-row .status-pill{ display:inline-block;margin-top:5px; }
 .board-row > .btn{ flex:none;width:auto;min-width:88px;min-height:44px;margin:0;padding:0 14px; }
 .board-all{ text-align:center; }
-#boarding-bar{ display:flex;align-items:center;gap:12px;width:100%;margin:10px 0 0;padding:7px 14px;border:0;border-radius:14px;background:var(--fill);color:var(--on-fill);font:inherit;text-align:start;cursor:pointer; }
+#boarding-bar{ display:flex;align-items:center;gap:12px;width:100%;margin:0;padding:7px 14px;border:0;border-radius:14px;background:var(--fill);color:var(--on-fill);font:inherit;text-align:start;cursor:pointer; }
 #boarding-bar > div{ flex:1;min-width:0; }
 #boarding-bar :is(b,small){ display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 #boarding-bar b{ font-weight:500; }
@@ -689,7 +689,18 @@ nav.tabs .scan-tab span,.scan-edge{ display:none; }
 #boarding-bar > i{ flex:none;width:10px;height:10px;border-radius:50%;background:currentColor;animation:boarding-dot 1.6s ease-in-out infinite; }
 @keyframes boarding-dot{ 50%{ opacity:.25; } }
 @media (prefers-reduced-motion:reduce){ #boarding-bar > i{ animation:none; } }
-@media print{ #boarding-bar{ display:none; } }
+@media print{ #boarding-bar,#sea-bar{ display:none; } }
+/* The boats at sea. More than one go side by side, to slide through. */
+#sea-bar{ order:1;display:flex;gap:8px;width:100%;margin:0;overflow-x:auto;scrollbar-width:none;scroll-snap-type:x proximity; }
+#sea-bar::-webkit-scrollbar{ display:none; }
+#sea-bar button{ flex:1 0 100%;min-width:0;display:flex;align-items:center;gap:10px;padding:6px 12px;border:0;border-radius:14px;background:var(--brand-soft);color:var(--ink);font:inherit;text-align:start;cursor:pointer;scroll-snap-align:start; }
+#sea-bar.many button{ flex-basis:80%; }
+#sea-bar svg{ flex:none;width:22px;height:22px;color:var(--brand); }
+#sea-bar div{ flex:1;min-width:0; }
+#sea-bar :is(b,small){ display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
+#sea-bar b{ font-weight:500; }
+#sea-bar small{ color:var(--ink-soft);font-size:calc(12.5px * var(--en-scale)); }
+#sea-bar span{ flex:none;color:var(--brand);font-size:calc(12.5px * var(--en-scale)); }
 /* Private hire */
 .hire-cost{ flex:none;max-width:46%;text-align:end;font-size:calc(17px * var(--en-scale));color:var(--brand); }
 .hire-cost.none{ font-size:calc(13px * var(--en-scale));font-weight:400;color:var(--ink-soft); }
