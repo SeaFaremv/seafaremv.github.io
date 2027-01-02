@@ -978,11 +978,43 @@ function scheduleForm(s, kind){
     ...(s && { remove: { label: 'Remove this time', ask: 'Remove this time?', more: 'Trips that already have tickets stay.', path: speedPath(`/schedules/${id}`), done: () => booking.go('times') } }),
   };
 }
+// The last day of a regular trip that goes on for some months from its first day.
+function monthsOn(day, months){
+  const [y, m, d] = day.split('-').map(Number), last = new Date(Date.UTC(y, m + months, 0)).getUTCDate(); // of that month
+  return dayPlus(new Date(Date.UTC(y, m - 1 + months, Math.min(d, last))).toISOString().slice(0, 10), -1);
+}
+// One trip, or a regular one for a month or a year: that one is kept with the
+// other regular trips, in the trip settings.
 function tripForm(){
-  const data = booking.get(booking.paths()[0]), id = newEntryId();
+  const data = booking.get(booking.paths()[0]), id = newEntryId(), lastOf = v => monthsOn(v.day, +v.repeat);
+  const aheadOf = v => (data.boats.find(b => b.id === v.boatId) || {}).ahead || 30;
   return {
-    title: 'Add a trip', sub: t('One extra trip, outside the regular times.'), fields: [...boatAndWay(data), { id: 'day', label: 'Day', type: 'date', value: data.day < data.today ? data.today : data.day }, { id: 'leaves', label: 'Leaves at', type: 'time' }],
-    check: v => v.day && v.leaves ? '' : 'Enter the day and the time.', submit: v => sfSend('POST', speedPath('/trips'), { ...v, ...wayOf(v), id }), done: () => { showToast(t('Saved')); booking.go('trip', id); },
+    title: 'Add a trip', fields: [...boatAndWay(data),
+      { id: 'repeat', label: 'Regular trip?', type: 'select', value: '', options: [['', t('No, only one day')], ['1', t('Yes, for 1 month')], ['12', t('Yes, for 1 year')]] },
+      { id: 'days', label: 'Days', type: 'days', value: [0, 1, 2, 3, 4, 5, 6] },
+      { id: 'day', label: 'Day', type: 'date', value: data.day < data.today ? data.today : data.day }, { id: 'leaves', label: 'Leaves at', type: 'time' },
+      { id: 'until', type: 'html', html: '<p class="fl-hint" id="trip-until" role="status"></p>' }],
+    wire: (root, read) => {
+      const q = x => root.querySelector(x), show = () => {
+        const v = read(), again = !!v.repeat;
+        for(const x of [q('[for="sf-days"]'), q('#sf-days'), q('#trip-until')]) x.style.display = again ? '' : 'none';
+        q('[for="sf-day"]').textContent = t(again ? 'First day' : 'Day');
+        if(!again || !v.day) return;
+        q('#trip-until').textContent = [v.days.length ? tf('{days}, until {date}.', { days: daysWords(v.days), date: fmtDMY(lastOf(v)) }) : t('Choose at least one day.'),
+          lastOf(v) > dayPlus(data.today, aheadOf(v)) ? tf('You see the trips of the next {n} days. New ones are added every day.', { n: aheadOf(v) }) : ''].filter(Boolean).join(' ');
+      };
+      for(const on of ['change', 'input', 'click']) q('#sf-form').addEventListener(on, show);
+      show();
+    },
+    check: v => !v.day || !v.leaves ? 'Enter the day and the time.' : v.repeat && !v.days.length ? 'Choose at least one day.' : '',
+    submit: ({ repeat, days, day, ...v }) => repeat ? sfSend('PUT', speedPath(`/schedules/${id}`), { ...v, ...wayOf(v), days, from: day, to: monthsOn(day, +repeat) }) : sfSend('POST', speedPath('/trips'), { ...v, ...wayOf(v), day, id }),
+    done: (_, v) => {
+      if(!v.repeat){ showToast(t('Saved')); booking.go('trip', id); return; }
+      showToast(t('Regular trip added. Change it in the trip settings.'), 4000);
+      let first = v.day;
+      while(!v.days.includes(new Date(first).getUTCDay())) first = dayPlus(first, 1);
+      if(first <= dayPlus(data.today, aheadOf(v))) pickDay(first); else booking.go('');
+    },
   };
 }
 // Where each speedboat lies at each island. Customers see it with their booking.
